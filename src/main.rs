@@ -13,8 +13,6 @@ mod ui;
 mod voice;
 
 fn main() -> eframe::Result<()> {
-    env_logger::init();
-
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_inner_size([1200.0, 800.0])
@@ -25,6 +23,6 @@ fn main() -> eframe::Result<()> {
     eframe::run_native(
         "FerrisNav",
         options,
-        Box::new(|_cc| Ok(Box::new(ui::App::default()))),
+        Box::new(|_cc| Box::new(ui::App::default())),
     )
 }

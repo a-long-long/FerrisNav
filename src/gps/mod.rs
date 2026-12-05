@@ -1,7 +1,12 @@
-// GPS 模块: NMEA 解析 + 蓝牙SPP/TCP 连接
-// 复用 nmea_reader 的解析逻辑
+// GPS 模块: NMEA 解析 + 数据源接入
+//
+// 平台策略:
+//   - 核心解析 (nmea.rs) 100% 纯 Rust, 跨平台
+//   - 数据接入 (connection.rs) 用 std::net::TcpStream, 跨平台
+//   - 蓝牙 SPP (Linux only, bluer) 后续单独模块, 不影响这里
 
-pub mod nmea;
 pub mod connection;
+pub mod nmea;
 
+pub use connection::{connect_tcp, start_simulated, GpsEvent, GpsReader};
 pub use nmea::{parse_nmea, GpsInfo, Satellite};

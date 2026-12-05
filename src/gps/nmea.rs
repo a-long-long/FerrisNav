@@ -1,28 +1,336 @@
 // NMEA 0183 语句解析
-// 复用 nmea_reader 的完整解析器
+//
+// 支持语句:
+//   - GGA: 定位质量、卫星数、HDOP、海拔
+//   - RMC: 时间、经纬度、速度(节)、航向、日期
+//   - GSA: 参与解算的卫星列表 (svid)、PDOP/HDOP/VDOP
+//   - GSV: 卫星详细信息 (仰角/方位角/SNR)
 
-#[derive(Clone, Default)]
+#[derive(Clone, Default, Debug)]
 pub struct GpsInfo {
     pub time: String,
-    pub latitude: f64,
-    pub longitude: f64,
-    pub altitude: f64,
-    pub satellites_used: u32,
-    pub speed_kmh: f64,
-    pub track_deg: f64,
-    pub fix_quality: u32,
+    pub date: String,
+    pub latitude: f64,        // WGS84 度 (正北为正)
+    pub longitude: f64,       // WGS84 度 (正东为正)
+    pub altitude: f64,       // 米
+    pub speed_kmh: f64,       // km/h
+    pub track_deg: f64,       // 真北航向角
+    pub fix_quality: u32,     // GGA: 0=无效,1=GPS,2=DGPS
+    pub fix_valid: bool,      // RMC A/V
+    pub satellites_used: u32, // GGA
+    pub satellites_in_view: u32, // GSV
     pub hdop: f64,
+    pub pdop: f64,
+    pub vdop: f64,
+    /// 参与解算的卫星 svid 列表 (来自 GSA)
+    pub used_sats: Vec<u32>,
+    /// 视野内所有卫星详细信息 (来自 GSV)
     pub sats: Vec<Satellite>,
 }
 
-#[derive(Clone, Default)]
+#[derive(Clone, Default, Debug)]
 pub struct Satellite {
     pub svid: u32,
-    pub elevation: f32,
-    pub azimuth: f32,
-    pub snr: f32,
+    pub elevation: f32, // 度
+    pub azimuth: f32,   // 度
+    pub snr: f32,        // dBHz
 }
 
-pub fn parse_nmea(_line: &str, _gps: &mut GpsInfo) {
-    // TODO: 复用 nmea_reader 的 parse_nmea 完整实现
+// ---------------------------------------------------------------------------
+// 公共入口
+// ---------------------------------------------------------------------------
+
+/// 解析一整行 NMEA 语句 (含 `\r\n` 可接受)，解析结果并入 `gps`。
+/// 不匹配的语句、校验失败的语句会被静默忽略。
+pub fn parse_nmea(line: &str, gps: &mut GpsInfo) {
+    let line = line.trim_end_matches(&['\r', '\n'][..]);
+    if line.is_empty() {
+        return;
+    }
+
+    // 拆分 '$...*HH' 主体
+    let body = match line.strip_prefix('$').or_else(|| line.strip_prefix('!')) {
+        Some(b) => b,
+        None => return,
+    };
+
+    // 校验位
+    let (content, checksum) = match body.rsplit_once('*') {
+        Some((c, s)) => (c, Some(s)),
+        None => (body, None),
+    };
+
+    if let Some(cs) = checksum {
+        let expected = match u8::from_str_radix(cs.trim(), 16) {
+            Ok(v) => v,
+            Err(_) => return,
+        };
+        let calc: u8 = content.bytes().fold(0u8, |a, b| a ^ b);
+        if calc != expected {
+            return;
+        }
+    }
+
+    let mut fields = content.split(',');
+    let sentence_id = match fields.next() {
+        Some(s) => s.to_string(),
+        None => return,
+    };
+
+    // 语句类型: 最后三个字母是核心 (GGA/RMC/GSA/GSV)
+    let kind = if sentence_id.len() >= 3 {
+        &sentence_id[sentence_id.len() - 3..]
+    } else {
+        return;
+    };
+
+    match kind {
+        "GGA" => parse_gga(fields, gps),
+        "RMC" => parse_rmc(fields, gps),
+        "GSA" => parse_gsa(fields, gps),
+        "GSV" => parse_gsv(fields, gps),
+        _ => { /* 忽略 VTG/GSV 外的其它语句 */ }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 字段工具
+// ---------------------------------------------------------------------------
+
+fn next_f64<'a>(it: &mut impl Iterator<Item = &'a str>) -> Option<f64> {
+    it.next().and_then(|s| if s.is_empty() { None } else { s.parse().ok() })
+}
+
+fn next_u32<'a>(it: &mut impl Iterator<Item = &'a str>) -> Option<u32> {
+    it.next().and_then(|s| if s.is_empty() { None } else { s.parse().ok() })
+}
+
+fn next_str<'a>(it: &mut impl Iterator<Item = &'a str>) -> &'a str {
+    it.next().unwrap_or("")
+}
+
+/// NMEA 经纬度转换: ddmm.mmmm (纬度) / dddmm.mmmm (经度)
+///  hemisphere: 'N'/'S' 或 'E'/'W'
+fn nmea_latlon(raw: &str, hemisphere: &str) -> Option<f64> {
+    if raw.is_empty() {
+        return None;
+    }
+    let dot = raw.find('.')?;
+    // dd 长度 = dot - 2 (mm 的整数部分是 2 位)
+    let deg_len = if dot >= 2 { dot - 2 } else { return None };
+    let (deg_s, min_s) = raw.split_at(deg_len);
+    let deg: f64 = deg_s.parse().ok()?;
+    let min: f64 = min_s.parse().ok()?;
+    let mut val = deg + min / 60.0;
+    let hemi = hemisphere.chars().next().unwrap_or('N');
+    if hemi == 'S' || hemi == 'W' {
+        val = -val;
+    }
+    Some(val)
+}
+
+// ---------------------------------------------------------------------------
+// GGA: $..GGA,time,lat,N,lon,E,fixq,numsat,hdop,alt,M,geoid,M,age,ref*cs
+// ---------------------------------------------------------------------------
+
+fn parse_gga<'a>(mut it: impl Iterator<Item = &'a str>, gps: &mut GpsInfo) {
+    let time = next_str(&mut it);
+    let lat_raw = next_str(&mut it);
+    let lat_ns = next_str(&mut it);
+    let lon_raw = next_str(&mut it);
+    let lon_ew = next_str(&mut it);
+    let fixq = next_u32(&mut it).unwrap_or(0);
+    let sat_used = next_u32(&mut it).unwrap_or(0);
+    let hdop = next_f64(&mut it).unwrap_or(0.0);
+    let alt = next_f64(&mut it).unwrap_or(0.0);
+
+    if !time.is_empty() {
+        gps.time = time.to_string();
+    }
+    if let Some(lat) = nmea_latlon(lat_raw, lat_ns) {
+        gps.latitude = lat;
+    }
+    if let Some(lon) = nmea_latlon(lon_raw, lon_ew) {
+        gps.longitude = lon;
+    }
+    gps.fix_quality = fixq;
+    gps.satellites_used = sat_used;
+    gps.hdop = hdop;
+    gps.altitude = alt;
+}
+
+// ---------------------------------------------------------------------------
+// RMC: $..RMC,time,status,lat,N,lon,E,speed_knots,track,date,magvar,EW*cs
+// ---------------------------------------------------------------------------
+
+fn parse_rmc<'a>(mut it: impl Iterator<Item = &'a str>, gps: &mut GpsInfo) {
+    let time = next_str(&mut it);
+    let status = next_str(&mut it); // A=有效, V=无效
+    let lat_raw = next_str(&mut it);
+    let lat_ns = next_str(&mut it);
+    let lon_raw = next_str(&mut it);
+    let lon_ew = next_str(&mut it);
+    let speed_knots = next_f64(&mut it).unwrap_or(0.0);
+    let track = next_f64(&mut it).unwrap_or(0.0);
+    let date = next_str(&mut it);
+
+    if !time.is_empty() {
+        gps.time = time.to_string();
+    }
+    gps.fix_valid = status == "A";
+    if let Some(lat) = nmea_latlon(lat_raw, lat_ns) {
+        gps.latitude = lat;
+    }
+    if let Some(lon) = nmea_latlon(lon_raw, lon_ew) {
+        gps.longitude = lon;
+    }
+    gps.speed_kmh = speed_knots * 1.852; // 节 -> km/h
+    gps.track_deg = track;
+    if !date.is_empty() {
+        gps.date = date.to_string();
+    }
+}
+
+// ---------------------------------------------------------------------------
+// GSA: $..GSA,mode1,mode2,sat1..sat12,pdop,hdop,vdop*cs
+// ---------------------------------------------------------------------------
+
+fn parse_gsa<'a>(mut it: impl Iterator<Item = &'a str>, gps: &mut GpsInfo) {
+    let _mode1 = next_str(&mut it);
+    let _mode2 = next_str(&mut it);
+
+    let mut sats = Vec::with_capacity(12);
+    for _ in 0..12 {
+        if let Some(v) = next_u32(&mut it) {
+            sats.push(v);
+        }
+    }
+    gps.used_sats = sats;
+
+    gps.pdop = next_f64(&mut it).unwrap_or(gps.pdop);
+    gps.hdop = next_f64(&mut it).unwrap_or(gps.hdop);
+    gps.vdop = next_f64(&mut it).unwrap_or(gps.vdop);
+}
+
+// ---------------------------------------------------------------------------
+// GSV: $..GSV,total_msgs,msg_num,sats_in_view,sat1_elev,azim,SNR,...,*cs
+// ---------------------------------------------------------------------------
+
+fn parse_gsv<'a>(mut it: impl Iterator<Item = &'a str>, gps: &mut GpsInfo) {
+    let _total = next_u32(&mut it);
+    let msg_num = next_u32(&mut it).unwrap_or(1);
+    let sats_in_view = next_u32(&mut it).unwrap_or(0);
+
+    if msg_num == 1 {
+        gps.sats.clear();
+    }
+    gps.satellites_in_view = sats_in_view;
+
+    // 每条语句最多 4 颗卫星
+    for _ in 0..4 {
+        let svid = match next_u32(&mut it) {
+            Some(v) => v,
+            None => break,
+        };
+        let elev = next_f64(&mut it).unwrap_or(0.0) as f32;
+        let azim = next_f64(&mut it).unwrap_or(0.0) as f32;
+        let snr = next_f64(&mut it).unwrap_or(0.0) as f32;
+        gps.sats.push(Satellite {
+            svid,
+            elevation: elev,
+            azimuth: azim,
+            snr,
+        });
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 测试
+// ---------------------------------------------------------------------------
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_gga_basic() {
+        // 经纬度: 31°10.100' N, 121°30.500' E
+        let line = "$GPGGA,123519,3110.100,N,12130.500,E,1,08,0.9,41.5,M,10.0,M,,*79\r\n";
+        let mut gps = GpsInfo::default();
+        parse_nmea(line, &mut gps);
+
+        assert_eq!(gps.time, "123519");
+        assert!((gps.latitude - 31.168333).abs() < 1e-5, "lat={}", gps.latitude);
+        assert!((gps.longitude - 121.508333).abs() < 1e-5, "lon={}", gps.longitude);
+        assert_eq!(gps.fix_quality, 1);
+        assert_eq!(gps.satellites_used, 8);
+        assert!((gps.hdop - 0.9).abs() < 1e-6);
+        assert!((gps.altitude - 41.5).abs() < 1e-6);
+    }
+
+    #[test]
+    fn test_gga_bad_checksum_ignored() {
+        let line = "$GPGGA,123519,3110.100,N,12130.500,E,1,08,0.9,41.5,M,10.0,M,,*00\r\n";
+        let mut gps = GpsInfo::default();
+        parse_nmea(line, &mut gps);
+        assert_eq!(gps.latitude, 0.0, "bad checksum should be ignored");
+    }
+
+    #[test]
+    fn test_rmc_speed_and_valid() {
+        // speed 5.5 knots -> 10.186 km/h
+        let line = "$GPRMC,123519.00,A,3110.100,N,12130.500,E,5.5,45.0,051226,,,A*66\r\n";
+        let mut gps = GpsInfo::default();
+        parse_nmea(line, &mut gps);
+        assert!(gps.fix_valid);
+        assert!((gps.speed_kmh - 5.5 * 1.852).abs() < 1e-6);
+        assert!((gps.track_deg - 45.0).abs() < 1e-6);
+        assert_eq!(gps.date, "051226");
+    }
+
+    #[test]
+    fn test_rmc_invalid_status() {
+        let line = "$GPRMC,123519.00,V,3110.100,N,12130.500,E,5.5,45.0,051226,,,A*66\r\n";
+        let mut gps = GpsInfo::default();
+        parse_nmea(line, &mut gps);
+        assert!(!gps.fix_valid);
+    }
+
+    #[test]
+    fn test_gsa_used_sats() {
+        let line = "$GPGSA,A,3,01,02,03,04,05,06,07,08,09,10,11,12,1.8,0.9,1.5*35\r\n";
+        let mut gps = GpsInfo::default();
+        parse_nmea(line, &mut gps);
+        assert_eq!(gps.used_sats.len(), 12);
+        assert_eq!(gps.used_sats[0], 1);
+        assert_eq!(gps.used_sats[11], 12);
+        assert!((gps.pdop - 1.8).abs() < 1e-6);
+        assert!((gps.hdop - 0.9).abs() < 1e-6);
+        assert!((gps.vdop - 1.5).abs() < 1e-6);
+    }
+
+    #[test]
+    fn test_gsv_multiline() {
+        // 总共 2 条消息, 共 8 颗卫星; 第一条消息 4 颗
+        let msg1 = "$GPGSV,2,1,08,01,40,083,42,02,17,309,43,03,50,180,41,04,30,270,40*7F\r\n";
+        let msg2 = "$GPGSV,2,2,08,05,10,120,35,06,22,200,38,07,33,300,30,08,45,40,45*44\r\n";
+        let mut gps = GpsInfo::default();
+        parse_nmea(msg1, &mut gps);
+        parse_nmea(msg2, &mut gps);
+        assert_eq!(gps.satellites_in_view, 8);
+        assert_eq!(gps.sats.len(), 8);
+        assert_eq!(gps.sats[0].svid, 1);
+        assert_eq!(gps.sats[0].snr, 42.0);
+        assert_eq!(gps.sats[7].svid, 8);
+    }
+
+    #[test]
+    fn test_south_west_negative() {
+        // 南半球 / 西经: -31.168333, -121.508333
+        let line = "$GPGGA,123519,3110.100,S,12130.500,W,1,08,0.9,41.5,M,10.0,M,,*76\r\n";
+        let mut gps = GpsInfo::default();
+        parse_nmea(&line, &mut gps);
+        assert!(gps.latitude < 0.0);
+        assert!(gps.longitude < 0.0);
+    }
 }
