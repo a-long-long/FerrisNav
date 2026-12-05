@@ -1,0 +1,6 @@
+// 路由模块: A* 算法
+// 参考 skedaddle 的双向加权 A* + ALT 地标加速
+
+pub mod astar;
+
+pub use astar::Router;

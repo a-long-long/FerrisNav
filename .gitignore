@@ -1,0 +1,16 @@
+# Rust build artifacts
+target/
+
+# Editor / OS
+.DS_Store
+*.swp
+*.swo
+.idea/
+.vscode/
+
+# Env / secrets
+.env
+.env.local
+
+# Logs
+*.log

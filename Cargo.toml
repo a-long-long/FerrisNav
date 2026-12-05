@@ -1,0 +1,31 @@
+[package]
+name = "ferrisnav"
+version = "0.1.0"
+edition = "2021"
+description = "Rust 离线车载导航 - PBF 地图 + NMEA GPS"
+license = "MIT/Apache-2.0"
+
+[dependencies]
+# GUI
+eframe = "0.27"
+egui = "0.27"
+egui_plot = "0.27"
+
+# 异步/蓝牙
+bluer = { version = "0.17", features = ["rfcomm", "bluetoothd"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "time", "sync"] }
+futures = "0.3"
+crossbeam-channel = "0.5"
+
+# PBF 地图解析
+# 待添加: osmpbf / protobuf
+
+# 坐标转换（复用 nmea_reader）
+# 已内嵌于 coords/mod.rs
+
+[profile.dev]
+opt-level = 1
+
+[profile.release]
+opt-level = 3
+lto = true
