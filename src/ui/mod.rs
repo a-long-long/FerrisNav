@@ -6,6 +6,7 @@ pub mod dialogs;
 pub mod fonts;
 pub mod menu;
 pub mod sheet;
+pub mod dashboard;
 pub mod icons;
 pub mod theme;
 pub mod panels;

@@ -183,7 +183,15 @@ cargo run -- probe-transport "E:/Osmand/nav-desktop/build/navdesktop-win/map_dat
     - ~~3D 采样遮挡~~ 已修复：`map/depth.rs` 像素级深度缓冲（重心坐标三角形栅格化 + 近覆盖远），地形每帧写入，`Perspective::depth_latlon` 提供沿视线深度，注记逐字查深度决定遮挡；
     - ~~PNG 仅屏幕快照~~ 已补充：`map/terrain_export.rs` 离屏高程图导出（Hillshade/高程色带，`image` 直接编码 PNG，不依赖窗口），菜单「导出地形高程图 PNG…」；
     - ~~无 CI 门禁~~ 已补齐：`tools/check.py`（编译 + 0 告警 + 135 测试下限），本机实跑 PASS；
-11. **仍存差距**：样式引擎的 `<apply_if>` 条件表达式与 appMode 取值有限（仅 `car`/`bicycle` 等常见值）；GTFS 为静态时刻表（无实时车辆位置/延误）；窗口地图 PNG 导出仍是屏幕快照（地形图导出已离屏）；验证体系 135 个 Rust 测试（与 nav-desktop 探针数持平）+ 轻量门禁，尚无 GitHub Actions 云端 CI
+12. **四轮手机端体验对齐**（测试 135 → 141）：
+    - ~~UI 无整体明暗主题~~ 已修复：`ui/theme.rs` 抄入 OsmAnd 官方色板（日 `#f0f0f0`/夜 `#0D0D0D`、卡片 `#fff`/`#222526`、橙 `#ff8800`、蓝 `#237bff`），6 套配置文件强调色（car 蓝/bicycle 绿/pedestrian 紫等），每帧注入 egui visuals；
+    - ~~汉字按钮无官方图标~~ 已修复：`tools/vectordrawable_to_svg.py` 把 34 个 VectorDrawable (`ic_*.xml`) 转 SVG，`ui/icons.rs` 用 resvg 渲染 + egui 纹理缓存，HUD 全部替换官方图标；
+    - ~~右侧竖排≠手机版四角~~ 已修复：`ui.hudLayout` 设置（默认 `phone`）四角布局（左上配置/搜索/罗盘、左下菜单/导航、右下定位/3D/缩放），`desktop` 回退旧竖排；
+    - ~~弹出菜单≠抽屉~~ 已修复：手机布局下主菜单从左侧 280dp 滑入，顶部配置文件切换行（汽车/自行车/步行/卡车/船/公交），带强调色；
+    - ~~模态窗口≠Bottom Sheet~~ 已修复：`ui/sheet.rs` 三态（折叠 8%/半屏 45%/全屏 92%）+ 把手循环，搜索结果卡改为底部吸附；
+    - ~~无返回栈/长按~~ 已修复：Esc 分层拦截（对话框→仪表板→抽屉→搜索→右键菜单→结果卡），长按 >500ms 弹上下文菜单；
+    - ~~无 Dashboard/快捷操作~~ 已修复：`ui/dashboard.rs` 8 张卡片网格（带官方图标+统计），主菜单「仪表板」入口 + 快捷操作行（导航/收藏/测量/定位）；
+13. **仍存差距**：设置页仍为单模态多折叠组（非手机版多子页导航）；QuickActions 为菜单行而非长按轮盘；样式引擎 `<apply_if>` 条件表达式与 appMode 取值有限；GTFS 无实时车辆位置；窗口地图 PNG 仍是屏幕快照（地形图已离屏）；141 个 Rust 测试 + 轻量门禁，尚无 GitHub Actions 云端 CI
 
 ## 构建
 

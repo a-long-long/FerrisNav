@@ -9,6 +9,7 @@ use crate::core::style;
 #[derive(Clone, Debug, PartialEq)]
 pub enum Action {
     CloseMenu,
+    Dashboard,
     LoadMapDir,
     Simulate,
     SystemGps,
@@ -129,6 +130,18 @@ pub fn show(
                     ui.separator();
                 }
                 egui::ScrollArea::vertical().show(ui, |ui| {
+                    menu_section(ui, "主页", |ui| {
+                        if ui.button("仪表板").clicked() { action = Action::Dashboard; }
+                    });
+                    // 快捷操作（对齐 OsmAnd QuickActionsWidget 轮盘常用项）
+                    menu_section(ui, "快捷操作", |ui| {
+                        ui.horizontal_wrapped(|ui| {
+                            if ui.button("导航").clicked() { action = Action::ViaDialog; }
+                            if ui.button("收藏").clicked() { action = Action::FavAddHere; }
+                            if ui.button("测量").clicked() { action = Action::MeasureMode("distance".into()); }
+                            if ui.button("定位").clicked() { action = Action::Simulate; }
+                        });
+                    });
                     // 1. 定位来源
                     menu_section(ui, "定位来源", |ui| {
                         if ui.button("加载地图目录…").clicked() { action = Action::LoadMapDir; }

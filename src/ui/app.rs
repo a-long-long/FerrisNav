@@ -48,6 +48,7 @@ pub struct App {
     orientation: i32, // 0=北朝上 1=航向朝上 2=手动
 
     // --- UI 状态 ---
+    dashboard_open: bool,
     palette: crate::ui::theme::Palette,
     ui_icons: crate::ui::icons::UiIcons,
     press_start: Option<std::time::Instant>,
@@ -166,6 +167,7 @@ impl Default for App {
             rotate: 0.0,
             follow: true,
             orientation: 0,
+            dashboard_open: false,
             palette: crate::ui::theme::Palette::light(crate::ui::theme::Accent::Default),
             ui_icons: crate::ui::icons::UiIcons::new(),
             press_start: None,
@@ -668,6 +670,7 @@ impl App {
                 self.navigating = false;
                 self.hint = "导航已停止".into();
             }
+            Action::Dashboard => { self.dashboard_open = true; self.menu_open = false; }
             Action::CloseMenu => { self.menu_open = false; }
             Action::CycleGridMode => {
                 let cur = self.settings.get(settings::K_GRID_MODE, "wgs84").clone();
@@ -984,6 +987,7 @@ impl eframe::App for App {
         // OsmAnd 手机版 Back 分层拦截：对话框 → 抽屉 → 搜索 → 右键菜单 → 结果卡 → 退出提示
         if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
             if self.dialog.is_some() { self.dialog = None; }
+            else if self.dashboard_open { self.dashboard_open = false; }
             else if self.menu_open { self.menu_open = false; }
             else if self.search_open { self.search_open = false; }
             else if self.context_menu.is_some() { self.context_menu = None; }
@@ -1823,6 +1827,42 @@ impl eframe::App for App {
                 }
                 self.handle_action(action);
             }
+        }
+
+        // 6.5 仪表板（OsmAnd Dashboard 卡片流）
+        if self.dashboard_open {
+            area("dashboard").anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+                .show(ctx, |ui| {
+                    style::themed_card_frame(&pal).show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            ui.strong("仪表板");
+                            if ui.button("×").clicked() { self.dashboard_open = false; }
+                        });
+                        let stats = crate::ui::dashboard::DashboardStats {
+                            lat: self.view_lat, lon: self.view_lon, zoom: self.zoom,
+                            favorites: self.favorites.entries.len(),
+                            tracks: 0,
+                            maps: self.layers.tiles.sources.len(),
+                        };
+                        let clicked = {
+                            let icons = &mut self.ui_icons;
+                            crate::ui::dashboard::show(ui, icons, &pal, &stats)
+                        };
+                        if let Some(card) = clicked {
+                            self.dashboard_open = false;
+                            match card {
+                                crate::ui::dashboard::DashboardCard::Search => self.search_open = true,
+                                crate::ui::dashboard::DashboardCard::Favorites => self.show_fav_list = true,
+                                crate::ui::dashboard::DashboardCard::Navigation => self.handle_action(Action::ViaDialog),
+                                crate::ui::dashboard::DashboardCard::Settings => self.handle_action(Action::SettingsDialog),
+                                crate::ui::dashboard::DashboardCard::MapStyles => self.handle_action(Action::StyleDialog),
+                                crate::ui::dashboard::DashboardCard::Measure => self.handle_action(Action::MeasureMode("distance".into())),
+                                crate::ui::dashboard::DashboardCard::Download => self.handle_action(Action::DownloadMap),
+                                crate::ui::dashboard::DashboardCard::Tracks => self.show_results = true,
+                            }
+                        }
+                    });
+                });
         }
 
         // 7. GPS 信息卡（可折叠，默认收起——车载布局地图优先）
