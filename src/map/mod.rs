@@ -21,6 +21,7 @@ pub mod style_engine;
 pub mod svg_icons;
 pub mod render;
 pub mod terrain;
+pub mod terrain_export;
 pub mod tiles;
 
 pub use layers::LayerRenderer;

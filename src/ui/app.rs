@@ -690,6 +690,13 @@ impl App {
                     Err(_) => self.hint = "获取索引超时".into(),
                 }
             }
+            Action::ExportTerrainPng => {
+                self.dialog = Some(Dialog::Input {
+                    title: "导出地形高程图 PNG".into(),
+                    prompt: "输入保存路径（离屏生成，不依赖屏幕截图）：".into(),
+                    key: "__export_terrain_png".into(),
+                });
+            }
             Action::ExportPng => {
                 self.dialog = Some(Dialog::Input {
                     title: "导出地图 PNG".into(),
@@ -1183,6 +1190,30 @@ impl eframe::App for App {
         if !clip.is_empty() {
             self.settings.remove("__clipboard");
             ctx.output_mut(|o| o.copied_text = clip);
+        }
+        // 离屏地形高程图导出：按当前视野采样 128×128 高程网格
+        let terrain_path = self.settings.get("__export_terrain_png", "");
+        if !terrain_path.is_empty() {
+            self.settings.remove("__export_terrain_png");
+            const W: usize = 128;
+            const H: usize = 128;
+            let mut grid = vec![0.0f32; W * H];
+            for j in 0..H {
+                for i in 0..W {
+                    let sx = i as f64 / W as f64 * 800.0;
+                    let sy = j as f64 / H as f64 * 600.0;
+                    let proj = crate::model::proj::Proj::new(self.view_lat, self.view_lon,
+                        self.zoom, 0.0, 800.0, 600.0);
+                    let lat = proj.lat_of(sx, sy);
+                    let lon = proj.lon_of(sx, sy);
+                    grid[j * W + i] = self.layers.terrain.height_at_cached(lat, lon, self.zoom).unwrap_or(0.0);
+                }
+            }
+            match crate::map::terrain_export::export_grid_png(&terrain_path, &grid,
+                W as u32, H as u32, crate::map::terrain_export::TerrainExportMode::Hillshade) {
+                Ok(_) => self.hint = format!("已离屏导出地形图: {}", terrain_path),
+                Err(e) => self.hint = format!("地形图导出失败: {}", e),
+            }
         }
         // 导出地图 PNG 路径提交
         let png_path = self.settings.get("__export_png", "");

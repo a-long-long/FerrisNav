@@ -70,6 +70,7 @@ pub enum Action {
     SaveRouteGpx,
     MeasureMode(String),
     ExportPng,
+    ExportTerrainPng,
     Help,
     About,
     Fullscreen,
@@ -234,6 +235,7 @@ pub fn show(
                         if ui.button("测量面积").clicked() { action = Action::MeasureMode("area".into()); }
                         if ui.button("结束测量").clicked() { action = Action::MeasureMode("off".into()); }
                         if ui.button("导出地图为 PNG…").clicked() { action = Action::ExportPng; }
+                        if ui.button("导出地形高程图 PNG…").clicked() { action = Action::ExportTerrainPng; }
                     });
                     // 12. 设置/关于
                     menu_section(ui, "系统", |ui| {
