@@ -2,9 +2,10 @@
 // 内置 6 源（osm/topo/esri/carto_light/carto_dark/cycle）、{z}/{x}/{y}/{s} 模板、
 // 磁盘缓存 ~/.navdesktop/tiles/<id>/<z>/<x>_<y>.png、父瓦片兜底、失败会话内不重试。
 
+use super::mbtiles::Mbtiles;
 use std::collections::{HashMap, HashSet};
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{mpsc, Arc};
 
@@ -18,6 +19,7 @@ pub struct Source {
     pub max_z: u8,
     pub subs: Vec<String>, // {s} 子域
     pub tms_y: bool,       // TMS Y 翻转
+    pub mbtiles: Option<String>, // 本地 MBTiles 文件路径（Some 时不走网络）
 }
 
 impl Source {
@@ -39,7 +41,7 @@ impl Source {
         } else { Vec::new() };
         Some(Self {
             id: "custom".into(), name: "自定义 XYZ".into(), url: url.into(),
-            min_z: 0, max_z: 19, subs, tms_y: false,
+            min_z: 0, max_z: 19, subs, tms_y: false, mbtiles: None,
         })
     }
 }
@@ -50,22 +52,22 @@ pub fn builtin() -> Vec<Source> {
     vec![
         Source { id: "esri".into(), name: "Esri 卫星影像".into(),
                  url: "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}".into(),
-                 min_z: 0, max_z: 19, subs: vec![], tms_y: false },
+                 min_z: 0, max_z: 19, subs: vec![], tms_y: false, mbtiles: None },
         Source { id: "osm".into(), name: "OpenStreetMap".into(),
                  url: "https://tile.openstreetmap.org/{z}/{x}/{y}.png".into(),
-                 min_z: 0, max_z: 19, subs: vec![], tms_y: false },
+                 min_z: 0, max_z: 19, subs: vec![], tms_y: false, mbtiles: None },
         Source { id: "topo".into(), name: "OpenTopoMap".into(),
                  url: "https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png".into(),
-                 min_z: 0, max_z: 17, subs: vec!["a".into(), "b".into(), "c".into()], tms_y: false },
+                 min_z: 0, max_z: 17, subs: vec!["a".into(), "b".into(), "c".into()], tms_y: false, mbtiles: None },
         Source { id: "carto_light".into(), name: "Carto 浅色（需 API Key）".into(),
                  url: "https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}.png".into(),
-                 min_z: 0, max_z: 19, subs: vec!["a".into(), "b".into(), "c".into(), "d".into()], tms_y: false },
+                 min_z: 0, max_z: 19, subs: vec!["a".into(), "b".into(), "c".into(), "d".into()], tms_y: false, mbtiles: None },
         Source { id: "carto_dark".into(), name: "Carto 深色（需 API Key）".into(),
                  url: "https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}.png".into(),
-                 min_z: 0, max_z: 19, subs: vec!["a".into(), "b".into(), "c".into(), "d".into()], tms_y: false },
+                 min_z: 0, max_z: 19, subs: vec!["a".into(), "b".into(), "c".into(), "d".into()], tms_y: false, mbtiles: None },
         Source { id: "cycle".into(), name: "CycleOSM（需 API Key）".into(),
                  url: "https://{s}.tile.thunderforest.com/cycle/{z}/{x}/{y}.png".into(),
-                 min_z: 0, max_z: 19, subs: vec!["a".into(), "b".into(), "c".into()], tms_y: false },
+                 min_z: 0, max_z: 19, subs: vec!["a".into(), "b".into(), "c".into()], tms_y: false, mbtiles: None },
     ]
 }
 
@@ -73,6 +75,7 @@ pub fn builtin() -> Vec<Source> {
 pub struct TileCache {
     pub dir: PathBuf,
     pub sources: Vec<Source>,
+    pub mbtiles: HashMap<String, Mbtiles>, // source id → 只读 MBTiles 连接
     mem: HashMap<(String, u32, u32, u32), Vec<u8>>,
     failed: HashSet<(String, u32, u32, u32)>,
 }
@@ -118,10 +121,42 @@ impl TileCache {
     pub fn new() -> Self {
         let dir = cache_root().join("tiles");
         let _ = fs::create_dir_all(&dir);
-        Self { dir, sources: builtin(), mem: HashMap::new(), failed: HashSet::new() }
+        Self { dir, sources: builtin(), mbtiles: HashMap::new(), mem: HashMap::new(), failed: HashSet::new() }
     }
 
     pub fn source(&self, id: &str) -> Option<&Source> { self.sources.iter().find(|s| s.id == id) }
+
+    /// 注册本地 MBTiles 文件为瓦片源，返回生成的源 id / 名称
+    pub fn register_mbtiles(&mut self, path: &str) -> Result<Source, String> {
+        let mb = Mbtiles::open(path)?;
+        if !mb.raster_supported() {
+            return Err(format!("不支持的瓦片格式: {}（仅 PNG/JPG/WebP）", mb.format));
+        }
+        let stem = Path::new(path).file_stem()
+            .map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "mb".into());
+        let base: String = stem.chars()
+            .map(|c| if c.is_ascii_alphanumeric() { c.to_ascii_lowercase() } else { '_' })
+            .collect();
+        let mut id = format!("mb_{}", base);
+        let mut seq = 2;
+        while self.source(&id).is_some() {
+            id = format!("mb_{}_{}", base, seq);
+            seq += 1;
+        }
+        let src = Source {
+            id: id.clone(),
+            name: format!("MBTiles · {}", mb.name),
+            url: String::new(),
+            min_z: mb.min_z,
+            max_z: mb.max_z.min(22),
+            subs: Vec::new(),
+            tms_y: false,
+            mbtiles: Some(path.to_string()),
+        };
+        self.sources.push(src.clone());
+        self.mbtiles.insert(id, mb);
+        Ok(src)
+    }
 
     /// 注入/更新用户自定义 XYZ 源（替换已有 custom 项）
     pub fn set_custom_source(&mut self, url: &str) -> bool {
@@ -143,6 +178,11 @@ impl TileCache {
         let key = (src.to_string(), z, x, y);
         if let Some(d) = self.mem.get(&key) { return Some(d.clone()); }
         if self.failed.contains(&key) { return None; }
+        if self.source(src).map(|s| s.mbtiles.is_some()).unwrap_or(false) {
+            let d = self.mbtiles.get(src)?.tile(z, x, y)?;
+            self.mem.insert(key, d.clone());
+            return Some(d);
+        }
         let path = self.cache_path(src, z, x, y);
         if let Ok(d) = fs::read(&path) {
             self.mem.insert(key, d.clone());
@@ -188,7 +228,11 @@ impl TileCache {
     pub fn get_cached(&mut self, src: &str, z: u32, x: u32, y: u32) -> Option<Vec<u8>> {
         let key = (src.to_string(), z, x, y);
         if let Some(d) = self.mem.get(&key) { return Some(d.clone()); }
-        let d = fs::read(self.cache_path(src, z, x, y)).ok()?;
+        let d = if self.source(src).map(|s| s.mbtiles.is_some()).unwrap_or(false) {
+            self.mbtiles.get(src)?.tile(z, x, y)?
+        } else {
+            fs::read(self.cache_path(src, z, x, y)).ok()?
+        };
         self.mem.insert(key, d.clone());
         Some(d)
     }
@@ -208,6 +252,7 @@ impl TileCache {
     /// 把下载请求交给后台线程池（UI 线程专用）
     pub fn queue(&self, dl: &mut Downloader, src: &str, z: u32, x: u32, y: u32) {
         let source = match self.source(src) { Some(s) => s, None => return };
+        if source.mbtiles.is_some() { return; } // 本地库无需下载
         if z < source.min_z as u32 || z > source.max_z as u32 { return; }
         dl.request(source.tile_url(z, x, y), self.cache_path(src, z, x, y));
     }
@@ -326,6 +371,34 @@ mod tests {
         assert_eq!(count_cache_files(&dir), 0);
         assert!(dir.exists(), "缓存根目录应保留");
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn mbtiles_source_serves_tiles_without_network() {
+        use rusqlite::{params, Connection};
+        let mut p = std::env::temp_dir();
+        p.push(format!("ferrisnav-cache-mb-{}.mbtiles", std::process::id()));
+        let _ = fs::remove_file(&p);
+        {
+            let conn = Connection::open(&p).unwrap();
+            conn.execute_batch(
+                "CREATE TABLE metadata (name TEXT, value TEXT);
+                 CREATE TABLE tiles (zoom_level INTEGER, tile_column INTEGER, tile_row INTEGER, tile_data BLOB,
+                                     PRIMARY KEY (zoom_level, tile_column, tile_row));"
+            ).unwrap();
+            conn.execute("INSERT INTO metadata VALUES ('name','测试MB'),('format','png'),('minzoom','1'),('maxzoom','3')", []).unwrap();
+            // z=1, y=0 → TMS row=1
+            conn.execute("INSERT INTO tiles VALUES (1,1,1,?1)", params![vec![1u8, 2, 3]]).unwrap();
+        }
+        let mut cache = TileCache::new();
+        let src = cache.register_mbtiles(p.to_str().unwrap()).unwrap();
+        assert!(src.id.starts_with("mb_"));
+        assert!(src.name.contains("测试MB"));
+        assert_eq!(cache.get_cached(&src.id, 1, 1, 0), Some(vec![1, 2, 3]));
+        assert_eq!(cache.get(&src.id, 1, 1, 0), Some(vec![1, 2, 3]));
+        assert_eq!(cache.get_cached(&src.id, 1, 1, 1), None);
+        drop(cache);
+        let _ = fs::remove_file(&p);
     }
 
     #[test]

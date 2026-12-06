@@ -138,6 +138,7 @@ pub const K_PARAM: &str = "routeParam.";
 pub const K_ALARM: &str = "alarm.";
 pub const K_TILE: &str = "tile.source";
 pub const K_TILE_CUSTOM: &str = "tile.custom.";
+pub const K_MBTILES: &str = "mbtiles.sources"; // 分号分隔的本地 MBTiles 路径
 pub const K_AVOID: &str = "avoid.";
 pub const K_GPXDIR: &str = "gpx.dir";
 pub const K_PNGDIR: &str = "png.dir";

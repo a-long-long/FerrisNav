@@ -193,7 +193,7 @@ fn map_prefs(ui: &mut egui::Ui, s: &mut Settings, dirty: &mut bool) {
     ui.label(format!("瓦片缓存：{} 个文件（~/.navdesktop/tiles）", cached));
     ui.horizontal(|ui| {
         if ui.button("添加 XYZ…").clicked() { s.put("__xyz_prompt", "1"); *dirty = true; }
-        if ui.button("打开 MBTiles…").clicked() { /* TODO: 需 SQLite 解码 */ }
+        if ui.button("打开 MBTiles…").clicked() { s.put("__mbtiles_prompt", "1"); *dirty = true; }
         if ui.button("清除缓存").clicked() {
             let removed = crate::map::tiles::clear_tile_cache();
             ui.label(format!("已清除 {}", removed));

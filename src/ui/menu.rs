@@ -73,6 +73,7 @@ pub fn show(
     anchor: egui::Rect,
     settings: &settings::Settings,
     s: &MenuState,
+    sources: &[crate::map::tiles::Source],
 ) -> Action {
     let mut action = Action::None;
     let width = 268.0;
@@ -123,14 +124,9 @@ pub fn show(
                         if ui.selectable_label(cur.is_empty(), "关闭（纯离线）").clicked() {
                             action = Action::TileSource(String::new());
                         }
-                        for s in crate::map::tiles::builtin() {
-                            if ui.selectable_label(cur == s.id, &s.name).clicked() {
-                                action = Action::TileSource(s.id.clone());
-                            }
-                        }
-                        if !settings.get("tile.customUrl", "").is_empty() {
-                            if ui.selectable_label(cur == "custom", "自定义 XYZ").clicked() {
-                                action = Action::TileSource("custom".into());
+                        for src in sources {
+                            if ui.selectable_label(cur == src.id, &src.name).clicked() {
+                                action = Action::TileSource(src.id.clone());
                             }
                         }
                         if ui.button("POI 显示类别…").clicked() { action = Action::MapPrefsDialog; }

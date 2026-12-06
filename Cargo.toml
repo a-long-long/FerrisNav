@@ -36,6 +36,9 @@ image = "0.24"
 # 在线路由兜底（OSRM GeoJSON）
 serde_json = "1"
 
+# MBTiles 瓦片容器（bundled SQLite，免系统依赖）
+rusqlite = { version = "0.31", features = ["bundled"] }
+
 # 坐标转换（复用 nmea_reader）
 # 已内嵌于 coords/mod.rs
 

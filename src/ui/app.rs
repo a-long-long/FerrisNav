@@ -206,6 +206,11 @@ impl Default for App {
         // 用户自定义 XYZ 源（设置面板输入后持久化）
         let custom_url = app.settings.get("tile.customUrl", "");
         if !custom_url.is_empty() { app.layers.tiles.set_custom_source(&custom_url); }
+        // 恢复已保存的本地 MBTiles 源
+        let saved_mb = app.settings.get(settings::K_MBTILES, "");
+        for path in saved_mb.split(';').filter(|p| !p.is_empty()) {
+            let _ = app.layers.tiles.register_mbtiles(path);
+        }
         // 语音：从设置读取开关，初始化播报路由
         let voice_on = app.settings.get(crate::core::settings::K_VOICE, "1") != "0";
         app.voice.set_enabled(voice_on);
@@ -818,6 +823,38 @@ impl eframe::App for App {
             self.need_save = true;
         }
 
+        // 设置面板请求打开本地 MBTiles
+        if self.settings.get("__mbtiles_prompt", "") == "1" {
+            self.settings.remove("__mbtiles_prompt");
+            self.dialog = Some(crate::ui::dialogs::Dialog::Input {
+                title: "打开 MBTiles 瓦片库".into(),
+                prompt: "输入 .mbtiles 文件完整路径：".into(),
+                key: "__mbtiles_path".into(),
+            });
+            self.need_save = true;
+        }
+        let mb_path = self.settings.get("__mbtiles_path", "");
+        if !mb_path.is_empty() {
+            self.settings.remove("__mbtiles_path");
+            match self.layers.tiles.register_mbtiles(&mb_path) {
+                Ok(src) => {
+                    let id = src.id.clone();
+                    let name = src.name.clone();
+                    let mut list = self.settings.get(settings::K_MBTILES, "");
+                    if !list.split(';').any(|p| p == mb_path) {
+                        if !list.is_empty() { list.push(';'); }
+                        list.push_str(&mb_path);
+                        self.settings.put(settings::K_MBTILES, &list);
+                    }
+                    self.settings.put(settings::K_TILE, &id);
+                    self.layers.clear_textures();
+                    self.hint = format!("MBTiles 已启用：{}", name);
+                }
+                Err(e) => self.hint = format!("MBTiles 打开失败：{}", e),
+            }
+            self.need_save = true;
+        }
+
         // 导航中：每 200ms 用真实 Navigator 推进进度 + 喂播报路由（对齐 nav-desktop onTick 200ms）
         if self.navigating {
             let tick = self.last_voice_tick.get_or_insert_with(std::time::Instant::now);
@@ -1147,7 +1184,7 @@ impl eframe::App for App {
                 egui::pos2(rects.right_col.x as f32, rects.right_col.y as f32 + 7.0 * 56.0),
                 egui::vec2(58.0, 46.0),
             );
-            let action = menu::show(ctx, anchor, &self.settings, &self.menu_state);
+            let action = menu::show(ctx, anchor, &self.settings, &self.menu_state, &self.layers.tiles.sources);
             if action != Action::None {
                 // 滑块连续调整时保持菜单打开
                 if !matches!(action, Action::HillStrength(_) | Action::HillZ(_)) {
