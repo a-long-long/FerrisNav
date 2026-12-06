@@ -1,7 +1,7 @@
-// OsmAnd render.xml 样式引擎（简化但覆盖高频规则）
+// OsmAnd render.xml 样式引擎
 // 解析 <renderingConstant>/<renderingAttribute> 变量表与 <line>/<polygon>/<text>/<point> 规则，
-// 用 tag/value + minzoom/maxzoom 匹配 OBF MapObject，输出 Style。
-// 复杂条件（roadStyle/nightMode/appMode/additional）取默认分支，不影响 90% 常规地图视觉。
+// 用 tag/value + minzoom/maxzoom + nightMode/roadStyle/appMode 条件匹配 OBF MapObject。
+// 条件匹配的规则优先于无条件规则（对齐 nav-desktop RenderingRulesStorage 的 switch 分支）。
 
 use eframe::egui::Color32;
 use quick_xml::events::Event;
@@ -24,6 +24,17 @@ pub struct StyleRule {
     pub fill_color: Option<Color32>,
     pub z_order: i32,
     pub additional: Option<String>,
+    pub night_mode: Option<bool>,
+    pub road_style: Option<String>,
+    pub app_mode: Option<String>,
+}
+
+/// 规则匹配上下文：昼夜 / 道路风格 / 出行方式
+#[derive(Clone, Debug, Default)]
+pub struct RenderContext {
+    pub night: bool,
+    pub road_style: String,
+    pub app_mode: String,
 }
 
 #[derive(Clone, Debug)]
@@ -165,16 +176,24 @@ impl RenderStyle {
         Path::new(env!("CARGO_MANIFEST_DIR")).join("res/styles/net/osmand/render")
     }
 
-    /// 按 tag/value/zoom 查样式（取最精细匹配：tag+value 优先于仅 tag）
+    /// 按 tag/value/zoom 查样式（默认日间、无道路风格）
     pub fn lookup(&self, tag: &str, value: &str, zoom: u8) -> Option<&StyleRule> {
+        self.lookup_with(tag, value, zoom, &RenderContext::default())
+    }
+
+    /// 按 tag/value/zoom + 上下文条件查样式（条件命中优先于通用规则）
+    pub fn lookup_with(&self, tag: &str, value: &str, zoom: u8, ctx: &RenderContext) -> Option<&StyleRule> {
         let mut best: Option<&StyleRule> = None;
         let mut best_score = -1i32;
         for r in &self.rules {
+            if !condition_matches(r, ctx) { continue; }
             if (zoom as i32) < r.minzoom as i32 || (zoom as f64) > r.maxzoom as f64 + 0.5 { continue; }
-            let score = if r.tag == tag && r.value == value { 2 }
+            let mut score = if r.tag == tag && r.value == value { 2 }
                         else if r.tag == tag && r.value == "*" { 1 }
                         else if r.tag == tag { 0 } // tag 命中即可兜底（OBF value 常为编码数字）
                         else { continue };
+            // 条件明确的规则优先（nightMode=true 优先于不区分昼夜的通用规则）
+            if r.night_mode.is_some() || r.road_style.is_some() || r.app_mode.is_some() { score += 3; }
             let better = if score > best_score {
                 true
             } else if score == best_score {
@@ -216,7 +235,26 @@ fn push_rule(rules: &mut Vec<StyleRule>, kind: RuleKind, attrs: &HashMap<String,
         fill_color: expand("fillColor").and_then(|s| parse_color(&s, constants)),
         z_order: attrs.get("layer").and_then(|s| s.parse().ok()).unwrap_or(0),
         additional: attrs.get("additional").cloned(),
+        night_mode: attrs.get("nightMode").and_then(|s| match s.as_str() {
+            "true" => Some(true), "false" => Some(false), _ => None,
+        }),
+        road_style: attrs.get("roadStyle").cloned(),
+        app_mode: attrs.get("appMode").cloned(),
     });
+}
+
+/// 规则条件是否匹配当前渲染上下文
+fn condition_matches(r: &StyleRule, ctx: &RenderContext) -> bool {
+    if let Some(night) = r.night_mode {
+        if night != ctx.night { return false; }
+    }
+    if let Some(style) = &r.road_style {
+        if style != &ctx.road_style { return false; }
+    }
+    if let Some(mode) = &r.app_mode {
+        if mode != &ctx.app_mode { return false; }
+    }
+    true
 }
 
 /// 展开 $variable 引用（最多 4 层，防止循环）
@@ -328,6 +366,45 @@ mod tests {
         let r = st.lookup("highway", "residential", 15).unwrap();
         assert_eq!(r.color, Some(Color32::from_rgb(0xFF, 0, 0)), "apply 应覆盖父 case 颜色");
         assert_eq!(r.stroke_width, Some(7.0), "apply 应覆盖父 case 线宽");
+    }
+
+    #[test]
+    fn night_mode_conditions_select_distinct_colors() {
+        let xml = r##"<renderingStyle name="t">
+          <line>
+            <case tag="highway" value="residential" color="#dddddd"/>
+            <case tag="highway" value="residential" nightMode="true" color="#222222"/>
+          </line>
+        </renderingStyle>"##;
+        let st = RenderStyle::parse(xml).unwrap();
+        let day = st.lookup_with("highway", "residential", 15, &RenderContext::default()).unwrap();
+        let night = st.lookup_with("highway", "residential", 15,
+            &RenderContext { night: true, ..Default::default() }).unwrap();
+        assert_eq!(day.color, Some(Color32::from_rgb(0xDD, 0xDD, 0xDD)));
+        assert_eq!(night.color, Some(Color32::from_rgb(0x22, 0x22, 0x22)));
+    }
+
+    #[test]
+    fn road_style_and_app_mode_conditions() {
+        let xml = r##"<renderingStyle name="t">
+          <line>
+            <case tag="highway" value="primary" color="#ff0000"/>
+            <case tag="highway" value="primary" roadStyle="germanRoadAtlas" color="#ffff00"/>
+            <case tag="highway" value="primary" appMode="bicycle" color="#00ff00"/>
+          </line>
+        </renderingStyle>"##;
+        let st = RenderStyle::parse(xml).unwrap();
+        let base = st.lookup("highway", "primary", 15).unwrap();
+        assert_eq!(base.color, Some(Color32::from_rgb(0xFF, 0, 0)));
+        let de = st.lookup_with("highway", "primary", 15,
+            &RenderContext { road_style: "germanRoadAtlas".into(), ..Default::default() }).unwrap();
+        assert_eq!(de.color, Some(Color32::from_rgb(0xFF, 0xFF, 0)));
+        let bike = st.lookup_with("highway", "primary", 15,
+            &RenderContext { app_mode: "bicycle".into(), ..Default::default() }).unwrap();
+        assert_eq!(bike.color, Some(Color32::from_rgb(0, 0xFF, 0)));
+        let unmatched = st.lookup_with("highway", "primary", 15,
+            &RenderContext { road_style: "unknown".into(), ..Default::default() }).unwrap();
+        assert_eq!(unmatched.color, Some(Color32::from_rgb(0xFF, 0, 0)));
     }
 
     #[test]

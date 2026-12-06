@@ -942,6 +942,14 @@ impl eframe::App for App {
     fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
         self.drain_gps();
         self.input(ctx);
+        // render.xml 条件分支上下文（昼夜 / 道路风格 / 出行方式）
+        crate::map::render::set_render_context(crate::map::style_engine::RenderContext {
+            night: crate::core::daynight::is_night(
+                &self.settings.get(settings::K_DAYNIGHT, "auto"),
+                self.settings.get_int("map.tzOffset", 8) as i32),
+            road_style: self.settings.get("map.roadStyle", ""),
+            app_mode: self.settings.get(settings::K_VEHICLE, "car"),
+        });
         // 在线瓦片/地形后台下载完成 → 重绘以显示新纹理
         if self.layers.poll_downloads() { ctx.request_repaint(); }
 

@@ -68,10 +68,30 @@ pub fn style_for(rule: &EncodingRule) -> Style {
     }
 }
 
-/// 用已加载的 render.xml 样式覆盖内置配色（命中即替换颜色/线宽/填充/zorder）
+static RENDER_CTX: OnceLock<RwLock<super::style_engine::RenderContext>> = OnceLock::new();
+
+/// 设置全局渲染上下文（昼夜 / 道路风格 / 出行方式），由 App 每帧或状态变化时调用
+pub fn set_render_context(ctx: super::style_engine::RenderContext) {
+    let lock = RENDER_CTX.get_or_init(|| RwLock::new(super::style_engine::RenderContext::default()));
+    if let Ok(mut g) = lock.write() { *g = ctx; }
+}
+
+/// 读取当前渲染上下文
+pub fn render_context() -> super::style_engine::RenderContext {
+    RENDER_CTX.get_or_init(|| RwLock::new(super::style_engine::RenderContext::default()))
+        .read().map(|g| g.clone()).unwrap_or_default()
+}
+
+/// 用已加载的 render.xml 样式覆盖内置配色（使用全局渲染上下文）
 pub fn style_from_xml(rule: &EncodingRule, rs: &super::style_engine::RenderStyle, zoom: f64) -> Option<Style> {
+    style_from_xml_with(rule, rs, zoom, &render_context())
+}
+
+/// 带昼夜/道路风格/出行方式的样式匹配
+pub fn style_from_xml_with(rule: &EncodingRule, rs: &super::style_engine::RenderStyle, zoom: f64,
+                           ctx: &super::style_engine::RenderContext) -> Option<Style> {
     let z = (zoom as u8).min(22);
-    let r = rs.lookup(&rule.tag, &rule.value, z)?;
+    let r = rs.lookup_with(&rule.tag, &rule.value, z, ctx)?;
     let fallback = style_for(rule); // 用内置规则兜底线宽/填充（render.xml 的 <apply> 子块尚未展开）
     let width = r.stroke_width.unwrap_or(fallback.width);
     Some(Style {
