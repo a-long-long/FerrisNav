@@ -50,6 +50,8 @@ pub struct App {
     // --- UI 状态 ---
     palette: crate::ui::theme::Palette,
     ui_icons: crate::ui::icons::UiIcons,
+    press_start: Option<std::time::Instant>,
+    long_press_done: bool,
     search_open: bool,
     search_text: String,
     search_history: Vec<String>,
@@ -107,6 +109,7 @@ pub struct App {
     poi_index: Option<crate::map::obf_poi::PoiIndex>,
     poi_results: Vec<crate::map::obf_poi::Poi>,
     show_results: bool,
+    sheet_state: crate::ui::sheet::SheetState,
     selected_poi: Option<crate::map::obf_poi::Poi>,
 
     // --- 地址搜索状态（城市/街道/门牌） ---
@@ -165,6 +168,8 @@ impl Default for App {
             orientation: 0,
             palette: crate::ui::theme::Palette::light(crate::ui::theme::Accent::Default),
             ui_icons: crate::ui::icons::UiIcons::new(),
+            press_start: None,
+            long_press_done: false,
             search_open: false,
             search_text: String::new(),
             search_history: Vec::new(),
@@ -213,6 +218,7 @@ impl Default for App {
             poi_index: None,
             poi_results: Vec::new(),
             show_results: false,
+            sheet_state: crate::ui::sheet::SheetState::Half,
             selected_poi: None,
             address_index: None,
             address_results: Vec::new(),
@@ -975,6 +981,15 @@ impl eframe::App for App {
         self.palette = palette;
         let pal = self.palette;
         self.drain_gps();
+        // OsmAnd 手机版 Back 分层拦截：对话框 → 抽屉 → 搜索 → 右键菜单 → 结果卡 → 退出提示
+        if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+            if self.dialog.is_some() { self.dialog = None; }
+            else if self.menu_open { self.menu_open = false; }
+            else if self.search_open { self.search_open = false; }
+            else if self.context_menu.is_some() { self.context_menu = None; }
+            else if self.show_results { self.show_results = false; }
+            else { self.hint = "再次按 Esc 退出".into(); }
+        }
         self.input(ctx);
         // render.xml 条件分支上下文（昼夜 / 道路风格 / 出行方式）
         crate::map::render::set_render_context(crate::map::style_engine::RenderContext {
@@ -1388,6 +1403,28 @@ impl eframe::App for App {
                         self.context_menu = Some((pos.x, pos.y, lat, lon));
                     }
                 }
+                // 长按地图（OsmAnd ContextMenuLayer.onLongPressEvent）：按下 >500ms 且未拖动时弹上下文菜单
+                let pointer_down = ctx.input(|i| i.pointer.button_down(egui::PointerButton::Primary));
+                if resp.hovered() && pointer_down {
+                    if self.press_start.is_none() { self.press_start = Some(std::time::Instant::now()); }
+                } else {
+                    self.press_start = None;
+                    self.long_press_done = false;
+                }
+                let long_press = self.press_start
+                    .map(|t| t.elapsed() >= std::time::Duration::from_millis(500) && !self.long_press_done)
+                    .unwrap_or(false);
+                if long_press {
+                    if let Some(pos) = resp.interact_pointer_pos() {
+                        let proj = crate::model::proj::Proj::new(self.view_lat, self.view_lon,
+                            self.zoom, 0.0, w as f32, h as f32);
+                        let lat = proj.lat_of(pos.x as f64, pos.y as f64);
+                        let lon = proj.lon_of(pos.x as f64, pos.y as f64);
+                        self.context_menu = Some((pos.x, pos.y, lat, lon));
+                        self.hint = format!("长按选址 {:.5}°N {:.5}°E", lat, lon);
+                        self.long_press_done = true;
+                    }
+                }
                 // 地图点击：测量落点优先，否则拾取起终点
                 if resp.clicked() {
                     if let Some(pos) = resp.interact_pointer_pos() {
@@ -1565,18 +1602,24 @@ impl eframe::App for App {
         // POI + 地址 + 公交搜索结果列表（对齐 nav-desktop results 岛）
         if self.show_results && (!self.poi_results.is_empty() || !self.address_results.is_empty()
             || !self.transit_stop_results.is_empty() || !self.transit_route_results.is_empty()) {
-            area("results").fixed_pos(egui::pos2(rects.results.x as f32, rects.results.y as f32))
+            let sheet_h = (screen.height() as f32 * self.sheet_state.height_ratio()).max(72.0);
+            let sheet_y = screen.height() as f32 - sheet_h - 8.0;
+            area("results").fixed_pos(egui::pos2(rects.results.x as f32, sheet_y))
                 .show(ctx, |ui| {
                     ui.set_width(rects.results.w as f32);
                     style::themed_card_frame(&pal).show(ui, |ui| {
                         ui.horizontal(|ui| {
+                            if ui.button(format!("≡ {}", self.sheet_state.label())).clicked() {
+                                self.sheet_state = self.sheet_state.next();
+                            }
                             ui.strong(format!("搜索结果 ({})",
                                 self.poi_results.len() + self.address_results.len()
                                 + self.transit_stop_results.len() + self.transit_route_results.len()));
                             if ui.button("×").clicked() { self.show_results = false; }
                         });
                         ui.separator();
-                        egui::ScrollArea::vertical().max_height(rects.results.h as f32 - 40.0).show(ui, |ui| {
+                        if self.sheet_state != crate::ui::sheet::SheetState::Collapsed {
+                        egui::ScrollArea::vertical().max_height(sheet_h - 72.0).show(ui, |ui| {
                             let results = self.poi_results.clone();
                             for poi in &results {
                                 let label = if poi.display_name().is_empty() {
@@ -1655,6 +1698,7 @@ impl eframe::App for App {
                                 }
                             }
                         });
+                        } // sheet_state != Collapsed
                     });
                 });
         }
