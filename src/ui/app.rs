@@ -816,6 +816,16 @@ impl eframe::App for App {
                         router.update(route, &self.nav_state, self.nav_state.dist_remaining, speed);
                     }
                 }
+                // 导航自动缩放：速度越高视野越远，平滑过渡避免跳变
+                if self.follow && self.settings.get_bool(settings::K_AUTOSCALE, true) {
+                    let kmh = self.gps.speed_kmh as f64;
+                    let target = if kmh < 20.0 { 17.0 }
+                                 else if kmh < 50.0 { 16.0 }
+                                 else if kmh < 90.0 { 15.0 }
+                                 else { 14.0 };
+                    let delta = target - self.zoom;
+                    if delta.abs() > 0.05 { self.zoom += delta * 0.3; }
+                }
             }
         }
 
