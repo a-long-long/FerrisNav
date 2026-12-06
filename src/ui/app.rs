@@ -112,6 +112,7 @@ pub struct App {
     fav_dialog_idx: Option<usize>,  // 编辑收藏的下标（None=新增）
     show_fav_list: bool,
     show_gpx_info: bool,
+    show_grid: bool,
 }
 
 impl Default for App {
@@ -192,6 +193,7 @@ impl Default for App {
             fav_dialog_idx: None,
             show_fav_list: false,
             show_gpx_info: false,
+            show_grid: true,
         };
         // 语音：从设置读取开关，初始化播报路由
         let voice_on = app.settings.get(crate::core::settings::K_VOICE, "1") != "0";
@@ -736,7 +738,7 @@ impl eframe::App for App {
                     strength: self.settings.get_f64(settings::K_HILL_STRENGTH, 1.0),
                     zf: self.settings.get_f64(settings::K_HILL_Z, 1.0),
                 };
-                crate::ui::panels::map_canvas(ui, &self.gps, self.view_lat, self.view_lon, self.zoom, self.follow, &self.measure, &self.obf_loaded, &self.obf_rules, &self.route_from, &self.route_to, &self.route, &self.poi_results, &self.selected_poi, &self.favorites, &self.gpx_points, &self.track_rec, self.settings.get_bool(settings::K_FAV_SHOW, false), self.settings.get_bool(settings::K_GPX_SHOW, false), &mut self.layers, &layer_style);
+                crate::ui::panels::map_canvas(ui, &self.gps, self.view_lat, self.view_lon, self.zoom, self.follow, &self.measure, &self.obf_loaded, &self.obf_rules, &self.route_from, &self.route_to, &self.route, &self.poi_results, &self.selected_poi, &self.favorites, &self.gpx_points, &self.track_rec, self.settings.get_bool(settings::K_FAV_SHOW, false), self.settings.get_bool(settings::K_GPX_SHOW, false), self.show_grid, &mut self.layers, &layer_style);
 
                 // 地图拖拽平移
                 if resp.dragged() {
@@ -906,7 +908,7 @@ impl eframe::App for App {
                     if btn(ui, "-", "缩小") { self.zoom = (self.zoom - 1.0).max(2.0); }
                     if btn(ui, "N", "指北 / 地图朝向循环") { self.handle_action(Action::OrientationCycle); }
                     if btn(ui, "路", "路线规划") { self.route_exists = true; }
-                    if btn(ui, "格", "切换坐标网格") { /* TODO */ }
+                    if btn(ui, "格", "切换坐标网格") { self.show_grid = !self.show_grid; }
                     let dn = self.settings.get(settings::K_DAYNIGHT, "auto");
                     let dn_icon = if dn == "night" { "夜" } else if dn == "day" { "昼" } else { "自" };
                     if btn(ui, dn_icon, "昼夜模式") {

@@ -38,6 +38,7 @@ pub fn map_canvas(
     track_rec: &crate::data::gpx::TrackRecorder,
     show_fav: bool,
     show_gpx: bool,
+    show_grid: bool,
     layers: &mut crate::map::LayerRenderer,
     layer_style: &LayerStyle,
 ) {
@@ -57,30 +58,32 @@ pub fn map_canvas(
 
     let proj = Proj::new(view_lat, view_lon, zoom, 0.0, rect.width(), rect.height());
 
-    // 经纬网格
-    let step = grid_step(zoom);
-    let lat_min = proj.lat_of(0.0, rect.height() as f64);
-    let lat_max = proj.lat_of(0.0, 0.0);
-    let lon_min = proj.lon_of(0.0, 0.0);
-    let lon_max = proj.lon_of(rect.width() as f64, 0.0);
-    let grid_color = Color32::from_gray(215);
-    let mut lat = (lat_min / step).floor() * step;
-    while lat <= lat_max {
-        let p = proj.from_latlon(lat, view_lon);
-        let y = p.1;
-        if y >= rect.top() && y <= rect.bottom() {
-            painter.line_segment([pos2(rect.left(), y), pos2(rect.right(), y)], Stroke::new(0.5, grid_color));
+    // 经纬网格（可开关）
+    if show_grid {
+        let step = grid_step(zoom);
+        let lat_min = proj.lat_of(0.0, rect.height() as f64);
+        let lat_max = proj.lat_of(0.0, 0.0);
+        let lon_min = proj.lon_of(0.0, 0.0);
+        let lon_max = proj.lon_of(rect.width() as f64, 0.0);
+        let grid_color = Color32::from_gray(215);
+        let mut lat = (lat_min / step).floor() * step;
+        while lat <= lat_max {
+            let p = proj.from_latlon(lat, view_lon);
+            let y = p.1;
+            if y >= rect.top() && y <= rect.bottom() {
+                painter.line_segment([pos2(rect.left(), y), pos2(rect.right(), y)], Stroke::new(0.5, grid_color));
+            }
+            lat += step;
         }
-        lat += step;
-    }
-    let mut lon = (lon_min / step).floor() * step;
-    while lon <= lon_max {
-        let p = proj.from_latlon(view_lat, lon);
-        let x = p.0;
-        if x >= rect.left() && x <= rect.right() {
-            painter.line_segment([pos2(x, rect.top()), pos2(x, rect.bottom())], Stroke::new(0.5, grid_color));
+        let mut lon = (lon_min / step).floor() * step;
+        while lon <= lon_max {
+            let p = proj.from_latlon(view_lat, lon);
+            let x = p.0;
+            if x >= rect.left() && x <= rect.right() {
+                painter.line_segment([pos2(x, rect.top()), pos2(x, rect.bottom())], Stroke::new(0.5, grid_color));
+            }
+            lon += step;
         }
-        lon += step;
     }
 
     // OBF 矢量地图（道路/建筑/水系）
