@@ -582,7 +582,11 @@ impl App {
                 }
             }
             Action::FavAddDialog => self.dialog = Some(Dialog::FavAdd),
-            Action::FavGroupDialog => self.dialog = Some(Dialog::FavGroup),
+            Action::FavGroupDialog => self.dialog = Some(Dialog::Input {
+                title: "新增收藏分组".into(),
+                prompt: "输入分组名称（保存后可在收藏列表中按分组管理）：".into(),
+                key: "__fav_group_new".into(),
+            }),
             Action::ViaDialog => self.dialog = Some(Dialog::ViaDialog),
             Action::AlarmDialog => self.dialog = Some(Dialog::Alarm),
             Action::GpxImport => {
@@ -657,6 +661,25 @@ impl eframe::App for App {
         self.input(ctx);
         // 在线瓦片/地形后台下载完成 → 重绘以显示新纹理
         if self.layers.poll_downloads() { ctx.request_repaint(); }
+
+        // 新增收藏分组
+        let new_group = self.settings.get("__fav_group_new", "");
+        if !new_group.is_empty() {
+            self.settings.remove("__fav_group_new");
+            let name = new_group.trim().to_string();
+            if !name.is_empty() && !self.favorites.groups.iter().any(|g| g.name == name) {
+                let color = self.favorites.next_color();
+                self.favorites.groups.push(crate::data::favorites::Group {
+                    name: name.clone(), color, hidden: false,
+                });
+                self.save_favorites();
+                self.hint = format!("已新增分组: {}", name);
+            } else {
+                self.hint = "分组名无效或已存在".into();
+            }
+            self.dialog = None;
+            self.need_save = true;
+        }
 
         // 收藏添加对话框：保存 / 取消
         if self.settings.get("__fav_save", "") == "1" {
