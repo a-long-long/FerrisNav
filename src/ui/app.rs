@@ -80,6 +80,7 @@ pub struct App {
     road_graph: Option<crate::route::astar::RoadGraph>,
     osrm: crate::route::osrm::OsrmPlanner,
     route: Option<crate::model::route::Route>,
+    alt_routes: Vec<(crate::route::astar::PlanProfile, crate::model::route::Route)>,
     route_from: Option<(f64, f64)>,
     route_to: Option<(f64, f64)>,
     vias: Vec<(f64, f64)>,
@@ -104,6 +105,8 @@ pub struct App {
     voice: crate::voice::tts::VoicePlayer,
     voice_router: Option<crate::voice::router::VoiceRouter>,
     last_voice_tick: Option<std::time::Instant>,
+    off_route_ticks: u32,
+    last_replan: Option<std::time::Instant>,
 
     // --- 导航进度状态（Navigator.State） ---
     nav_state: crate::model::route::NavState,
@@ -166,6 +169,7 @@ impl Default for App {
             road_graph: None,
             osrm: crate::route::osrm::OsrmPlanner::new(),
             route: None,
+            alt_routes: Vec::new(),
             route_from: None,
             route_to: None,
             vias: Vec::new(),
@@ -182,6 +186,8 @@ impl Default for App {
             voice: crate::voice::tts::VoicePlayer::new(),
             voice_router: None,
             last_voice_tick: None,
+            off_route_ticks: 0,
+            last_replan: None,
             nav_state: crate::model::route::NavState::default(),
             favorites: {
                 let mut f = crate::data::favorites::Favorites::load();
@@ -217,6 +223,10 @@ impl Default for App {
         let units = crate::core::units::Units::from_str(&app.settings.get(crate::core::settings::K_UNITS, "METRIC"));
         app.voice_router = Some(crate::voice::router::VoiceRouter::new(app.voice.clone(), units));
 
+        // 启动自动定位（UDP 10110 / 已存在串口 / Windows 系统定位）
+        if app.settings.get_bool("gps.auto", true) {
+            app.reader = crate::gps::auto_locate();
+        }
         if let Some(path) = startup_obf {
             app.load_obf(&path);
         }
@@ -412,11 +422,22 @@ impl App {
                 None => { ok = false; break; }
             }
         }
+        // 备选方案：无途经点时用三策略规划；经去重后存起来供菜单切换
+        self.alt_routes.clear();
+        if self.vias.is_empty() {
+            for (p, r) in graph.plan_alternatives(from, to) {
+                if self.alt_routes.iter().all(|(_, e)| (e.total_distance - r.total_distance).abs() > 1.0
+                    || e.points.len() != r.points.len()) {
+                    self.alt_routes.push((p, r));
+                }
+            }
+        }
         match merged {
             Some(r) if ok => {
-                self.hint = format!("路线: {} 点, {:.0} m, {:.0} 秒{}",
+                self.hint = format!("路线: {} 点, {:.0} m, {:.0} 秒{} · {} 个方案",
                     r.points.len(), r.total_distance, r.total_time,
-                    if self.vias.is_empty() { String::new() } else { format!("（含 {} 个途经点）", self.vias.len()) });
+                    if self.vias.is_empty() { String::new() } else { format!("（含 {} 个途经点）", self.vias.len()) },
+                    self.alt_routes.len() + 1);
                 self.route_exists = true;
                 self.route = Some(r);
             }
@@ -478,7 +499,16 @@ impl App {
                 self.reader = Some(crate::gps::start_simulated());
                 self.hint = "模拟定位已启动（上海陆家嘴绕圈）".into();
             }
-            Action::SystemGps | Action::SerialGps => {
+            Action::SystemGps => {
+                match crate::gps::connect_system() {
+                    Ok(r) => { self.reader = Some(r); self.hint = "系统定位已启动".into(); }
+                    Err(e) => self.hint = format!("系统定位不可用: {}", e),
+                }
+            }
+            Action::SerialGps => {
+                if self.settings.get("gps.serial", "").is_empty() {
+                    self.settings.put("gps.serial", "COM3");
+                }
                 self.dialog = Some(Dialog::Input {
                     title: "串口 GPS (SPP)".into(),
                     prompt: "输入 COM 口或设备路径（Windows: COM3 / Linux: /dev/ttyUSB0）：".into(),
@@ -486,6 +516,9 @@ impl App {
                 });
             }
             Action::NmeaUdp => {
+                if self.settings.get("gps.udpPort", "").is_empty() {
+                    self.settings.put("gps.udpPort", "10110");
+                }
                 self.dialog = Some(Dialog::Input {
                     title: "NMEA over UDP".into(),
                     prompt: "输入 UDP 端口（默认 10110）：".into(),
@@ -569,6 +602,14 @@ impl App {
             Action::TestVoice => {
                 self.voice.say("前方300米右转，进入南京路");
                 self.hint = format!("测试播报已排队（后端: {}）", self.voice.backend_name());
+            }
+            Action::UseAltRoute(i) => {
+                if let Some((_, r)) = self.alt_routes.get(i) {
+                    self.route = Some(r.clone());
+                    self.route_exists = true;
+                    self.hint = format!("已切换到方案{}", i + 2);
+                    if let Some(vr) = self.voice_router.as_mut() { vr.reset(); }
+                }
             }
             Action::ReverseRoute => {
                 if let (Some(a), Some(b)) = (self.route_from, self.route_to) {
@@ -884,6 +925,30 @@ impl eframe::App for App {
                         router.update(route, &self.nav_state, self.nav_state.dist_remaining, speed);
                     }
                 }
+                // 偏航自动重规划：连续 8 tick（约 1.6s）偏离且距上次 >8s 则从当前位置重算
+                if self.nav_state.off_route {
+                    self.off_route_ticks += 1;
+                } else {
+                    self.off_route_ticks = 0;
+                }
+                let cooldown_ok = self.last_replan
+                    .map(|t| t.elapsed() >= std::time::Duration::from_secs(8))
+                    .unwrap_or(true);
+                if self.off_route_ticks >= 8 && cooldown_ok && self.gps.fix_valid {
+                    if let Some(to) = self.route_to {
+                        self.route_from = Some((self.gps.latitude, self.gps.longitude));
+                        self.vias.clear();
+                        self.last_replan = Some(std::time::Instant::now());
+                        self.off_route_ticks = 0;
+                        self.compute_route();
+                        if let Some(r) = self.route.as_mut() {
+                            crate::route::navigator::apply_nearest(r, self.gps.latitude, self.gps.longitude);
+                        }
+                        if let Some(vr) = self.voice_router.as_mut() { vr.reset(); vr.start(); }
+                        self.voice.say("已偏离路线，正在重新规划");
+                        self.hint = "偏航，已自动重新规划路线".into();
+                    }
+                }
                 // 导航自动缩放：速度越高视野越远，平滑过渡避免跳变
                 if self.follow && self.settings.get_bool(settings::K_AUTOSCALE, true) {
                     let kmh = self.gps.speed_kmh as f64;
@@ -895,6 +960,27 @@ impl eframe::App for App {
                     if delta.abs() > 0.05 { self.zoom += delta * 0.3; }
                 }
             }
+        }
+
+        // GPS 定位源输入对话框提交后真正连接
+        let serial = self.settings.get("gps.serial", "");
+        if !serial.is_empty() && self.settings.get("__gps_applied", "") != serial {
+            match crate::gps::connect_serial(&serial) {
+                Ok(r) => { self.reader = Some(r); self.hint = format!("串口定位已连接: {}", serial); }
+                Err(e) => self.hint = format!("串口定位失败: {}", e),
+            }
+            self.settings.put("__gps_applied", &serial);
+        }
+        let udp_port = self.settings.get("gps.udpPort", "");
+        if !udp_port.is_empty() && self.settings.get("__udp_applied", "") != udp_port {
+            match udp_port.parse::<u16>() {
+                Ok(p) => match crate::gps::connect_udp(p) {
+                    Ok(r) => { self.reader = Some(r); self.hint = format!("UDP 定位已连接: {}", p); }
+                    Err(e) => self.hint = format!("UDP 定位失败: {}", e),
+                },
+                Err(_) => self.hint = "UDP 端口必须是 0-65535 的数字".into(),
+            }
+            self.settings.put("__udp_applied", &udp_port);
         }
 
         // OBF 路径输入对话框提交后加载
@@ -1184,7 +1270,7 @@ impl eframe::App for App {
                 egui::pos2(rects.right_col.x as f32, rects.right_col.y as f32 + 7.0 * 56.0),
                 egui::vec2(58.0, 46.0),
             );
-            let action = menu::show(ctx, anchor, &self.settings, &self.menu_state, &self.layers.tiles.sources);
+            let action = menu::show(ctx, anchor, &self.settings, &self.menu_state, &self.layers.tiles.sources, &self.alt_routes);
             if action != Action::None {
                 // 滑块连续调整时保持菜单打开
                 if !matches!(action, Action::HillStrength(_) | Action::HillZ(_)) {

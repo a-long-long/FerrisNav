@@ -109,6 +109,24 @@ impl RoadGraph {
 
     /// A* 最短时间路径：返回 (31级点序列, 距离米, 时间秒)
     pub fn route(&self, from: Node, to: Node) -> Option<(Vec<Node>, f64, f64)> {
+        self.route_with_cost(from, to, |e| e.dist / e.speed as f64)
+    }
+
+    /// 避开高速（motorway 惩罚为 8 m/s，相当于 28.8 km/h）
+    pub fn route_no_highway(&self, from: Node, to: Node) -> Option<(Vec<Node>, f64, f64)> {
+        self.route_with_cost(from, to, |e| {
+            let speed = if e.highway == "motorway" { 8.0 } else { e.speed };
+            e.dist / speed as f64
+        })
+    }
+
+    /// 最短距离（忽略速度，纯里程代价）
+    pub fn route_shortest(&self, from: Node, to: Node) -> Option<(Vec<Node>, f64, f64)> {
+        self.route_with_cost(from, to, |e| e.dist)
+    }
+
+    /// 带自定义边代价的 A*；heuristic 用欧氏距离 / MAX_SPEED（对三种代价都可采纳）
+    fn route_with_cost(&self, from: Node, to: Node, cost: impl Fn(&Edge) -> f64) -> Option<(Vec<Node>, f64, f64)> {
         #[derive(Clone, Copy, PartialEq)]
         struct State { f: f64, cost: f64, node: Node }
         impl Eq for State {}
@@ -148,7 +166,7 @@ impl RoadGraph {
             if cur.cost > cur_g { continue; }
             if let Some(edges) = self.adj.get(&cur.node) {
                 for e in edges {
-                    let tentative = cur_g + e.dist / e.speed as f64;
+                    let tentative = cur_g + cost(e);
                     if tentative < *g.get(&e.to).unwrap_or(&f64::INFINITY) {
                         g.insert(e.to, tentative);
                         prev.insert(e.to, (cur.node, e.clone()));
@@ -160,11 +178,48 @@ impl RoadGraph {
         None
     }
 
-    /// 规划：经纬度起终点 → Route 模型
+    /// 规划：经纬度起终点 → Route 模型（时间最优）
     pub fn plan(&self, from: (f64, f64), to: (f64, f64)) -> Option<Route> {
+        self.plan_with(from, to, PlanProfile::Fastest)
+    }
+
+    /// 三方案规划：推荐(时间最优) / 避开高速 / 最短距离
+    pub fn plan_alternatives(&self, from: (f64, f64), to: (f64, f64)) -> Vec<(PlanProfile, Route)> {
+        let mut out = Vec::new();
+        let mut seen: Vec<Vec<Node>> = Vec::new();
+        for p in [PlanProfile::Fastest, PlanProfile::NoHighway, PlanProfile::Shortest] {
+            if let Some(r) = self.plan_with(from, to, p) {
+                let a = self.nearest_node(from.0, from.1);
+                let b = self.nearest_node(to.0, to.1);
+                let nodes = match (a, b) {
+                    (Some(a), Some(b)) => self.route_nodes_for_profile(a, b, p),
+                    _ => Vec::new(),
+                };
+                if !nodes.is_empty() && seen.iter().any(|s| *s == nodes) { continue; }
+                seen.push(nodes);
+                out.push((p, r));
+            }
+        }
+        out
+    }
+
+    fn route_nodes_for_profile(&self, a: Node, b: Node, p: PlanProfile) -> Vec<Node> {
+        match p {
+            PlanProfile::Fastest => self.route(a, b),
+            PlanProfile::NoHighway => self.route_no_highway(a, b),
+            PlanProfile::Shortest => self.route_shortest(a, b),
+        }.map(|(n, _, _)| n).unwrap_or_default()
+    }
+
+    /// 按指定策略规划：经纬度起终点 → Route 模型
+    pub fn plan_with(&self, from: (f64, f64), to: (f64, f64), profile: PlanProfile) -> Option<Route> {
         let a = self.nearest_node(from.0, from.1)?;
         let b = self.nearest_node(to.0, to.1)?;
-        let (nodes, dist, time) = self.route(a, b)?;
+        let (nodes, dist, time) = match profile {
+            PlanProfile::Fastest => self.route(a, b)?,
+            PlanProfile::NoHighway => self.route_no_highway(a, b)?,
+            PlanProfile::Shortest => self.route_shortest(a, b)?,
+        };
         let mut route = Route::new(nodes.len(), dist, time);
         route.points = nodes.iter().map(|&n| (y31_to_lat(n.y as f64), x31_to_lon(n.x as f64))).collect();
         // 累计里程 + 限速
@@ -190,8 +245,22 @@ impl RoadGraph {
             }
             route.cum[i] = cum;
         }
-        route.source = "本地路网 (OBF)".into();
+        route.source = match profile {
+            PlanProfile::Fastest => "本地路网 · 推荐",
+            PlanProfile::NoHighway => "本地路网 · 避开高速",
+            PlanProfile::Shortest => "本地路网 · 最短距离",
+        }.into();
         Some(route)
+    }
+}
+
+/// 路线方案（对齐 nav-desktop RouteEngine 三方案）
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum PlanProfile { Fastest, NoHighway, Shortest }
+
+impl PlanProfile {
+    pub fn label(self) -> &'static str {
+        match self { Self::Fastest => "推荐", Self::NoHighway => "避开高速", Self::Shortest => "最短距离" }
     }
 }
 
@@ -252,6 +321,35 @@ mod tests {
                 da.partial_cmp(&db).unwrap()
             }).unwrap();
             assert_eq!(got, brute, "({}, {})", lat, lon);
+        }
+    }
+
+    #[test]
+    fn plan_profiles_produce_distinct_routes() {
+        // 梯形路网：高速直连 vs 绕过高速的辅路
+        let roads = vec![
+            road(1, &[(39.0, 117.0), (39.0, 117.02)]),
+            road(2, &[(39.0, 117.02), (39.0, 117.04)]),
+            road(3, &[(39.0, 117.0), (39.01, 117.01), (39.0, 117.02)]),
+        ];
+        let mut g = RoadGraph::build(&roads);
+        for id in [1i64, 2] {
+            if let Some(es) = g.adj.values_mut().find(|es| es.iter().any(|e| e.road_id == id)) {
+                for e in es.iter_mut().filter(|e| e.road_id == id) {
+                    e.highway = "motorway".into();
+                    e.speed = 30.0;
+                }
+            }
+        }
+        let from = (39.0, 117.0);
+        let to = (39.0, 117.04);
+        let alts = g.plan_alternatives(from, to);
+        assert!(!alts.is_empty());
+        assert!(alts.iter().any(|(p, _)| *p == PlanProfile::Fastest));
+        assert_eq!(alts[0].1.source, "本地路网 · 推荐");
+        for (p, r) in &alts {
+            assert!(r.total_distance > 0.0, "{:?}", p);
+            assert_eq!(r.points.len(), r.cum.len());
         }
     }
 

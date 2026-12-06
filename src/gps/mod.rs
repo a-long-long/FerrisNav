@@ -7,8 +7,10 @@
 
 pub mod connection;
 pub mod nmea;
+pub mod serial;
 pub mod track;
 
 pub use connection::{connect_tcp, start_simulated, GpsEvent, GpsReader};
+pub use serial::{auto_locate, connect_serial, connect_system, connect_udp};
 pub use nmea::{parse_nmea, GpsInfo, Satellite};
 pub use track::{start_track_playback, interpolate_at, TrackFix, TrackPlayOptions, TrackTimeline};

@@ -29,6 +29,7 @@ pub enum Action {
     DownloadMap,
     ImportGpx,
     ReverseRoute,
+    UseAltRoute(usize),
     PickStart,
     PickVia,
     ClearVias,
@@ -74,6 +75,7 @@ pub fn show(
     settings: &settings::Settings,
     s: &MenuState,
     sources: &[crate::map::tiles::Source],
+    alt_routes: &[(crate::route::astar::PlanProfile, crate::model::route::Route)],
 ) -> Action {
     let mut action = Action::None;
     let width = 268.0;
@@ -156,6 +158,11 @@ pub fn show(
                         if ui.button("选择起点（地图点击）").clicked() { action = Action::PickStart; }
                         if ui.button("选择终点（地图点击）").clicked() { action = Action::PickDestination; }
                         if ui.button("计算路线").clicked() { action = Action::ComputeRoute; }
+                        for (i, (p, r)) in alt_routes.iter().enumerate() {
+                            if ui.button(format!("方案{}：{} · {:.1}km", i + 2, p.label(), r.total_distance / 1000.0)).clicked() {
+                                action = Action::UseAltRoute(i);
+                            }
+                        }
                         if ui.button("开始导航").clicked() { action = Action::StartNavigation; }
                         if ui.button("停止导航").clicked() { action = Action::StopNavigation; }
                         if ui.button("路线参数…").clicked() { action = Action::RoutePrefs; }
