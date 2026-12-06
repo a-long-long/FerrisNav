@@ -48,6 +48,7 @@ pub struct App {
     orientation: i32, // 0=北朝上 1=航向朝上 2=手动
 
     // --- UI 状态 ---
+    palette: crate::ui::theme::Palette,
     search_open: bool,
     search_text: String,
     search_history: Vec<String>,
@@ -161,6 +162,7 @@ impl Default for App {
             rotate: 0.0,
             follow: true,
             orientation: 0,
+            palette: crate::ui::theme::Palette::light(crate::ui::theme::Accent::Default),
             search_open: false,
             search_text: String::new(),
             search_history: Vec::new(),
@@ -950,6 +952,16 @@ impl App {
 
 impl eframe::App for App {
     fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
+        // OsmAnd 手机版主题：明暗 + 配置文件强调色（全局注入 egui visuals）
+        let night_ui = crate::core::daynight::is_night(
+            &self.settings.get(settings::K_DAYNIGHT, "auto"),
+            self.settings.get_int("map.tzOffset", 8) as i32);
+        let accent = crate::ui::theme::Accent::from_vehicle(&self.settings.get(settings::K_VEHICLE, "car"));
+        let theme = if night_ui { crate::ui::theme::Theme::Dark } else { crate::ui::theme::Theme::Light };
+        let palette = crate::ui::theme::Palette::for_mode(theme, accent);
+        crate::ui::theme::install(ctx, &palette);
+        self.palette = palette;
+        let pal = self.palette;
         self.drain_gps();
         self.input(ctx);
         // render.xml 条件分支上下文（昼夜 / 道路风格 / 出行方式）
@@ -1481,7 +1493,7 @@ impl eframe::App for App {
             area("top_bar").fixed_pos(egui::pos2(rects.top_bar.x as f32, rects.top_bar.y as f32))
                 .show(ctx, |ui| {
                     ui.set_width(rects.top_bar.w as f32);
-                    style::card_frame(ui).show(ui, |ui| {
+                    style::themed_card_frame(&pal).show(ui, |ui| {
                         ui.horizontal(|ui| {
                             let response = ui.add(egui::TextEdit::singleline(&mut self.search_text)
                                 .hint_text("搜索地点/类别…").desired_width(rects.top_bar.w as f32 - 90.0));
@@ -1544,7 +1556,7 @@ impl eframe::App for App {
             area("results").fixed_pos(egui::pos2(rects.results.x as f32, rects.results.y as f32))
                 .show(ctx, |ui| {
                     ui.set_width(rects.results.w as f32);
-                    style::card_frame(ui).show(ui, |ui| {
+                    style::themed_card_frame(&pal).show(ui, |ui| {
                         ui.horizontal(|ui| {
                             ui.strong(format!("搜索结果 ({})",
                                 self.poi_results.len() + self.address_results.len()
@@ -1656,7 +1668,7 @@ impl eframe::App for App {
             area("route_card").fixed_pos(egui::pos2(rects.route_card.x as f32, rects.route_card.y as f32))
                 .show(ctx, |ui| {
                     ui.set_width(rects.route_card.w as f32);
-                    style::card_frame(ui).show(ui, |ui| {
+                    style::themed_card_frame(&pal).show(ui, |ui| {
                         ui.horizontal(|ui| {
                             ui.strong("路线");
                             if ui.button("×").clicked() { self.handle_action(Action::ClearRoute); }
@@ -1722,7 +1734,7 @@ impl eframe::App for App {
         if self.show_skyplot {
             area("gps_card").anchor(egui::Align2::RIGHT_TOP, egui::vec2(-80.0, 8.0))
                 .show(ctx, |ui| {
-                    style::card_frame(ui).show(ui, |ui| {
+                    style::themed_card_frame(&pal).show(ui, |ui| {
                         ui.set_width(230.0);
                         ui.horizontal(|ui| {
                             ui.heading("GPS");
@@ -1739,7 +1751,7 @@ impl eframe::App for App {
             area("fav_list").anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
                 .show(ctx, |ui| {
                     ui.set_width(420.0);
-                    style::card_frame(ui).show(ui, |ui| {
+                    style::themed_card_frame(&pal).show(ui, |ui| {
                         ui.horizontal(|ui| {
                             ui.strong(format!("收藏 ({})", self.favorites.entries.len()));
                             if ui.button("×").clicked() { self.show_fav_list = false; }

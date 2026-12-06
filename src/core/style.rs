@@ -14,6 +14,18 @@ pub const BORDER: Color32 = Color32::from_rgb(0xE3, 0xE3, 0xE3);
 pub const GREEN: Color32 = Color32::from_rgb(0x2E, 0x7D, 0x32);
 pub const RED: Color32 = Color32::from_rgb(0xD3, 0x2F, 0x2F);
 
+/// 按 OsmAnd 主题色板生成卡片 Frame
+pub fn themed_card_frame(p: &crate::ui::theme::Palette) -> egui::Frame {
+    egui::Frame {
+        inner_margin: egui::Margin::same(8.0),
+        outer_margin: egui::Margin::ZERO,
+        rounding: egui::Rounding::same(8.0),
+        fill: p.card_glass,
+        stroke: egui::Stroke::new(0.5_f32, p.border),
+        ..Default::default()
+    }
+}
+
 /// 圆角卡片 Frame（对齐 skin.css .topbar-card）
 pub fn card_frame(_ui: &egui::Ui) -> egui::Frame {
     egui::Frame {
