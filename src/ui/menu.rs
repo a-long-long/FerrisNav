@@ -126,6 +126,11 @@ pub fn show(
                                 action = Action::TileSource(s.id.clone());
                             }
                         }
+                        if !settings.get("tile.customUrl", "").is_empty() {
+                            if ui.selectable_label(cur == "custom", "自定义 XYZ").clicked() {
+                                action = Action::TileSource("custom".into());
+                            }
+                        }
                         if ui.button("POI 显示类别…").clicked() { action = Action::MapPrefsDialog; }
                         if ui.button("地图源…").clicked() { action = Action::MapPrefsDialog; }
                         if ui.button("清除路线").clicked() { action = Action::ClearRoute; }

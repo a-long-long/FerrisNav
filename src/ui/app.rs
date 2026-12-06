@@ -195,6 +195,9 @@ impl Default for App {
             show_gpx_info: false,
             show_grid: true,
         };
+        // 用户自定义 XYZ 源（设置面板输入后持久化）
+        let custom_url = app.settings.get("tile.customUrl", "");
+        if !custom_url.is_empty() { app.layers.tiles.set_custom_source(&custom_url); }
         // 语音：从设置读取开关，初始化播报路由
         let voice_on = app.settings.get(crate::core::settings::K_VOICE, "1") != "0";
         app.voice.set_enabled(voice_on);
@@ -654,6 +657,30 @@ impl eframe::App for App {
         self.input(ctx);
         // 在线瓦片/地形后台下载完成 → 重绘以显示新纹理
         if self.layers.poll_downloads() { ctx.request_repaint(); }
+
+        // 设置面板请求输入自定义 XYZ URL
+        if self.settings.get("__xyz_prompt", "") == "1" {
+            self.settings.remove("__xyz_prompt");
+            self.dialog = Some(crate::ui::dialogs::Dialog::Input {
+                title: "自定义 XYZ 瓦片源".into(),
+                prompt: "输入 URL 模板（需含 {z}/{x}/{y}，可选 {s} 子域）：".into(),
+                key: "__xyz_url".into(),
+            });
+            self.need_save = true;
+        }
+        let xyz_url = self.settings.get("__xyz_url", "");
+        if !xyz_url.is_empty() {
+            self.settings.remove("__xyz_url");
+            if self.layers.tiles.set_custom_source(&xyz_url) {
+                self.settings.put("tile.customUrl", &xyz_url);
+                self.settings.put(settings::K_TILE, "custom");
+                self.layers.clear_textures();
+                self.hint = "自定义 XYZ 源已启用".into();
+            } else {
+                self.hint = "XYZ URL 必须包含 {z}/{x}/{y}".into();
+            }
+            self.need_save = true;
+        }
 
         // 导航中：每 200ms 用真实 Navigator 推进进度 + 喂播报路由（对齐 nav-desktop onTick 200ms）
         if self.navigating {

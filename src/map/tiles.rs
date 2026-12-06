@@ -30,6 +30,18 @@ impl Source {
             .replace("{y}", &sy.to_string())
             .replace("{s}", &sub)
     }
+
+    /// 用户自定义 XYZ 源：URL 必须含 {z}/{x}/{y}，{s} 可选子域
+    pub fn custom(url: &str) -> Option<Self> {
+        if !(url.contains("{z}") && url.contains("{x}") && url.contains("{y}")) { return None; }
+        let subs = if url.contains("{s}") {
+            vec!["a".into(), "b".into(), "c".into()]
+        } else { Vec::new() };
+        Some(Self {
+            id: "custom".into(), name: "自定义 XYZ".into(), url: url.into(),
+            min_z: 0, max_z: 19, subs, tms_y: false,
+        })
+    }
 }
 
 /// 内置瓦片源（对齐 Tiles.builtin()）
@@ -110,6 +122,17 @@ impl TileCache {
     }
 
     pub fn source(&self, id: &str) -> Option<&Source> { self.sources.iter().find(|s| s.id == id) }
+
+    /// 注入/更新用户自定义 XYZ 源（替换已有 custom 项）
+    pub fn set_custom_source(&mut self, url: &str) -> bool {
+        let src = match Source::custom(url) { Some(s) => s, None => return false };
+        if let Some(i) = self.sources.iter().position(|s| s.id == "custom") {
+            self.sources[i] = src;
+        } else {
+            self.sources.push(src);
+        }
+        true
+    }
 
     fn cache_path(&self, src: &str, z: u32, x: u32, y: u32) -> PathBuf {
         self.dir.join(src).join(z.to_string()).join(format!("{}_{}.png", x, y))
@@ -303,6 +326,20 @@ mod tests {
         assert_eq!(count_cache_files(&dir), 0);
         assert!(dir.exists(), "缓存根目录应保留");
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn custom_source_validation() {
+        assert!(Source::custom("https://example.com/{z}/{x}/{y}.png").is_some());
+        assert!(Source::custom("https://example.com/{z}/{x}.png").is_none());
+        let s = Source::custom("https://{s}.example.com/{z}/{x}/{y}.png").unwrap();
+        assert_eq!(s.subs.len(), 3);
+        assert!(s.tile_url(3, 1, 2).contains("/3/1/2.png"));
+        let mut cache = TileCache::new();
+        assert!(cache.set_custom_source("https://x/{z}/{x}/{y}.png"));
+        assert!(cache.source("custom").is_some());
+        assert!(!cache.set_custom_source("bad-url"));
+        assert_eq!(cache.source("custom").unwrap().id, "custom"); // 非法 URL 不覆盖已有源
     }
 
     #[test]
