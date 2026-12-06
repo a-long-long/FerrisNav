@@ -21,4 +21,4 @@ pub use obf_address::{AddressEntry, AddressIndex, AddrKind};
 pub use obf_nameindex::{NameIndex, NameIndexEntry};
 pub use obf_poi::{Poi, PoiIndex};
 pub use obf_routing::{RouteDataObject, RoutingIndex};
-pub use obf_transport::{IncompleteRoute, TransitIndex, TransitRoute, TransitStop};
+pub use obf_transport::{IncompleteRoute, MergedRoute, TransitIndex, TransitRoute, TransitStop};

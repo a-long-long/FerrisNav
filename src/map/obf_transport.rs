@@ -33,6 +33,7 @@ pub struct TransitRouteStop {
 #[derive(Clone, Debug, Default)]
 pub struct TransitRoute {
     pub id: i64,
+    pub file_offset: usize, // 相对 transportIndex 起点的消息偏移（供 incompleteRoutes 关联）
     pub name: String,
     pub ref_no: String,
     pub route_type: String,
@@ -114,6 +115,41 @@ impl TransitIndex {
     }
 }
 
+/// 跨多个 OBF 分块合并后的完整线路
+#[derive(Clone, Debug, Default)]
+pub struct MergedRoute {
+    pub id: u64,
+    pub name: String,
+    pub stops: Vec<TransitRouteStop>,
+}
+
+/// 按 routeId 收集各分块的线路片段，按 routeRef 偏移顺序拼接站点序列。
+/// 各分块的偏移基准是其自身 transportIndex 起点，因此只在所属分块内查找线路。
+pub fn merge_incomplete_routes(indices: &[TransitIndex]) -> Vec<MergedRoute> {
+    let mut groups: std::collections::HashMap<u64, Vec<(&TransitIndex, &IncompleteRoute)>> =
+        std::collections::HashMap::new();
+    for idx in indices {
+        for ir in &idx.incomplete_routes {
+            groups.entry(ir.id).or_default().push((idx, ir));
+        }
+    }
+    let mut out = Vec::new();
+    for (id, mut parts) in groups {
+        parts.sort_by_key(|(_, ir)| ir.route_offset);
+        let mut stops = Vec::new();
+        let mut name = String::new();
+        for (idx, ir) in &parts {
+            if name.is_empty() { name = ir.ref_no.clone(); }
+            if let Some(route) = idx.routes.iter().find(|r| r.file_offset == ir.route_offset) {
+                stops.extend(route.stops.iter().cloned());
+            }
+        }
+        if !stops.is_empty() { out.push(MergedRoute { id, name, stops }); }
+    }
+    out.sort_by_key(|r| r.id);
+    out
+}
+
 fn distance_m(a_lat: f64, a_lon: f64, b_lat: f64, b_lon: f64) -> f64 {
     let la1 = a_lat.to_radians();
     let la2 = b_lat.to_radians();
@@ -148,14 +184,15 @@ pub fn read_transport_index(file: &ObfFile, bbox: Option<(i32, i32, i32, i32)>) 
 fn parse_transport_region(buf: &[u8], bbox: Option<(i32, i32, i32, i32)>, out: &mut TransitIndex) -> Result<(), String> {
     let mut c = Cursor::new(buf);
     let mut strings: Vec<String> = Vec::new();
-    let mut routes_blocks: Vec<&[u8]> = Vec::new();
+    let mut routes_blocks: Vec<(&[u8], usize)> = Vec::new();
     let mut stops_block: Option<&[u8]> = None;
     while let Some((field, wire)) = c.tag() {
         match field {
             1 if wire == 2 => { out.name = c.str().unwrap_or_default(); }
             3 if wire == WT_FIXED32_LEN => { // TransportRoutes（fixed32 长度）
                 let n = c.obf_len().ok_or("routes 长度错误")?;
-                routes_blocks.push(c.take(n).ok_or("routes 越界")?);
+                let base = c.pos;
+                routes_blocks.push((c.take(n).ok_or("routes 越界")?, base));
             }
             6 if wire == WT_FIXED32_LEN => { // TransportStopsTree（fixed32 长度）
                 let n = c.obf_len().ok_or("stops 长度错误")?;
@@ -177,8 +214,8 @@ fn parse_transport_region(buf: &[u8], bbox: Option<(i32, i32, i32, i32)>, out: &
     if let Some(tree) = stops_block {
         parse_stops_tree(tree, 0, 0, &strings, bbox, out)?;
     }
-    for block in routes_blocks {
-        parse_routes_block(block, &strings, out)?;
+    for (block, base) in routes_blocks {
+        parse_routes_block(block, base, &strings, out)?;
     }
     Ok(())
 }
@@ -293,13 +330,17 @@ fn parse_stop(
     Ok(())
 }
 
-fn parse_routes_block(buf: &[u8], strings: &[String], out: &mut TransitIndex) -> Result<(), String> {
+fn parse_routes_block(buf: &[u8], base: usize, strings: &[String], out: &mut TransitIndex) -> Result<(), String> {
     let mut c = Cursor::new(buf);
     while let Some((field, wire)) = c.tag() {
         if field == 6 && wire == 2 { // TransportRoute（varint 长度）
+            let msg_start = c.pos;
             let n = c.varint().ok_or("TransportRoute 长度错误")? as usize;
             let s = c.take(n).ok_or("TransportRoute 越界")?;
-            if let Some(route) = parse_route(s, strings) { out.routes.push(route); }
+            if let Some(mut route) = parse_route(s, strings) {
+                route.file_offset = base + msg_start;
+                out.routes.push(route);
+            }
         } else if c.skip(wire).is_none() { break; }
     }
     Ok(())
@@ -412,6 +453,33 @@ mod tests {
         assert_eq!(idx.incomplete_routes[0].ref_no, "12");
         assert_eq!(idx.incomplete_routes[0].route_offset, 100);
         assert_eq!(idx.search_incomplete("12", 10).len(), 1);
+    }
+
+    #[test]
+    fn merge_cross_file_route_parts() {
+        let mut a = TransitIndex::default();
+        a.routes.push(TransitRoute {
+            id: 1, file_offset: 100, stops: vec![TransitRouteStop { id: 10, ..Default::default() }],
+            ..Default::default()
+        });
+        a.incomplete_routes.push(IncompleteRoute {
+            id: 7, ref_no: "7".into(), route_offset: 100, ..Default::default()
+        });
+        let mut b = TransitIndex::default();
+        b.routes.push(TransitRoute {
+            id: 2, file_offset: 50, stops: vec![TransitRouteStop { id: 20, ..Default::default() }],
+            ..Default::default()
+        });
+        b.incomplete_routes.push(IncompleteRoute {
+            id: 7, ref_no: "7".into(), route_offset: 50, ..Default::default()
+        });
+        let merged = merge_incomplete_routes(&[a, b]);
+        assert_eq!(merged.len(), 1);
+        assert_eq!(merged[0].id, 7);
+        assert_eq!(merged[0].name, "7");
+        assert_eq!(merged[0].stops.len(), 2);
+        assert_eq!(merged[0].stops[0].id, 20); // 偏移 50 的分块在前
+        assert_eq!(merged[0].stops[1].id, 10);
     }
 
     #[test]

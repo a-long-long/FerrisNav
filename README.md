@@ -134,7 +134,7 @@ cargo run -- probe-transport "E:/Osmand/nav-desktop/build/navdesktop-win/map_dat
 4. ~~fit-bounds 用全部要素（含异常点），个别地图 zoom 偏低~~ 已修复：`map/fit.rs` 用中位数 + 5×MAD 剔除远离主体的异常点（含非法坐标），再按跨度算 zoom；5 个测试覆盖异常点/大范围地图/点数不足
 5. 路由/语音/Navigator/收藏/GPX/在线瓦片地形/地址/公交/沿轨迹精确回放均已通；无 GPS 时沿路线模拟推进（便于验证分级播报），有 GPS 时用真实定位投影，有 GPX 轨迹时用「沿轨迹精确回放定位」（按 time 插值 + 真实方位角）；在线源实测仅 Esri 影像可用（Carto 需 API Key，OSM/topo/cycle 在本网络不可达），地形阴影在平原按设计保持透明
 6. POI 名称通过 name 字段 + textValues 兜底（POI 的 nameIndex 后缀词典未接，部分纯 nameIndex 名称的 POI 会无名）；subtypesTable 未解析，标签显示为 text_N
-7. nearest_node / POI 搜索已加空间索引（网格 + bigram/类别，含全扫描回退）；incompleteRoutes（跨分块公交线）已解析但仅单文件内展示（未跨多 OBF 合并）；手机端 C ABI + JNI 骨架已就绪，Android/iOS 真机编译需相应 SDK（本机未验证）
+7. nearest_node / POI 搜索已加空间索引（网格 + bigram/类别，含全扫描回退）；incompleteRoutes 已解析，`map/obf_transport.rs::merge_incomplete_routes` 可按 routeId 合并多个 OBF 分块并按 routeRef 偏移拼接站点（线路记录文件偏移），单文件地图无分块）；手机端 C ABI + JNI 骨架已就绪，Android/iOS 真机编译需相应 SDK（本机未验证）
 8. ~~egui 默认字体不含中文字形~~ 已修复：使用 OsmAnd 官方 Roboto + DroidSansFallback（`res/fonts/`，随包分发）；~~少数特殊符号（◎➤☰）字体不含显示为 `?`~~ 已修复：右栏按钮与导航图标改用字体覆盖的 ASCII/汉字（定/路/格/夜/昼/自/音/静/单/转），保留 hover 提示
 
 ## 构建
