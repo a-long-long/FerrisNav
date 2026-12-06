@@ -90,6 +90,7 @@ pub struct App {
     download_items: Vec<crate::data::downloader::DownloadItem>,
     download_filter: String,
     download_progress: Option<(String, u64, u64)>,
+    region_tree: Option<crate::map::region_tree::RegionTree>,
     context_menu: Option<(f32, f32, f64, f64)>, // x,y,lat,lon
     feature_info: Option<(f64, f64, String)>,   // lat,lon,描述
     route: Option<crate::model::route::Route>,
@@ -192,6 +193,8 @@ impl Default for App {
             download_items: Vec::new(),
             download_filter: String::new(),
             download_progress: None,
+            region_tree: crate::map::region_tree::RegionTree::open(
+                &crate::map::region_tree::RegionTree::builtin_path()).ok(),
             context_menu: None,
             feature_info: None,
             route: None,
@@ -1532,6 +1535,15 @@ impl eframe::App for App {
                             if !self.download_items.is_empty() {
                                 ui.separator();
                                 ui.label(egui::RichText::new("在线地图下载").strong());
+                                if let Some(tree) = &self.region_tree {
+                                    let regions = tree.search(&self.download_filter, 5);
+                                    if !regions.is_empty() {
+                                        ui.label(format!("区域匹配 {} 项：", regions.len()));
+                                        for r in regions {
+                                            ui.label(format!("  {} · {}", r.name_zh, r.download_name));
+                                        }
+                                    }
+                                }
                                 ui.text_edit_singleline(&mut self.download_filter);
                                 let filter = self.download_filter.to_ascii_lowercase();
                                 let shown: Vec<_> = self.download_items.iter()
