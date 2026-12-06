@@ -212,6 +212,11 @@ impl Default for App {
         // 用户自定义 XYZ 源（设置面板输入后持久化）
         let custom_url = app.settings.get("tile.customUrl", "");
         if !custom_url.is_empty() { app.layers.tiles.set_custom_source(&custom_url); }
+        // 恢复用户选择的 render.xml 样式
+        let saved_style = app.settings.get(settings::K_STYLE, "default");
+        let style_path = crate::map::style_engine::RenderStyle::builtin_dir()
+            .join(format!("{}.render.xml", saved_style));
+        let _ = crate::map::render::load_style(&style_path);
         // 恢复已保存的本地 MBTiles 源
         let saved_mb = app.settings.get(settings::K_MBTILES, "");
         for path in saved_mb.split(';').filter(|p| !p.is_empty()) {

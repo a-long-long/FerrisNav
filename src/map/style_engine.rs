@@ -1,0 +1,289 @@
+// OsmAnd render.xml 样式引擎（简化但覆盖高频规则）
+// 解析 <renderingConstant>/<renderingAttribute> 变量表与 <line>/<polygon>/<text>/<point> 规则，
+// 用 tag/value + minzoom/maxzoom 匹配 OBF MapObject，输出 Style。
+// 复杂条件（roadStyle/nightMode/appMode/additional）取默认分支，不影响 90% 常规地图视觉。
+
+use eframe::egui::Color32;
+use quick_xml::events::Event;
+use quick_xml::reader::Reader;
+use std::collections::HashMap;
+use std::path::Path;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum RuleKind { Line, Polygon, Text, Point }
+
+#[derive(Clone, Debug)]
+pub struct StyleRule {
+    pub kind: RuleKind,
+    pub tag: String,
+    pub value: String,
+    pub minzoom: u8,
+    pub maxzoom: u8,
+    pub color: Option<Color32>,
+    pub stroke_width: Option<f32>,
+    pub fill_color: Option<Color32>,
+    pub z_order: i32,
+    pub additional: Option<String>,
+}
+
+#[derive(Clone, Debug)]
+pub struct RenderStyle {
+    pub name: String,
+    pub default_color: Color32,
+    pub rules: Vec<StyleRule>,
+    constants: HashMap<String, String>,
+}
+
+impl RenderStyle {
+    /// 从 XML 文本解析样式
+    pub fn parse(xml: &str) -> Result<Self, String> {
+        let mut reader = Reader::from_str(xml);
+        reader.trim_text(true);
+        let mut name = "default".to_string();
+        let mut default_color = Color32::from_rgb(0xEB, 0xE7, 0xE4);
+        let mut constants: HashMap<String, String> = HashMap::new();
+        let mut rules = Vec::new();
+
+        // 属性栈：Start 时压入合并后的属性，End 时弹出
+        let mut stack: Vec<HashMap<String, String>> = Vec::new();
+        let mut section: Option<RuleKind> = None;
+        let mut attr_name: Option<String> = None;
+
+        loop {
+            let ev = reader.read_event().map_err(|e| format!("XML 解析失败: {}", e))?;
+            match &ev {
+                Event::Start(e) | Event::Empty(e) => {
+                    let is_empty = matches!(&ev, Event::Empty(_));
+                    let tag = String::from_utf8_lossy(e.local_name().as_ref()).to_string();
+                    let mut attrs: HashMap<String, String> = HashMap::new();
+                    for a in e.attributes().with_checks(false).flatten() {
+                        let k = String::from_utf8_lossy(a.key.as_ref()).to_string();
+                        let v = String::from_utf8_lossy(&a.value).to_string();
+                        attrs.insert(k, v);
+                    }
+                    // 合并父级属性（子级覆盖）
+                    let mut merged = stack.last().cloned().unwrap_or_default();
+                    for (k, v) in attrs { merged.insert(k, v); }
+                    let is_empty = matches!(&ev, Event::Empty(_));
+
+                    match tag.as_str() {
+                        "renderingStyle" => {
+                            if let Some(n) = merged.get("name") { name = n.clone(); }
+                            if let Some(c) = merged.get("defaultColor") {
+                                if let Some(rgb) = parse_color(c, &constants) { default_color = rgb; }
+                            }
+                        }
+                        "renderingConstant" => {
+                            if let (Some(n), Some(v)) = (merged.get("name"), merged.get("value")) {
+                                constants.insert(n.clone(), v.clone());
+                            }
+                        }
+                        "renderingAttribute" => {
+                            if let Some(n) = merged.get("name") { attr_name = Some(n.clone()); }
+                            if let (Some(n), Some(v)) = (merged.get("name"), merged.get("attrColorValue")) {
+                                constants.insert(n.clone(), v.clone());
+                            }
+                        }
+                        "line" => section = Some(RuleKind::Line),
+                        "polygon" => section = Some(RuleKind::Polygon),
+                        "text" => section = Some(RuleKind::Text),
+                        "point" => section = Some(RuleKind::Point),
+                        "case" if attr_name.is_some() && merged.contains_key("attrColorValue") => {
+                            let n = attr_name.clone().unwrap();
+                            if !constants.contains_key(&n) {
+                                constants.insert(n, merged.get("attrColorValue").cloned().unwrap());
+                            }
+                        }
+                        "case" if section.is_some() => {
+                            if let (Some(t), Some(v)) = (merged.get("tag"), merged.get("value")) {
+                                if !t.is_empty() {
+                                    let expand = |key: &str| -> Option<String> {
+                                        merged.get(key).map(|s| expand_vars(s, &constants))
+                                    };
+                                    let color = expand("color").and_then(|s| parse_color(&s, &constants));
+                                    let fill = expand("fillColor").and_then(|s| parse_color(&s, &constants));
+                                    let width = expand("strokeWidth").and_then(|s| parse_first_num(&s));
+                                    let minzoom = merged.get("minzoom").and_then(|s| s.parse().ok()).unwrap_or(0);
+                                    let maxzoom = merged.get("maxzoom").and_then(|s| s.parse().ok()).unwrap_or(22);
+                                    let z_order = merged.get("layer").and_then(|s| s.parse().ok()).unwrap_or(0);
+                                    rules.push(StyleRule {
+                                        kind: section.unwrap(), tag: t.clone(), value: v.clone(),
+                                        minzoom, maxzoom, color, stroke_width: width, fill_color: fill,
+                                        z_order, additional: merged.get("additional").cloned(),
+                                    });
+                                }
+                            }
+                        }
+                        _ => {}
+                    }
+                    if !is_empty && matches!(tag.as_str(), "switch" | "case" | "apply" | "apply_if"
+                        | "line" | "polygon" | "text" | "point" | "renderingAttribute") {
+                        stack.push(merged);
+                    }
+                    if is_empty && tag == "renderingAttribute" { attr_name = None; }
+                }
+                Event::End(e) => {
+                    let tag = String::from_utf8_lossy(e.local_name().as_ref()).to_string();
+                    if matches!(tag.as_str(), "switch" | "case" | "apply" | "apply_if") {
+                        stack.pop();
+                    } else if matches!(tag.as_str(), "line" | "polygon" | "text" | "point") {
+                        section = None;
+                        stack.clear();
+                    } else if tag == "renderingAttribute" {
+                        attr_name = None;
+                    }
+                }
+                Event::Eof => break,
+                _ => {}
+            }
+        }
+        // 变量二次展开（引用链最多 3 层）
+        for _ in 0..3 {
+            let snapshot = constants.clone();
+            for v in constants.values_mut() {
+                *v = expand_vars(v, &snapshot);
+            }
+        }
+        for r in &mut rules {
+            if let Some(c) = r.color { r.color = Some(resolve_color(c, &constants)); }
+            if let Some(c) = r.fill_color { r.fill_color = Some(resolve_color(c, &constants)); }
+        }
+        let _ = attr_name;
+        Ok(Self { name, default_color, rules, constants })
+    }
+
+    /// 从文件解析；路径不存在时返回 Err
+    pub fn open(path: &Path) -> Result<Self, String> {
+        let xml = std::fs::read_to_string(path)
+            .map_err(|e| format!("读取样式 {} 失败: {}", path.display(), e))?;
+        Self::parse(&xml)
+    }
+
+    /// 列出资源目录中的内置样式（id → 路径）
+    pub fn builtin_dir() -> std::path::PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("res/styles/net/osmand/render")
+    }
+
+    /// 按 tag/value/zoom 查样式（取最精细匹配：tag+value 优先于仅 tag）
+    pub fn lookup(&self, tag: &str, value: &str, zoom: u8) -> Option<&StyleRule> {
+        let mut best: Option<&StyleRule> = None;
+        let mut best_score = -1i32;
+        for r in &self.rules {
+            if (zoom as i32) < r.minzoom as i32 || (zoom as f64) > r.maxzoom as f64 + 0.5 { continue; }
+            let score = if r.tag == tag && r.value == value { 2 }
+                        else if r.tag == tag && r.value == "*" { 1 }
+                        else if r.tag == tag { 0 } // tag 命中即可兜底（OBF value 常为编码数字）
+                        else { continue };
+            if score > best_score || (score == best_score && best.map(|b| r.z_order > b.z_order).unwrap_or(false)) {
+                best = Some(r);
+                best_score = score;
+            }
+        }
+        best
+    }
+}
+
+/// 展开 $variable 引用（最多 4 层，防止循环）
+fn expand_vars(s: &str, constants: &HashMap<String, String>) -> String {
+    let mut out = s.to_string();
+    for _ in 0..4 {
+        let mut changed = false;
+        for (k, v) in constants {
+            let needle = format!("${}", k);
+            if out.contains(&needle) && !v.contains(&needle) {
+                out = out.replace(&needle, v);
+                changed = true;
+            }
+        }
+        if !changed { break; }
+    }
+    out
+}
+
+/// 解析颜色：#RGB / #RRGGBB / #AARRGGBB / $变量 / 命名色
+fn parse_color(s: &str, constants: &HashMap<String, String>) -> Option<Color32> {
+    let s = expand_vars(s.trim(), constants);
+    if s.is_empty() || s.eq_ignore_ascii_case("$null") { return None; }
+    let hex = s.trim_start_matches('#');
+    match hex.len() {
+        3 => {
+            let r = u8::from_str_radix(&hex[0..1], 16).ok()?;
+            let g = u8::from_str_radix(&hex[1..2], 16).ok()?;
+            let b = u8::from_str_radix(&hex[2..3], 16).ok()?;
+            Some(Color32::from_rgb(r * 17, g * 17, b * 17))
+        }
+        6 => {
+            let r = u8::from_str_radix(&hex[0..2], 16).ok()?;
+            let g = u8::from_str_radix(&hex[2..4], 16).ok()?;
+            let b = u8::from_str_radix(&hex[4..6], 16).ok()?;
+            Some(Color32::from_rgb(r, g, b))
+        }
+        8 => {
+            let a = u8::from_str_radix(&hex[0..2], 16).ok()?;
+            let r = u8::from_str_radix(&hex[2..4], 16).ok()?;
+            let g = u8::from_str_radix(&hex[4..6], 16).ok()?;
+            let b = u8::from_str_radix(&hex[6..8], 16).ok()?;
+            Some(Color32::from_rgba_premultiplied(r, g, b, a))
+        }
+        _ => None,
+    }
+}
+
+/// 变量最终解析（规则里存的是 Color32，这里仅处理命名色字符串兜底）
+fn resolve_color(c: Color32, _: &HashMap<String, String>) -> Color32 { c }
+
+/// 从 "5:3" 或 "2" 取第一个数
+fn parse_first_num(s: &str) -> Option<f32> {
+    s.split(':').next().and_then(|p| p.trim().parse().ok())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SAMPLE: &str = r##"<?xml version="1.0"?>
+<renderingStyle name="test" defaultColor="#ebe7e4">
+  <renderingConstant name="road" value="#ff8f00"/>
+  <renderingAttribute name="trunkColor"><case attrColorValue="#e86a2c"/></renderingAttribute>
+  <line>
+    <switch minzoom="6">
+      <case tag="highway" value="motorway" color="$road" strokeWidth="5:3" layer="2"/>
+      <case tag="highway" value="trunk" color="$trunkColor" strokeWidth="4"/>
+    </switch>
+  </line>
+  <polygon>
+    <case tag="natural" value="water" fillColor="#a8c8e0" color="#558bc0"/>
+  </polygon>
+  <text>
+    <case tag="place" value="city" color="#333333"/>
+  </text>
+</renderingStyle>"##;
+
+    #[test]
+    fn parses_rules_and_variables() {
+        let st = RenderStyle::parse(SAMPLE).unwrap();
+        assert_eq!(st.name, "test");
+        assert_eq!(st.rules.len(), 4);
+        let m = st.lookup("highway", "motorway", 10).unwrap();
+        assert_eq!(m.kind, RuleKind::Line);
+        assert_eq!(m.stroke_width, Some(5.0));
+        assert_eq!(m.z_order, 2);
+        assert_eq!(m.color, Some(Color32::from_rgb(0xFF, 0x8F, 0x00)));
+        let t = st.lookup("highway", "trunk", 10).unwrap();
+        assert_eq!(t.color, Some(Color32::from_rgb(0xE8, 0x6A, 0x2C)));
+        assert!(st.lookup("highway", "motorway", 2).is_none(), "minzoom 应生效");
+        let w = st.lookup("natural", "water", 10).unwrap();
+        assert_eq!(w.kind, RuleKind::Polygon);
+        assert_eq!(w.fill_color, Some(Color32::from_rgb(0xA8, 0xC8, 0xE0)));
+    }
+
+    #[test]
+    fn parses_builtin_default_style() {
+        let path = RenderStyle::builtin_dir().join("default.render.xml");
+        let st = RenderStyle::open(&path).expect("默认样式应可解析");
+        assert!(st.rules.len() > 100, "规则数={}", st.rules.len());
+        assert!(st.lookup("highway", "motorway", 10).is_some());
+        assert!(st.lookup("highway", "residential", 15).is_some());
+        assert!(st.lookup("building", "yes", 15).is_some() || st.lookup("building", "*", 15).is_some());
+    }
+}

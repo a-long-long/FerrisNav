@@ -4,6 +4,27 @@
 use crate::map::obf::{EncodingRule, MapObject};
 use crate::model::proj::Proj;
 use eframe::egui::{Color32, Painter, Stroke};
+use std::sync::{OnceLock, RwLock};
+
+/// 当前激活的 render.xml 样式（默认 OsmAnd default，可由设置面板切换）
+static ACTIVE_STYLE: OnceLock<RwLock<super::style_engine::RenderStyle>> = OnceLock::new();
+
+pub fn active_style() -> &'static RwLock<super::style_engine::RenderStyle> {
+    ACTIVE_STYLE.get_or_init(|| {
+        let style = super::style_engine::RenderStyle::open(
+            &super::style_engine::RenderStyle::builtin_dir().join("default.render.xml")
+        ).unwrap_or_else(|_| super::style_engine::RenderStyle::parse("<renderingStyle/>").unwrap());
+        RwLock::new(style)
+    })
+}
+
+/// 切换当前样式（返回样式名）
+pub fn load_style(path: &std::path::Path) -> Result<String, String> {
+    let style = super::style_engine::RenderStyle::open(path)?;
+    let name = style.name.clone();
+    *active_style().write().unwrap() = style;
+    Ok(name)
+}
 
 /// 样式规则（对齐 OsmAnd render.xml 的 tag/value → 颜色/线宽）
 #[derive(Clone, Debug)]
@@ -47,13 +68,29 @@ pub fn style_for(rule: &EncodingRule) -> Style {
     }
 }
 
+/// 用已加载的 render.xml 样式覆盖内置配色（命中即替换颜色/线宽/填充/zorder）
+pub fn style_from_xml(rule: &EncodingRule, rs: &super::style_engine::RenderStyle, zoom: f64) -> Option<Style> {
+    let z = (zoom as u8).min(22);
+    let r = rs.lookup(&rule.tag, &rule.value, z)?;
+    let width = r.stroke_width.unwrap_or(1.0);
+    Some(Style {
+        color: r.color.unwrap_or(rs.default_color),
+        width: if r.kind == super::style_engine::RuleKind::Polygon { 0.0 } else { width },
+        fill: r.fill_color,
+        zorder: r.z_order + 10,
+        label: r.kind == super::style_engine::RuleKind::Text,
+    })
+}
+
 /// 按 minZoom 与 type 标志挑选主样式；完全不匹配时回退首个规则，避免要素消失
 fn pick_style(obj: &MapObject, rules: &[EncodingRule], zoom: f64) -> Option<Style> {
     let mut best: Option<Style> = None;
     let mut fallback: Option<Style> = None;
     for &tid in &obj.types {
         if let Some(rule) = rules.iter().find(|r| r.id == tid) {
-            let st = style_for(rule);
+            let rs = active_style().read().unwrap();
+            let st = style_from_xml(rule, &rs, zoom).unwrap_or_else(|| style_for(rule));
+            drop(rs);
             if fallback.is_none() { fallback = Some(st.clone()); }
             if (rule.min_zoom as f64) > zoom + 0.5 { continue; }
             if rule.type_flags != 0 { continue; } // additional(%2==1) 与属性规则(type=2) 均不作为主样式
@@ -85,8 +122,9 @@ pub fn paint_objects_with(
     for obj in objects {
         if let Some(st) = pick_style(obj, rules, zoom) { items.push((obj, st)); }
     }
-    items.sort_by_key(|(_, st)| st.zorder);
+    items.sort_by(|a, b| b.1.zorder.cmp(&a.1.zorder)); // 高等级先画，注记预算优先给道路/水系
 
+    let mut label_budget = 160usize;
     for (obj, st) in items {
         if obj.points.is_empty() { continue; }
         let pts: Vec<eframe::egui::Pos2> = obj.points.iter()
@@ -98,9 +136,28 @@ pub fn paint_objects_with(
             }
         }
         if st.width > 0.0 && pts.len() >= 2 {
-            painter.add(eframe::egui::Shape::line(pts, Stroke::new(st.width, st.color)));
+            painter.add(eframe::egui::Shape::line(pts.clone(), Stroke::new(st.width, st.color)));
         }
-        let _ = clip;
+        // 地图注记：OSM 风格的白底深色文字，优先高 zorder 要素，数量封顶避免刷屏
+        if label_budget > 0 && !obj.names.is_empty() && (st.label || (zoom >= 14.0 && st.zorder >= 12)) {
+            if let Some(name) = obj.names.iter().map(|(_, n)| n.as_str()).find(|n| !n.is_empty()) {
+                let anchor = if obj.area && pts.len() >= 3 {
+                    pts.iter().fold(eframe::egui::pos2(0.0, 0.0), |a, p| eframe::egui::pos2(a.x + p.x / pts.len() as f32, a.y + p.y / pts.len() as f32))
+                } else {
+                    pts[pts.len() / 2]
+                };
+                if clip.contains(anchor) {
+                    let font = eframe::egui::FontId::proportional(11.0);
+                    let color = eframe::egui::Color32::from_rgb(0x33, 0x33, 0x33);
+                    let galley = painter.layout_no_wrap(name.to_string(), font, color);
+                    let rect = eframe::egui::Rect::from_center_size(anchor, galley.size());
+                    painter.add(eframe::egui::Shape::rect_filled(rect.expand(2.0), 2.0,
+                        eframe::egui::Color32::from_white_alpha(200)));
+                    painter.galley(rect.min, galley, color);
+                    label_budget -= 1;
+                }
+            }
+        }
     }
 }
 
@@ -114,6 +171,9 @@ mod tests {
 
     #[test]
     fn skip_attribute_and_high_minzoom_rules() {
+        // 本测试验证内置规则筛选逻辑，清空 XML 样式避免覆盖 zorder
+        *active_style().write().unwrap() =
+            crate::map::style_engine::RenderStyle::parse("<renderingStyle/>").unwrap();
         let rules = vec![
             rule(1, "name", "", 2, 2),                 // 属性规则
             rule(2, "highway", "residential", 12, 0),  // 几何规则

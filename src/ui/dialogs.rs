@@ -214,12 +214,29 @@ fn map_prefs(ui: &mut egui::Ui, s: &mut Settings, dirty: &mut bool) {
 }
 
 fn style_dialog(ui: &mut egui::Ui, s: &mut Settings, dirty: &mut bool) {
-    ui.label("样式列表（待接入 render.xml）:");
-    let cur = s.get(settings::K_STYLE, "");
-    for name in ["default", "LightRS", "topo", "mapnik", "osm-carto"] {
-        if ui.selectable_label(cur == name, name).clicked() { s.put(settings::K_STYLE, name); *dirty = true; }
+    ui.label("OsmAnd render.xml 样式:");
+    let cur = s.get(settings::K_STYLE, "default");
+    let dir = crate::map::style_engine::RenderStyle::builtin_dir();
+    let mut names: Vec<String> = std::fs::read_dir(&dir).ok()
+        .map(|rd| rd.flatten().filter_map(|e| {
+            let n = e.file_name().to_string_lossy().to_string();
+            n.strip_suffix(".render.xml").map(|s| s.to_string())
+        }).collect()).unwrap_or_default();
+    names.sort();
+    if names.is_empty() { names = vec!["default".into(), "LightRS".into(), "topo".into(), "mapnik".into()]; }
+    for name in &names {
+        if ui.selectable_label(cur == name.as_str(), name).clicked() {
+            s.put(settings::K_STYLE, name);
+            let path = dir.join(format!("{}.render.xml", name));
+            match crate::map::render::load_style(&path) {
+                Ok(_) => {}
+                Err(e) => s.put("__style_error", &e),
+            }
+            *dirty = true;
+        }
     }
-    ui.label("（空 = 内置简化配色）");
+    let err = s.get("__style_error", "");
+    if !err.is_empty() { ui.colored_label(egui::Color32::RED, format!("加载失败: {}", err)); }
 }
 
 fn alarm_dialog(ui: &mut egui::Ui, s: &mut Settings, dirty: &mut bool) {
