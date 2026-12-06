@@ -64,8 +64,15 @@ impl RenderStyle {
                     }
                     // 合并父级属性（子级覆盖）
                     let mut merged = stack.last().cloned().unwrap_or_default();
-                    for (k, v) in attrs { merged.insert(k, v); }
+                    for (k, v) in &attrs { merged.insert(k.clone(), v.clone()); }
                     let is_empty = matches!(&ev, Event::Empty(_));
+                    // <apply>/<apply_if> 给父 case 追加属性，不另起栈帧
+                    if matches!(tag.as_str(), "apply" | "apply_if") {
+                        if let Some(parent) = stack.last_mut() {
+                            for (k, v) in attrs { parent.insert(k, v); }
+                        }
+                        continue;
+                    }
 
                     match tag.as_str() {
                         "renderingStyle" => {
@@ -97,29 +104,15 @@ impl RenderStyle {
                                 constants.insert(n, v);
                             }
                         }
+                        "case" if section.is_some() && is_empty => {
+                            push_rule(&mut rules, section.unwrap(), &merged, &constants);
+                        }
                         "case" if section.is_some() => {
-                            if let (Some(t), Some(v)) = (merged.get("tag"), merged.get("value")) {
-                                if !t.is_empty() {
-                                    let expand = |key: &str| -> Option<String> {
-                                        merged.get(key).map(|s| expand_vars(s, &constants))
-                                    };
-                                    let color = expand("color").and_then(|s| parse_color(&s, &constants));
-                                    let fill = expand("fillColor").and_then(|s| parse_color(&s, &constants));
-                                    let width = expand("strokeWidth").and_then(|s| parse_first_num(&s));
-                                    let minzoom = merged.get("minzoom").and_then(|s| s.parse().ok()).unwrap_or(0);
-                                    let maxzoom = merged.get("maxzoom").and_then(|s| s.parse().ok()).unwrap_or(22);
-                                    let z_order = merged.get("layer").and_then(|s| s.parse().ok()).unwrap_or(0);
-                                    rules.push(StyleRule {
-                                        kind: section.unwrap(), tag: t.clone(), value: v.clone(),
-                                        minzoom, maxzoom, color, stroke_width: width, fill_color: fill,
-                                        z_order, additional: merged.get("additional").cloned(),
-                                    });
-                                }
-                            }
+                            // 非空 case：延迟到 End(case)，让 <apply> 子元素的属性先合并进栈帧
                         }
                         _ => {}
                     }
-                    if !is_empty && matches!(tag.as_str(), "switch" | "case" | "apply" | "apply_if"
+                    if !is_empty && matches!(tag.as_str(), "switch" | "case"
                         | "line" | "polygon" | "text" | "point" | "renderingAttribute") {
                         stack.push(merged);
                     }
@@ -127,7 +120,12 @@ impl RenderStyle {
                 }
                 Event::End(e) => {
                     let tag = String::from_utf8_lossy(e.local_name().as_ref()).to_string();
-                    if matches!(tag.as_str(), "switch" | "case" | "apply" | "apply_if") {
+                    if tag == "case" {
+                        if let (Some(kind), Some(attrs)) = (section, stack.last()) {
+                            push_rule(&mut rules, kind, attrs, &constants);
+                        }
+                        stack.pop();
+                    } else if tag == "switch" {
                         stack.pop();
                     } else if matches!(tag.as_str(), "line" | "polygon" | "text" | "point") {
                         section = None;
@@ -196,6 +194,29 @@ impl RenderStyle {
         }
         best
     }
+}
+
+/// 从合并后的 case 属性生成一条样式规则
+fn push_rule(rules: &mut Vec<StyleRule>, kind: RuleKind, attrs: &HashMap<String, String>,
+             constants: &HashMap<String, String>) {
+    let (t, v) = match (attrs.get("tag"), attrs.get("value")) {
+        (Some(t), Some(v)) if !t.is_empty() => (t, v),
+        _ => return,
+    };
+    let expand = |key: &str| -> Option<String> {
+        attrs.get(key).map(|s| expand_vars(s, constants))
+    };
+    rules.push(StyleRule {
+        kind,
+        tag: t.clone(), value: v.clone(),
+        minzoom: attrs.get("minzoom").and_then(|s| s.parse().ok()).unwrap_or(0),
+        maxzoom: attrs.get("maxzoom").and_then(|s| s.parse().ok()).unwrap_or(22),
+        color: expand("color").and_then(|s| parse_color(&s, constants)),
+        stroke_width: expand("strokeWidth").and_then(|s| parse_first_num(&s)),
+        fill_color: expand("fillColor").and_then(|s| parse_color(&s, constants)),
+        z_order: attrs.get("layer").and_then(|s| s.parse().ok()).unwrap_or(0),
+        additional: attrs.get("additional").cloned(),
+    });
 }
 
 /// 展开 $variable 引用（最多 4 层，防止循环）
@@ -290,6 +311,23 @@ mod tests {
         let w = st.lookup("natural", "water", 10).unwrap();
         assert_eq!(w.kind, RuleKind::Polygon);
         assert_eq!(w.fill_color, Some(Color32::from_rgb(0xA8, 0xC8, 0xE0)));
+    }
+
+    #[test]
+    fn apply_assignments_override_parent_case() {
+        let xml = r##"<renderingStyle name="t">
+          <line>
+            <switch>
+              <case tag="highway" value="residential" color="#111111" strokeWidth="3">
+                <apply color="#ff0000" strokeWidth="7"/>
+              </case>
+            </switch>
+          </line>
+        </renderingStyle>"##;
+        let st = RenderStyle::parse(xml).unwrap();
+        let r = st.lookup("highway", "residential", 15).unwrap();
+        assert_eq!(r.color, Some(Color32::from_rgb(0xFF, 0, 0)), "apply 应覆盖父 case 颜色");
+        assert_eq!(r.stroke_width, Some(7.0), "apply 应覆盖父 case 线宽");
     }
 
     #[test]
