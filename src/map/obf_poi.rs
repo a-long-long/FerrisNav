@@ -54,6 +54,7 @@ pub struct PoiIndex {
     pub name: String,
     pub categories: Vec<PoiCategory>,
     pub pois: Vec<Poi>,
+    pub subtypes_count: usize, // 解析到的 subtypesTable 项数（诊断用）
     // 派生索引（由 build_indexes 构建，read_poi_index 自动调用）
     name_bigrams: HashMap<String, Vec<usize>>,
     subcat_index: HashMap<String, Vec<usize>>,
@@ -211,6 +212,7 @@ pub fn read_poi_index(file: &ObfFile, bbox: Option<(i32, i32, i32, i32)>) -> Res
 fn parse_poi_region(buf: &[u8], bbox: Option<(i32, i32, i32, i32)>, out: &mut PoiIndex) -> Result<(), String> {
     let mut c = Cursor::new(buf);
     let mut categories: Vec<PoiCategory> = Vec::new();
+    let mut subtypes: Vec<PoiSubtype> = Vec::new();
     while let Some((field, wire)) = c.tag() {
         match field {
             1 if wire == 2 => { out.name = c.str().unwrap_or_default(); }
@@ -228,27 +230,29 @@ fn parse_poi_region(buf: &[u8], bbox: Option<(i32, i32, i32, i32)>, out: &mut Po
                 let n = c.obf_len().ok_or("nameIndex 长度错误")?;
                 c.take(n).ok_or("nameIndex 越界")?;
             }
-            5 if wire == WT_FIXED32_LEN => { // subtypesTable，首版跳过
-                let n = c.obf_len().ok_or("subtypesTable 长度错误")?;
-                c.take(n).ok_or("subtypesTable 越界")?;
+            5 if wire == 2 => { // subtypesTable：varint 长度（Java readRawVarint32）
+                let n = c.varint().ok_or("subtypesTable 长度错误")? as usize;
+                let s = c.take(n).ok_or("subtypesTable 越界")?;
+                subtypes = parse_subtypes_table(s);
             }
             6 if wire == WT_FIXED32_LEN => {
                 // boxes 空间树：offset 是相对 poiIndex 消息体起点
                 let n = c.obf_len().ok_or("box 长度错误")?;
                 let abs = c.pos;
                 let s = c.take(n).ok_or("box 越界")?;
-                parse_poi_box_tree(s, buf, abs, 0, 0, 0, bbox, &categories, out)?;
+                parse_poi_box_tree(s, buf, abs, 0, 0, 0, bbox, &categories, &subtypes, out)?;
             }
             9 if wire == WT_FIXED32_LEN => {
                 // poiData 数据块（有些文件直接平铺在这里）
                 let n = c.obf_len().ok_or("poiData 长度错误")?;
                 let s = c.take(n).ok_or("poiData 越界")?;
-                parse_poi_box_data(s, &categories, out)?;
+                parse_poi_box_data(s, &categories, &subtypes, out)?;
             }
             _ => { c.skip(wire).ok_or("poiIndex 字段错误")?; }
         }
     }
     out.categories = categories;
+    out.subtypes_count = subtypes.len();
     Ok(())
 }
 
@@ -266,13 +270,62 @@ fn parse_category(buf: &[u8]) -> Option<PoiCategory> {
     Some(PoiCategory { tag, subcategories: subs })
 }
 
+/// subtypesTable 中的一项（OsmAndPoiSubtype）
+#[derive(Clone, Debug, Default)]
+struct PoiSubtype {
+    name: String,
+    is_text: bool,
+    values: Vec<String>,
+}
+
+/// OsmAndSubtypesTable: repeated OsmAndPoiSubtype subtypes = 4
+fn parse_subtypes_table(buf: &[u8]) -> Vec<PoiSubtype> {
+    let mut c = Cursor::new(buf);
+    let mut out = Vec::new();
+    while let Some((f, w)) = c.tag() {
+        if f == 0 { break; }
+        if f == 4 && w == 2 {
+            let n = c.varint().unwrap_or(0) as usize;
+            if let Some(s) = c.take(n) {
+                let mut sc = Cursor::new(s);
+                let mut st = PoiSubtype::default();
+                while let Some((sf, sw)) = sc.tag() {
+                    match sf {
+                        1 if sw == 2 => st.name = sc.str().unwrap_or_default(),
+                        3 => st.is_text = sc.varint().unwrap_or(0) != 0,
+                        8 if sw == 2 => st.values.push(sc.str().unwrap_or_default()),
+                        _ => { if sc.skip(sw).is_none() { break; } }
+                    }
+                }
+                out.push(st);
+            }
+        } else if c.skip(w).is_none() { break; }
+    }
+    out
+}
+
+/// textCategories id → tag 键名（对齐 PoiRegion.getSubtypeFromId）
+fn subtype_key(id: u32, subtypes: &[PoiSubtype]) -> Option<String> {
+    let (order, value_idx) = if id % 2 == 0 {
+        ((id >> 1) & ((1 << 5) - 1), id >> 6)
+    } else {
+        ((id >> 1) & ((1 << 15) - 1), id >> 16)
+    };
+    let st = subtypes.get(order as usize)?;
+    if st.is_text || st.values.get(value_idx as usize).is_some() {
+        Some(st.name.clone())
+    } else {
+        None
+    }
+}
+
 /// 递归遍历 PoiBox 树；shiftToData 相对 poiIndex 消息体起点
 #[allow(clippy::too_many_arguments)]
 fn parse_poi_box_tree(
     buf: &[u8], full: &[u8], box_abs: usize,
     pzoom: i32, px: i32, py: i32,
     bbox: Option<(i32, i32, i32, i32)>,
-    categories: &[PoiCategory], out: &mut PoiIndex,
+    categories: &[PoiCategory], subtypes: &[PoiSubtype], out: &mut PoiIndex,
 ) -> Result<(), String> {
     let mut c = Cursor::new(buf);
     let mut zoom = pzoom;
@@ -326,20 +379,20 @@ fn parse_poi_box_tree(
             let mut outer = Cursor::new(&full[off..]);
             if let Some(block) = outer.varint().and_then(|n| outer.take(n as usize)) {
                 // 数据块自带 zoom/x/y（绝对 tile @ zoom）——以块内为准
-                parse_poi_box_data(block, categories, out)?;
+                parse_poi_box_data(block, categories, subtypes, out)?;
             }
         }
     }
     for (rel, n) in children {
         if rel + n <= buf.len() {
-            parse_poi_box_tree(&buf[rel..rel + n], full, box_abs + rel, zoom, x, y, bbox, categories, out)?;
+            parse_poi_box_tree(&buf[rel..rel + n], full, box_abs + rel, zoom, x, y, bbox, categories, subtypes, out)?;
         }
     }
     Ok(())
 }
 
 fn parse_poi_box_data(
-    buf: &[u8], categories: &[PoiCategory], out: &mut PoiIndex,
+    buf: &[u8], categories: &[PoiCategory], subtypes: &[PoiSubtype], out: &mut PoiIndex,
 ) -> Result<(), String> {
     let mut c = Cursor::new(buf);
     let mut box_x = 0i32; let mut box_y = 0i32; let mut box_zoom = 24i32;
@@ -351,7 +404,7 @@ fn parse_poi_box_data(
             5 if wire == 2 => {
                 let n = c.varint().ok_or("atom 长度错误")? as usize;
                 let s = c.take(n).ok_or("atom 越界")?;
-                if let Some(poi) = parse_poi_atom(s, box_x, box_y, box_zoom, categories) {
+                if let Some(poi) = parse_poi_atom(s, box_x, box_y, box_zoom, categories, subtypes) {
                     out.pois.push(poi);
                 }
             }
@@ -363,13 +416,14 @@ fn parse_poi_box_data(
 
 fn parse_poi_atom(
     buf: &[u8], box_x: i32, box_y: i32, box_zoom: i32,
-    categories: &[PoiCategory],
+    categories: &[PoiCategory], subtypes: &[PoiSubtype],
 ) -> Option<Poi> {
     let mut c = Cursor::new(buf);
     let mut dx = 0i32; let mut dy = 0i32;
     let mut cat_id = 0u32;
     let mut name = String::new(); let mut name_en = String::new();
     let mut id = 0u64;
+    let mut text_categories: Vec<u32> = Vec::new();
     let mut text_values: Vec<String> = Vec::new();
     while let Some((field, wire)) = c.tag() {
         match field {
@@ -379,6 +433,17 @@ fn parse_poi_atom(
             6 => name = c.str()?,
             7 => name_en = c.str()?,
             8 if wire == 0 => id = c.varint()?,
+            14 => { // textCategories（uint32，兼容 packed 编码）
+                if wire == 0 { text_categories.push(c.varint()? as u32); }
+                else if wire == 2 {
+                    let n = c.varint()? as usize;
+                    let raw = c.take(n)?;
+                    let mut cc = Cursor::new(raw);
+                    while !cc.eof() {
+                        match cc.varint() { Some(v) => text_categories.push(v as u32), None => break }
+                    }
+                }
+            }
             15 if wire == 2 => text_values.push(c.str()?), // textValues：含中文名称/地址等
             _ => { c.skip(wire)?; }
         }
@@ -398,8 +463,15 @@ fn parse_poi_atom(
             name = tv.clone();
         }
     }
+    // textValues 与 textCategories 按出现顺序一一对应
     let tags = text_values.into_iter().enumerate()
-        .map(|(i, v)| (format!("text_{}", i), v)).collect();
+        .map(|(i, v)| {
+            let key = text_categories.get(i)
+                .and_then(|&id| subtype_key(id, subtypes))
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| format!("text_{}", i));
+            (key, v)
+        }).collect();
     Some(Poi {
         id,
         lat: y31_to_lat(y31 as f64),
@@ -465,6 +537,34 @@ mod tests {
         let b = idx.search_in_view(39.0, 39.0, 117.0, 117.0, 10);
         assert_eq!(b.len(), 1);
         assert_eq!(b[0].id, 1);
+    }
+
+    #[test]
+    fn subtypes_table_keys() {
+        // item1: name="addr", isText=true
+        let mut item1 = vec![0x0a, 0x04];
+        item1.extend_from_slice(b"addr");
+        item1.extend_from_slice(&[0x18, 0x01]);
+        // item2: name="phone", isText=false, subtypeValue="mobile"
+        let mut item2 = vec![0x0a, 0x05];
+        item2.extend_from_slice(b"phone");
+        item2.extend_from_slice(&[0x18, 0x00, 0x42, 0x06]);
+        item2.extend_from_slice(b"mobile");
+        let mut b = vec![0x22, item1.len() as u8];
+        b.extend_from_slice(&item1);
+        b.push(0x22);
+        b.push(item2.len() as u8);
+        b.extend_from_slice(&item2);
+        let s = parse_subtypes_table(&b);
+        assert_eq!(s.len(), 2);
+        assert_eq!(s[0].name, "addr");
+        assert!(s[0].is_text);
+        assert_eq!(s[1].name, "phone");
+        assert_eq!(s[1].values, vec!["mobile"]);
+        // id=0 → order0 (addr, text) → "addr"
+        assert_eq!(subtype_key(0, &s).as_deref(), Some("addr"));
+        // id=2 → order1 (phone), valueIdx0 → "phone"
+        assert_eq!(subtype_key(2, &s).as_deref(), Some("phone"));
     }
 
     #[test]

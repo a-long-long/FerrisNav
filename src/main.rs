@@ -373,6 +373,19 @@ fn probe_poi(path: Option<&str>) {
             }
             let named = idx.pois.iter().filter(|p| !p.display_name().is_empty()).count();
             println!("  有名称的 POI: {}", named);
+            let (mut real_tags, mut fallback_tags) = (0usize, 0usize);
+            let mut key_samples: Vec<String> = Vec::new();
+            for p in &idx.pois {
+                for (k, _) in &p.tags {
+                    if k.starts_with("text_") { fallback_tags += 1; }
+                    else {
+                        real_tags += 1;
+                        if key_samples.len() < 8 && !key_samples.contains(k) { key_samples.push(k.clone()); }
+                    }
+                }
+            }
+            println!("  tags: 真实键={} text_N 兜底={} subtypes={} 样例={:?}",
+                     real_tags, fallback_tags, idx.subtypes_count, key_samples);
             let shown: Vec<_> = if kw.is_empty() {
                 idx.pois.iter().filter(|p| !p.display_name().is_empty()).take(15)
                     .chain(idx.pois.iter().take(3)).collect()
