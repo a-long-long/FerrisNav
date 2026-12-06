@@ -47,6 +47,8 @@ res/fonts/          # OsmAnd 官方字体：Roboto-Regular + DroidSansFallback�
 | POI 搜索 UI | ✅ 搜索框实时联想 + Enter、9 个类别快搜按钮、结果列表点击定位、地图紫色标记；`FERRISNAV_SEARCH=酒店` 实测 87 结果 |
 | TTS 引擎 | ✅ `voice/tts.rs`：Windows PowerShell + System.Speech(SAPI) 常驻会话（失败回退单句进程），Linux/macOS 命令链（spd-say/espeak/pico2wave/festival），后台队列串行播放不重叠；`probe-tts`/`speak` 诊断命令可用 |
 | 播报逻辑 | ✅ `voice/router.rs`：分级转向（普通 800/350/120m、快速路 2000/1000/400/120m、70m"现在"）、限速/超速/告警/偏航/到达，冷却+去重；中文文案对齐 nav-desktop（修正"前方前方"瑕疵）；主菜单语音段 + 右栏开关 + 导航联动；12 个测试全绿 |
+| 路线途经点 | ✅ 主菜单「添加途经点」后地图点击拾取，列表可查看/清空；A* 按途经点分段规划并拼接（`route::append_leg` 平移累计里程、机动点与告警），地图橙色「途」标记 |
+| 交互增强 | ✅ 导航自动缩放（按速度档位平滑调整 zoom）、搜索历史（最近 8 条，类别条一键重搜）、坐标网格开关、昼夜模式实际作用于底图/网格、POI 类别快搜按钮、收藏添加与分组创建、瓦片/地形缓存一键清理、自定义 XYZ 源输入 |
 | 测量工具 | ✅ `map/measure.rs`：菜单/快捷键切换距离/面积模式，地图点击落点，实时画折线与结果标签；距离用 Haversine 累加、面积用球面多边形公式，4 个算法测试 |
 | Navigator 进度 | ✅ `route/navigator.rs`：把定位点投影到路线，算沿路里程/距下一转向/剩余距离/ETA/偏航(45m)/到达(25m)/限速超速/前方告警优先级；导航中每 200ms 推进，播报用真实 distToTurn 精确触发分级；顶栏/底栏显示真实数据；`probe-nav` 验证进度序列与 800/350/120/70m 触发点；17 个测试全绿 |
 | 收藏 | ✅ `data/favorites.rs`：收藏点/分组/11色调色板、去重(同名+80m)、OsmAnd GPX 持久化（`~/.navdesktop/favorites.gpx`，wpt+points_groups）、导入导出；主菜单加收藏/列表(点击定位/删除)/导出；地图五角星标记(分组色, zoom≥15显名)；23 个测试全绿 |
