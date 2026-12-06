@@ -15,6 +15,7 @@ pub mod pbf;
 pub mod along;
 pub mod geocoder;
 pub mod perspective;
+pub mod depth;
 pub mod region_tree;
 pub mod style_engine;
 pub mod svg_icons;

@@ -79,6 +79,17 @@ impl Perspective {
          self.focal * (ry * self.sin_p - z * self.cos_p) / denom + self.cy)
     }
 
+    /// 沿视线的归一化深度（denom/focal，越小越近），供深度缓冲遮挡测试
+    pub fn depth_latlon(&self, proj: &crate::model::proj::Proj, lat: f64, lon: f64, h: f64) -> f32 {
+        let p = proj.from_latlon(lat, lon);
+        let dx = p.0 as f64 - self.cx;
+        let dy = p.1 as f64 - self.cy;
+        let ry = dx * self.sin_yaw + dy * self.cos_yaw;
+        let z = h * self.z_scale;
+        let denom = self.focal / self.sin_p - ry * self.cos_p - z * self.sin_p;
+        (denom.max(self.near) / self.focal) as f32
+    }
+
     /// 地形网格点：把 (lat,lon,h) 经 2D 投影再透视变换（近处钳到屏幕外）。
     pub fn project_latlon_clamped(
         &self,

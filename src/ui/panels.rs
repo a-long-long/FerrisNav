@@ -164,7 +164,7 @@ pub fn map_canvas(
                          egui::FontId::proportional(12.0), c);
             if zoom >= 15.0 && !e.name.is_empty() {
                 if layer_style.enabled_3d {
-                    draw_label_3d(painter, &mut layers.terrain, &proj, &cam, rect, zoom,
+                    draw_label_3d(painter, &mut layers.terrain, &layers.depth, &proj, &cam, rect, zoom,
                         e.lat, e.lon, &e.name, 10.0, style::NAV, egui::Align2::CENTER_BOTTOM);
                 } else {
                     painter.text(pos2(x, y - 10.0), egui::Align2::CENTER_BOTTOM, &e.name,
@@ -207,7 +207,7 @@ pub fn map_canvas(
         }
         if is_sel && !poi.display_name().is_empty() {
             if layer_style.enabled_3d {
-                draw_label_3d(painter, &mut layers.terrain, &proj, &cam, rect, zoom,
+                draw_label_3d(painter, &mut layers.terrain, &layers.depth, &proj, &cam, rect, zoom,
                     poi.lat, poi.lon, poi.display_name(), 12.0, style::NAV, egui::Align2::CENTER_BOTTOM);
             } else {
                 painter.text(pos2(x, y - 14.0), egui::Align2::CENTER_BOTTOM,
@@ -329,16 +329,17 @@ fn pos2(x: f32, y: f32) -> Pos2 { Pos2::new(x, y) }
 #[allow(clippy::too_many_arguments)]
 fn draw_label_3d(
     painter: &egui::Painter, terrain: &mut crate::map::terrain::Terrain,
+    depth: &crate::map::depth::DepthBuffer,
     proj: &Proj, cam: &crate::map::perspective::Perspective,
     rect: egui::Rect, zoom: f64,
     lat: f64, lon: f64, text: &str, font_size: f32, color: Color32, align: egui::Align2,
 ) {
     if text.is_empty() { return; }
+    // 像素级深度遮挡：锚点深度若大于该像素的地形深度，说明被前方地形挡住
     let h0 = terrain.height_at_cached(lat, lon, zoom).unwrap_or(0.0) as f64;
-    for k in 1..=3 {
-        let hs = terrain.height_at_cached(lat - k as f64 * 0.0002, lon, zoom).unwrap_or(0.0) as f64;
-        if hs > h0 + 60.0 * k as f64 { return; }
-    }
+    let anchor_d = cam.depth_latlon(proj, lat, lon, h0);
+    let (ax, ay) = cam.project_latlon_clamped(proj, lat, lon, h0);
+    if depth.occluded(ax as f32 - rect.left(), ay as f32 - rect.top(), anchor_d) { return; }
     let mut project = |la: f64, lo: f64| -> egui::Pos2 {
         let h = terrain.height_at_cached(la, lo, zoom).unwrap_or(0.0) as f64;
         let (x, y) = cam.project_latlon_clamped(proj, la, lo, h);

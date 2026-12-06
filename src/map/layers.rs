@@ -12,6 +12,7 @@ use std::collections::{HashMap, HashSet};
 pub struct LayerRenderer {
     pub tiles: TileCache,
     pub terrain: Terrain,
+    pub depth: crate::map::depth::DepthBuffer,
     downloader: Downloader,
     textures: HashMap<(String, u32, u32, u32), egui::TextureHandle>,
     last_done: usize,
@@ -24,6 +25,7 @@ impl LayerRenderer {
         Self {
             tiles: TileCache::new(),
             terrain: Terrain::new(),
+            depth: crate::map::depth::DepthBuffer::new(1, 1),
             downloader: Downloader::new(),
             textures: HashMap::new(),
             last_done: 0,
@@ -239,6 +241,8 @@ impl LayerRenderer {
         view_lat: f64, view_lon: f64, zoom: f64,
         pitch: f64, yaw: f64, exag: f64, wireframe: bool, texture: bool,
     ) {
+        self.depth.resize(rect.width() as usize, rect.height() as usize);
+        self.depth.clear();
         // 无瓦片源时使用 round(zoom) 的 XYZ 网格，仍能显示纯高程着色地形
         let (tz, no_source) = match self.tiles.source(source_id) {
             Some(s) => ((zoom.round() as i32).clamp(s.min_z as i32, s.max_z as i32) as u32, false),
@@ -325,6 +329,7 @@ impl LayerRenderer {
                 }
                 let cell_m = px_per_tile / N as f64 * 0.5;
                 let mut verts: Vec<egui::epaint::Vertex> = Vec::with_capacity(stride * stride);
+                let mut depths: Vec<f32> = Vec::with_capacity(stride * stride);
                 for j in 0..=N {
                     for i in 0..=N {
                         let u = i as f64 / N as f64;
@@ -354,6 +359,7 @@ impl LayerRenderer {
                         } else {
                             shade(terrain_color(h as f32))
                         };
+                        depths.push(cam.depth_latlon(&proj, lat, lon, h));
                         verts.push(egui::epaint::Vertex {
                             pos: egui::pos2(sx as f32, sy as f32),
                             uv: egui::pos2(u as f32, v as f32),
@@ -375,6 +381,12 @@ impl LayerRenderer {
                         let b = a + 1;
                         let c = a + stride as u32;
                         let d = c + 1;
+                        let tv = |k: u32| -> (f32, f32, f32) {
+                            let p = verts[k as usize].pos;
+                            (p.x - rect.left(), p.y - rect.top(), depths[k as usize])
+                        };
+                        self.depth.write_triangle(&[tv(a), tv(b), tv(c)]);
+                        self.depth.write_triangle(&[tv(b), tv(d), tv(c)]);
                         indices.extend_from_slice(&[a, b, c, b, d, c]);
                     }
                 }
