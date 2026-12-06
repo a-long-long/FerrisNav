@@ -31,6 +31,7 @@ pub fn map_canvas(
     obf_rules: &[crate::map::obf::EncodingRule],
     route_from: &Option<(f64, f64)>,
     route_to: &Option<(f64, f64)>,
+    vias: &[(f64, f64)],
     route: &Option<crate::model::route::Route>,
     poi_results: &[crate::map::obf_poi::Poi],
     selected_poi: &Option<crate::map::obf_poi::Poi>,
@@ -155,6 +156,14 @@ pub fn map_canvas(
             painter.text(pos2(x, y - 14.0), egui::Align2::CENTER_BOTTOM,
                          poi.display_name(), egui::FontId::proportional(12.0), style::NAV);
         }
+    }
+
+    // 途经点标记
+    for (lat, lon) in vias {
+        let p = proj.from_latlon(*lat, *lon);
+        painter.circle_filled(pos2(p.0, p.1), 6.0, Color32::from_rgb(0xE6, 0x8A, 0x20));
+        painter.text(pos2(p.0, p.1 - 13.0), egui::Align2::CENTER_BOTTOM, "途",
+                     egui::FontId::proportional(11.0), Color32::WHITE);
     }
 
     // 起终点标记

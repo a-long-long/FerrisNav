@@ -30,6 +30,8 @@ pub enum Action {
     ImportGpx,
     ReverseRoute,
     PickStart,
+    PickVia,
+    ClearVias,
     PickDestination,
     ComputeRoute,
     StartNavigation,
@@ -162,7 +164,9 @@ pub fn show(
                         if ui.button("停止导航").clicked() { action = Action::StopNavigation; }
                         if ui.button("路线参数…").clicked() { action = Action::RoutePrefs; }
                         if ui.button("反向路线").clicked() { action = Action::ReverseRoute; }
-                        if ui.button("途经点…").clicked() { action = Action::ViaDialog; }
+                        if ui.button("添加途经点").clicked() { action = Action::PickVia; }
+                        if ui.button("清空途经点").clicked() { action = Action::ClearVias; }
+                        if ui.button("途经点列表…").clicked() { action = Action::ViaDialog; }
                         if ui.button("告警提示…").clicked() { action = Action::AlarmDialog; }
                         if ui.button("POI 分类…").clicked() { action = Action::MapPrefsDialog; }
                         if ui.button("沿路线找（加油站/充电/餐饮/停车）").clicked() { action = Action::None; }

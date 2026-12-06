@@ -82,6 +82,7 @@ pub struct App {
     route: Option<crate::model::route::Route>,
     route_from: Option<(f64, f64)>,
     route_to: Option<(f64, f64)>,
+    vias: Vec<(f64, f64)>,
     picking: Option<String>, // "from" / "to" 点击地图拾取
 
     // --- POI 搜索状态 ---
@@ -167,6 +168,7 @@ impl Default for App {
             route: None,
             route_from: None,
             route_to: None,
+            vias: Vec::new(),
             picking: None,
             poi_index: None,
             poi_results: Vec::new(),
@@ -390,13 +392,30 @@ impl App {
                 return;
             }
         };
-        match graph.plan(from, to) {
-            Some(r) => {
-                self.hint = format!("路线: {} 点, {:.0} m, {:.0} 秒", r.points.len(), r.total_distance, r.total_time);
+        // 途经点把路线拆成多段依次规划，再拼接为一条 Route
+        let mut legs = vec![from];
+        legs.extend(self.vias.iter().copied());
+        legs.push(to);
+        let mut merged: Option<crate::model::route::Route> = None;
+        let mut ok = true;
+        for pair in legs.windows(2) {
+            match graph.plan(pair[0], pair[1]) {
+                Some(r) => match merged.as_mut() {
+                    Some(m) => crate::route::append_leg(m, r),
+                    None => merged = Some(r),
+                },
+                None => { ok = false; break; }
+            }
+        }
+        match merged {
+            Some(r) if ok => {
+                self.hint = format!("路线: {} 点, {:.0} m, {:.0} 秒{}",
+                    r.points.len(), r.total_distance, r.total_time,
+                    if self.vias.is_empty() { String::new() } else { format!("（含 {} 个途经点）", self.vias.len()) });
                 self.route_exists = true;
                 self.route = Some(r);
             }
-            None => {
+            _ => {
                 if online {
                     self.hint = "本地规划失败，正在请求 OSRM 在线路由…".into();
                     self.osrm.request(from, to);
@@ -508,6 +527,18 @@ impl App {
             Action::HillZ(v) => { self.settings.put_f64(settings::K_HILL_Z, v); self.need_save = true; }
             Action::ClearRoute => { self.route_exists = false; self.navigating = false; }
             Action::PickStart => { self.picking = Some("from".into()); self.hint = "请在地图上点击选择起点".into(); }
+            Action::PickVia => { self.picking = Some("via".into()); self.hint = "请在地图上点击添加途经点".into(); }
+            Action::ClearVias => { self.vias.clear(); self.hint = "途经点已清空".into(); }
+            Action::ViaDialog => {
+                let body = if self.vias.is_empty() {
+                    "当前没有途经点。\n用「添加途经点」后在地图上点击。".to_string()
+                } else {
+                    self.vias.iter().enumerate()
+                        .map(|(i, (la, lo))| format!("{}. ({:.5},{:.5})", i + 1, la, lo))
+                        .collect::<Vec<_>>().join("\n")
+                };
+                self.dialog = Some(Dialog::Message { title: "途经点".into(), body });
+            }
             Action::PickDestination => { self.picking = Some("to".into()); self.hint = "请在地图上点击选择终点".into(); }
             Action::ComputeRoute => self.compute_route(),
             Action::StartNavigation => {
@@ -880,7 +911,7 @@ impl eframe::App for App {
                     strength: self.settings.get_f64(settings::K_HILL_STRENGTH, 1.0),
                     zf: self.settings.get_f64(settings::K_HILL_Z, 1.0),
                 };
-                crate::ui::panels::map_canvas(ui, &self.gps, self.view_lat, self.view_lon, self.zoom, self.follow, &self.measure, &self.measure_points, &self.obf_loaded, &self.obf_rules, &self.route_from, &self.route_to, &self.route, &self.poi_results, &self.selected_poi, &self.favorites, &self.gpx_points, &self.track_rec, self.settings.get_bool(settings::K_FAV_SHOW, false), self.settings.get_bool(settings::K_GPX_SHOW, false), self.show_grid,
+                crate::ui::panels::map_canvas(ui, &self.gps, self.view_lat, self.view_lon, self.zoom, self.follow, &self.measure, &self.measure_points, &self.obf_loaded, &self.obf_rules, &self.route_from, &self.route_to, &self.vias, &self.route, &self.poi_results, &self.selected_poi, &self.favorites, &self.gpx_points, &self.track_rec, self.settings.get_bool(settings::K_FAV_SHOW, false), self.settings.get_bool(settings::K_GPX_SHOW, false), self.show_grid,
                     crate::core::daynight::is_night(
                         &self.settings.get(settings::K_DAYNIGHT, "auto"),
                         self.settings.get_int("map.timezone", 8)),
@@ -904,6 +935,10 @@ impl eframe::App for App {
                             self.measure_points.push((lat, lon));
                         } else {
                             match self.picking.take() {
+                                Some(p) if p == "via" => {
+                                    self.vias.push((lat, lon));
+                                    self.hint = format!("途经点 {}: ({:.5},{:.5})", self.vias.len(), lat, lon);
+                                }
                                 Some(p) if p == "from" => {
                                     self.route_from = Some((lat, lon));
                                     self.hint = format!("起点: ({:.5},{:.5}) — 请选终点", lat, lon);
