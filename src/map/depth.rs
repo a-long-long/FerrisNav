@@ -106,6 +106,16 @@ mod tests {
     }
 
     #[test]
+    fn occlusion_check_at_terrain_slope() {
+        // 近处坡面（深度 0.2）挡住远处同像素的注记（深度 0.8），但挡不住更近的飞行器
+        let mut b = DepthBuffer::new(16, 16);
+        b.write_triangle(&[(0.0, 0.0, 0.2), (16.0, 0.0, 0.2), (16.0, 16.0, 0.2)]);
+        assert!(b.occluded(8.0, 8.0, 0.8));
+        assert!(!b.occluded(8.0, 8.0, 0.1));
+        assert!(!b.occluded(20.0, 8.0, 0.8), "越界视为无遮挡");
+    }
+
+    #[test]
     fn degenerate_triangle_is_noop() {
         let mut b = DepthBuffer::new(4, 4);
         b.write_triangle(&[(0.0, 0.0, 0.5), (1.0, 1.0, 0.5), (2.0, 2.0, 0.5)]);

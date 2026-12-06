@@ -177,7 +177,13 @@ cargo run -- probe-transport "E:/Osmand/nav-desktop/build/navdesktop-win/map_dat
    - ~~routing.xml 32 项参数占位~~ 已修复：`route/routing_params.rs` 解析官方 routing.xml（13 profile），`motorwayFactor`/`speedFactor` 映射为 A* 三策略；公交按 route_type 估算发车间隔（地铁 5min/公交 10min/渡轮 20min）与站间耗时；
    - ~~regions.ocbf 未解析~~ 已修复：`map/region_tree.rs` 复用自研 OBF reader 读区域多边形/标签，构建世界→洲→国家层级，下载面板按中文/英文/下载名搜索；
    - ~~偶极磁偏角 ±3°~~ 已修复：抄入 nav-desktop WMM2025 12 阶球谐系数（4×169 表），NOAA 官方测试点（80°N/赤道/南极）误差 <0.05°，北京 -7.49° 逐年西漂；PNG 导出改为优先裁剪应用窗口而非整屏；
-10. **仍存差距**：样式引擎不按 appMode/nightMode/roadStyle 多条件分支；公交无实时班次数据；3D 深度遮挡为简化采样（非逐像素 z-buffer）；PNG 导出仍是屏幕快照而非离屏重渲；验证体系 124 个 Rust 测试 vs nav-desktop 135 个 Probe 探针 + CI 门禁
+10. **三轮重构已消除的剩余差距**（测试 124 → 135）：
+    - ~~样式引擎不按条件分支~~ 已修复：`RenderContext` + `nightMode`/`roadStyle`/`appMode` 条件规则，条件命中优先于通用规则，App 每帧同步昼夜/出行方式；
+    - ~~公交无班次数据~~ 已修复：`route/gtfs.rs` 解析 GTFS feed（agency/routes/trips/stops/stop_times），`next_departure` 查下一班（支持跨午夜），TransitPlanner 按 150m 匹配站点后优先用真实班次替换发车间隔估算；
+    - ~~3D 采样遮挡~~ 已修复：`map/depth.rs` 像素级深度缓冲（重心坐标三角形栅格化 + 近覆盖远），地形每帧写入，`Perspective::depth_latlon` 提供沿视线深度，注记逐字查深度决定遮挡；
+    - ~~PNG 仅屏幕快照~~ 已补充：`map/terrain_export.rs` 离屏高程图导出（Hillshade/高程色带，`image` 直接编码 PNG，不依赖窗口），菜单「导出地形高程图 PNG…」；
+    - ~~无 CI 门禁~~ 已补齐：`tools/check.py`（编译 + 0 告警 + 135 测试下限），本机实跑 PASS；
+11. **仍存差距**：样式引擎的 `<apply_if>` 条件表达式与 appMode 取值有限（仅 `car`/`bicycle` 等常见值）；GTFS 为静态时刻表（无实时车辆位置/延误）；窗口地图 PNG 导出仍是屏幕快照（地形图导出已离屏）；验证体系 135 个 Rust 测试（与 nav-desktop 探针数持平）+ 轻量门禁，尚无 GitHub Actions 云端 CI
 
 ## 构建
 
