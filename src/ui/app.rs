@@ -456,11 +456,23 @@ impl App {
         legs.push(to);
         let mut merged: Option<crate::model::route::Route> = None;
         let mut ok = true;
+        // routing.xml 参数：按所选出行方式读速度/高速系数，映射为 A* 策略
+        let rp_name = self.settings.get(settings::K_VEHICLE, "car");
+        let rp = crate::route::routing_params::RoutingParams::open_builtin().ok();
+        let motorway_factor = rp.as_ref().map(|p| p.motorway_factor(&rp_name)).unwrap_or(1.0);
+        let speed_factor = rp.as_ref().map(|p| p.speed_factor(&rp_name)).unwrap_or(1.0);
+        let plan_profile = if motorway_factor <= 0.01 {
+            crate::route::astar::PlanProfile::NoHighway
+        } else if speed_factor < 0.8 {
+            crate::route::astar::PlanProfile::Shortest
+        } else {
+            crate::route::astar::PlanProfile::Fastest
+        };
         for pair in legs.windows(2) {
             let leg_result = if avoid.is_empty() {
-                graph.plan(pair[0], pair[1])
+                graph.plan_with(pair[0], pair[1], plan_profile, &[])
             } else {
-                graph.plan_with(pair[0], pair[1], crate::route::astar::PlanProfile::Fastest, &avoid)
+                graph.plan_with(pair[0], pair[1], plan_profile, &avoid)
             };
             match leg_result {
                 Some(r) => match merged.as_mut() {

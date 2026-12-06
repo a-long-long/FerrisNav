@@ -31,6 +31,22 @@ struct Node { stop: i64, route: i64 }
 #[derive(Clone)]
 struct Edge { to: Node, cost: f64, leg: TransitLeg }
 
+/// 按 OsmAnd route_type 推断发车间隔（秒）：地铁/火车 5min，公交 10min，渡轮 20min
+pub fn headway_sec(route_type: &str) -> f64 {
+    match route_type {
+        "1" | "2" => 300.0,  // 地铁/轻轨
+        "3" => 420.0,        // 火车
+        "7" => 1200.0,       // 渡轮
+        "0" | "4" | "5" | "6" => 600.0, // 公交/长途/电车
+        _ => 600.0,
+    }
+}
+
+/// 站间默认耗时（秒）：轨道 2min，公交 3min，无 travel_time 时使用
+fn default_stop_time(route_type: &str) -> f64 {
+    match route_type { "1" | "2" | "3" => 120.0, "7" => 600.0, _ => 180.0 }
+}
+
 fn haversine(a: (f64, f64), b: (f64, f64)) -> f64 {
     let r = 6371000.0;
     let p1 = a.0.to_radians(); let p2 = b.0.to_radians();
@@ -59,7 +75,7 @@ pub fn plan(index: &TransitIndex, from: (f64, f64), to: (f64, f64), max_walk_m: 
     for r in &index.routes {
         for pair in r.stops.windows(2) {
             let (a, b) = (&pair[0], &pair[1]);
-            let time = if b.travel_time > 0 { b.travel_time as f64 } else { 120.0 };
+            let time = if b.travel_time > 0 { b.travel_time as f64 } else { default_stop_time(&r.route_type) };
             let leg = TransitLeg {
                 route: route_label(r), from_stop: a.name.clone(), to_stop: b.name.clone(),
                 from_lat: a.lat, from_lon: a.lon, to_lat: b.lat, to_lon: b.lon,
@@ -123,8 +139,12 @@ pub fn plan(index: &TransitIndex, from: (f64, f64), to: (f64, f64), max_walk_m: 
     let mut open = BinaryHeap::new();
     let mut dist: HashMap<Node, f64> = HashMap::new();
     let mut prev: HashMap<Node, (Node, Edge)> = HashMap::new();
+    // 线路类型 → 发车间隔表（用于起点候车估算）
+    let headways: HashMap<i64, f64> = index.routes.iter()
+        .map(|r| (r.id, headway_sec(&r.route_type))).collect();
     for (n, d) in &starts {
-        let cost = d / 1.3 + 60.0; // 步行 1.3 m/s + 候车 1 分钟
+        let wait = headways.get(&n.route).copied().unwrap_or(600.0) * 0.5;
+        let cost = d / 1.3 + wait; // 步行 1.3 m/s + 平均候车（发车间隔一半）
         if cost < *dist.get(n).unwrap_or(&f64::INFINITY) {
             dist.insert(*n, cost);
             open.push(St { cost, node: *n });
@@ -194,6 +214,29 @@ mod tests {
         assert!(plan.legs.iter().all(|l| !l.transfer));
         assert!(plan.total_time_sec > 0.0);
         assert_eq!(plan.legs[0].route, "1 1路");
+    }
+
+    #[test]
+    fn headway_by_route_type() {
+        assert_eq!(headway_sec("1"), 300.0);  // 地铁
+        assert_eq!(headway_sec("7"), 1200.0); // 渡轮
+        assert_eq!(headway_sec("bus"), 600.0);
+        assert_eq!(default_stop_time("1"), 120.0);
+        assert_eq!(default_stop_time("bus"), 180.0);
+    }
+
+    #[test]
+    fn metro_wait_shorter_than_bus() {
+        fn trip(rt: &str) -> f64 {
+            let mut idx = TransitIndex::default();
+            idx.routes.push(TransitRoute {
+                id: 1, name: "T".into(), ref_no: String::new(), route_type: rt.into(),
+                stops: vec![stop(1, "A", 31.0, 121.0), stop(2, "B", 31.01, 121.0)],
+                ..Default::default()
+            });
+            plan(&idx, (31.0, 121.0), (31.01, 121.0), 500.0).unwrap().total_time_sec
+        }
+        assert!(trip("1") < trip("0"), "地铁候车应短于公交");
     }
 
     #[test]
