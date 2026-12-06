@@ -61,7 +61,13 @@ res/routing/        # OsmAnd routing.xml（32 项路线参数参考）
 | 地图标记/停车点 | ✅ `data/markers.rs`/`parking.rs`：中心加标记（30m 去重）、列表/清空、橙色菱形绘制；停车点记录（蓝色 P + 已停分钟），JSON 持久化 |
 | 地图下载器 | ✅ `data/downloader.rs`：get_indexes.php 在线索引（XML 解析）、`Range: bytes=n-` 断点续传到 `.part`、3 次重试、zip 解压到地图目录、`map.installed` 安装记录；菜单可搜索/下载 40 项，进度条回显 |
 | 坐标/导出 | ✅ 按坐标定位（纬度,经度输入）、复制中心坐标到剪贴板、导出地图 PNG（Windows PowerShell / Linux ImageMagick） |
-| 昼夜/磁偏角 | ✅ `core/daynight.rs` NOAA 简化日出日落（季节性/极昼极夜）、`core/magnetic.rs` 偶极磁偏角近似（HDG 磁北→真北修正，精度 ±3°） |
+| 昼夜/磁偏角 | ✅ `core/daynight.rs` NOAA 简化日出日落（季节性/极昼极夜）、`core/magnetic.rs` WMM2025 12 阶球谐（NOAA 测试点 <0.05°，HDG 磁北→真北修正） |
+| 官方 POI 图标 | ✅ `map/svg_icons.rs` 解析官方 `poi_types.xml`（1218 条 (tag,value)→icon/category），按 nav-desktop `PoiIcons.resolve` 优先级命中 5106 个官方 SVG，`resvg` 渲染缓存 |
+| 坐标网格 | ✅ `core/grid.rs` WGS84/UTM(6°)/CGCS2000 高斯 3°/6°，Krüger 级数约 1m 精度，带号+公里网读数，右栏「格」右键循环 |
+| 右键菜单/要素卡 | ✅ 地图右键设起终点/途经/收藏/以此为中心/复制坐标/要素信息/从此搜索，左键 150m 内 POI 弹信息卡 |
+| routing.xml 参数 | ✅ `route/routing_params.rs` 解析官方 13 profile / 32 项参数，`motorwayFactor`/`speedFactor` 驱动 A* 策略；公交按 route_type 估算发车间隔与站间耗时 |
+| 区域树 | ✅ `map/region_tree.rs` 从 `regions.ocbf` 构建世界→洲→国家层级（中文名/下载名/边界），下载面板搜索联动 |
+| 3D 增强 | ✅ Ctrl+拖动旋转（yaw 投影/逆投影对称）、Gouraud 顶点光照（中心差分+Lambert）、POI/收藏注记逐字贴地+深度遮挡 |
 | 路由 UI | ✅ 主菜单选起终点（地图点击拾取）、路线绘制（深蓝底+亮蓝线）、地图拖拽平移、开始/停止导航、反向路线 |
 | OBF POI 索引 | ✅ 可用：`map/obf_poi.rs` 解析 poiIndex（分类表/box 树/PoiData/textValues）；天津地图实测 72577 POI、46495 个有中文名 |
 | POI 搜索 UI | ✅ 搜索框实时联想 + Enter、9 个类别快搜按钮、结果列表点击定位、地图紫色标记；`FERRISNAV_SEARCH=酒店` 实测 87 结果 |
@@ -162,14 +168,16 @@ cargo run -- probe-transport "E:/Osmand/nav-desktop/build/navdesktop-win/map_dat
 6. POI 名称通过 name 字段 + textValues 兜底（POI 的 nameIndex 后缀词典未接，部分纯 nameIndex 名称的 POI 会无名）；subtypesTable 未解析，标签显示为 text_N
 7. nearest_node / POI 搜索已加空间索引（网格 + bigram/类别，含全扫描回退）；incompleteRoutes 已解析，`map/obf_transport.rs::merge_incomplete_routes` 可按 routeId 合并多个 OBF 分块并按 routeRef 偏移拼接站点（线路记录文件偏移），单文件地图无分块）；手机端 C ABI + JNI 骨架已就绪，Android/iOS 真机编译需相应 SDK（本机未验证）
 8. ~~egui 默认字体不含中文字形~~ 已修复：使用 OsmAnd 官方 Roboto + DroidSansFallback（`res/fonts/`，随包分发）；~~少数特殊符号（◎➤☰）字体不含显示为 `?`~~ 已修复：右栏按钮与导航图标改用字体覆盖的 ASCII/汉字（定/路/格/夜/昼/自/音/静/单/转），保留 hover 提示
-9. **对照 nav-desktop 重构后的剩余差距**（本轮已补齐定位源/导航闭环/render.xml/注记/SVG 图标/在线地理编码/公交规划/沿路线 POI/避让/标记/停车点/坐标工具/PNG 导出/下载器/日出日落/磁偏角；测试 83 → 112）：
-   - 样式引擎为简化版：不展开 `<apply>` 子块的线宽（用内置 encoding rules 兜底），不按 appMode/nightMode/roadStyle 多条件分支；SVG 图标按文件名模糊匹配而非 POI type→图标映射表；
-   - 公交规划无班次表/实时数据，按 travel_time 或 2 分钟/站估算；路线规划用 routing.xml 的 32 项参数在 UI 中仍为占位；
-   - 3D 注记未逐字贴地/深度遮挡，无 Gouraud 顶点光照；Ctrl+拖动旋转未在 3D 下接线；
-   - 坐标网格仅 WGS84 经纬网，缺 UTM/CGCS2000 高斯 3°/6°；地图右键上下文菜单与要素信息卡未实现；
-   - 下载器未解析 `regions.ocbf` 区域树（列表来自在线索引按名称推断国家），无 `.obf.diff` 增量（nav-desktop 本身也没有）；
-   - 磁偏角是偶极近似（±3°），精确导航需 WMM2025 全系数表；地图导出 PNG 为全屏快照而非离屏重渲；
-   - 验证体系：112 个 Rust 测试 vs nav-desktop 135 个 Probe 探针 + CI 门禁
+9. **对照 nav-desktop 二轮重构已消除的差距**（测试 83 → 124）：
+   - ~~`<apply>` 不展开~~ 已修复：规则生成延迟到 `End(case)`，让 `<apply>` 属性先合并进父 case 栈帧（含颜色/线宽覆盖测试）；
+   - ~~SVG 图标模糊匹配~~ 已修复：复制官方 `res/poi/poi_types.xml`（1218 条 (tag,value)→icon/category），按 nav-desktop `PoiIcons.resolve` 优先级（CAT_DIR 13 类→前缀拆分→别名→全局短名）命中 `res/icons/svg` 5106 个图标；
+   - ~~坐标网格仅 WGS84~~ 已修复：`core/grid.rs` 实现 UTM（6°带）、CGCS2000 高斯 3°/6°（Krüger 级数，精度约 1m），右栏「格」按钮右键循环 4 模式，底栏显示带号+公里网读数；
+   - ~~无右键菜单/要素卡~~ 已修复：地图右键提供设起终点/途经/收藏/以此为中心/复制坐标/要素信息/从此搜索，左键 150m 内 POI 弹信息卡；
+   - ~~3D 无旋转/光照/贴地注记~~ 已修复：`Perspective` 加 yaw（Ctrl+拖动旋转，投影/逆投影对称），地形 Gouraud 顶点光照（中心差分法向+Lambert），POI/收藏注记逐字贴地+简单深度遮挡；
+   - ~~routing.xml 32 项参数占位~~ 已修复：`route/routing_params.rs` 解析官方 routing.xml（13 profile），`motorwayFactor`/`speedFactor` 映射为 A* 三策略；公交按 route_type 估算发车间隔（地铁 5min/公交 10min/渡轮 20min）与站间耗时；
+   - ~~regions.ocbf 未解析~~ 已修复：`map/region_tree.rs` 复用自研 OBF reader 读区域多边形/标签，构建世界→洲→国家层级，下载面板按中文/英文/下载名搜索；
+   - ~~偶极磁偏角 ±3°~~ 已修复：抄入 nav-desktop WMM2025 12 阶球谐系数（4×169 表），NOAA 官方测试点（80°N/赤道/南极）误差 <0.05°，北京 -7.49° 逐年西漂；PNG 导出改为优先裁剪应用窗口而非整屏；
+10. **仍存差距**：样式引擎不按 appMode/nightMode/roadStyle 多条件分支；公交无实时班次数据；3D 深度遮挡为简化采样（非逐像素 z-buffer）；PNG 导出仍是屏幕快照而非离屏重渲；验证体系 124 个 Rust 测试 vs nav-desktop 135 个 Probe 探针 + CI 门禁
 
 ## 构建
 
