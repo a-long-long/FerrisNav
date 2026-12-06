@@ -15,16 +15,26 @@ src/
     obf.rs          # ★ OBF 二进制读取器（自研，不依赖 Java 引擎）
     obf_poi.rs      # OBF POI 索引（分类表/box 树/PoiData）
     obf_routing.rs  # OBF 路由索引（规则表/空间树/RouteData）
-    render.rs       # 矢量渲染（encoding rules → 颜色/线宽）
+    render.rs       # 矢量渲染（render.xml 样式 + 内置 encoding rules 兜底 + 地图注记）
+    style_engine.rs # OsmAnd render.xml 变量/规则解析器（26 套官方样式）
+    svg_icons.rs    # 5107 个官方 SVG POI 图标（resvg 渲染 → egui 纹理缓存）
+    geocoder.rs     # Photon 在线正/反向地理编码
+    along.rs        # 沿路线 POI 搜索
     tiles.rs        # 在线 XYZ 瓦片源 + 后台下载/缓存 + MBTiles 源注册
     mbtiles.rs      # MBTiles 只读 SQLite（metadata/tiles 表、TMS/XYZ 行号）
     terrain.rs      # Terrarium 高程 / Hillshade / 等高线
     perspective.rs  # 3D 透视相机：针孔投影 / 高程抬升 / 逆投影拾取
     layers.rs       # egui 瓦片与地形渲染层（含 3D Mesh 地形）
-  data/             # 收藏（OsmAnd GPX）/ GPX 轨迹解析与记录
+  data/             # 收藏 / GPX / 下载器（断点续传+zip）/ 地图标记 / 停车点
   ui/               # egui 界面：主菜单15段、对话框、浮层岛、右侧圆钮列、OsmAnd 字体
-  gps/              # NMEA 解析 + TCP/模拟数据源
+  gps/              # NMEA 解析 + TCP/UDP/串口/Windows 系统定位/模拟/GPX 回放
+  route/            # A*（三方案/避让点）+ OSRM + 公交行程规划 + Navigator + 语音路由
+  core/             # 设置、单位、样式、日出日落、磁偏角、PNG 导出
 res/fonts/          # OsmAnd 官方字体：Roboto-Regular + DroidSansFallback（中文回退）
+res/styles/         # 26 套 OsmAnd 官方 render.xml（从 jar 提取）
+res/icons/svg/      # 5107 个 OsmAnd 官方 SVG POI 图标
+res/regions.ocbf    # OsmAnd 区域树数据（7.15MB）
+res/routing/        # OsmAnd routing.xml（32 项路线参数参考）
 ```
 
 **数据格式**：与 nav-desktop 完全一致，用 OsmAnd `.obf`（不是 PBF）。OBF 是变体 protobuf
@@ -36,14 +46,22 @@ res/fonts/          # OsmAnd 官方字体：Roboto-Regular + DroidSansFallback�
 | 模块 | 状态 |
 |---|---|
 | OBF 读取器 | ✅ 可用：文件头/OsmAndStructure、MapIndex、encoding rules（defaultId++）、MapRoot/Box 树、MapDataBlock、几何解码；legend.obf 实测读出 1362 要素，坐标正确 |
-| 矢量渲染 | ✅ 基础：按 encoding rule 映射颜色/线宽，绘制道路/建筑/水系多边形 + 网格 + 定位点 |
-| GPS | ✅ NMEA 0183（GGA/RMC/GSA/GSV）+ TCP + 模拟源（上海绕圈） |
+| 矢量渲染 | ✅ 官方 render.xml 样式引擎：26 套 OsmAnd 原生样式可切换，解析 renderingConstant/Attribute 变量与 line/polygon/text/point 规则，命中 tag/value/zoom 覆盖颜色/线宽/填充/zorder；内置 encoding rules 兜底线宽；地图文字注记（白底深字、按 zorder 优先、160 条封顶） |
+| GPS | ✅ NMEA 0183（GGA/RMC/GSA/GSV）+ TCP + **UDP 10110 + 串口 SPP + Windows 系统定位 + 启动自动探测** + 模拟源 + GPX 轨迹回放 |
 | UI | ✅ egui：全屏地图 + ChromeLayout 浮层岛 + 右侧8圆钮 + 15段主菜单 + 设置/路线参数/地图源等对话框 + 快捷键 |
 | 设置持久化 | ✅ `~/.navdesktop/settings.properties`，键名与 nav-desktop 一致（K_* 70+ 键） |
 | 跨平台 | ✅ 核心在 lib.rs；bluer 依赖隔离为 Linux-only；桌面 main 入口 |
 | OBF 路由索引 | ✅ 可用：`map/obf_routing.rs` 解析 OsmAndRoutingIndex（规则表/空间树/RouteData）；Routing_test_100 实测读出 975 路 |
 | 在线路由兜底 | ✅ `route/osrm.rs`：本地无路网或规划失败时可切换 OSRM（设置 `route.osrm=1`），后台线程请求 GeoJSON 并解析坐标/里程/时长为 Route，UI 轮询结果且校验终点防过期；3 个解析/非阻塞测试 |
-| A* 路由引擎 | ✅ 可用：`route/astar.rs` 基于共享坐标点建图、时间最优 A*；实测算出 209 点/11.8km/19min 路径 |
+| A* 路由引擎 | ✅ 可用：`route/astar.rs` 基于共享坐标点建图、时间最优 A*；**三方案（推荐/避开高速/最短距离）**、**避让点（150m 半径 100× 惩罚）**；实测算出 209 点/11.8km/19min 路径 |
+| 偏航自动重规划 | ✅ 连续 8 tick（约 1.6s）偏离且距上次 >8s 自动从当前位置重算并重置语音路由 |
+| 公交行程规划 | ✅ `route/transit_planner.rs`：站点×线路图 + Dijkstra，同线路 RUN / 同站换乘 TRANSFER（5 分钟），输出逐段明细（线路名/上下车站/耗时）；800m 步行圈，无班次表按 travel_time 或 2 分钟/站估算 |
+| 在线地理编码 | ✅ `map/geocoder.rs`：Photon 正/反向，本地结果 <8 条自动补齐在线地名，结果列表可点击定位 |
+| 沿路线 POI | ✅ `map/along.rs`：把 POI 投影到路线各段，按 300m 垂距过滤 + 沿路里程排序，菜单提供加油站/充电站/餐饮/停车场四类 |
+| 地图标记/停车点 | ✅ `data/markers.rs`/`parking.rs`：中心加标记（30m 去重）、列表/清空、橙色菱形绘制；停车点记录（蓝色 P + 已停分钟），JSON 持久化 |
+| 地图下载器 | ✅ `data/downloader.rs`：get_indexes.php 在线索引（XML 解析）、`Range: bytes=n-` 断点续传到 `.part`、3 次重试、zip 解压到地图目录、`map.installed` 安装记录；菜单可搜索/下载 40 项，进度条回显 |
+| 坐标/导出 | ✅ 按坐标定位（纬度,经度输入）、复制中心坐标到剪贴板、导出地图 PNG（Windows PowerShell / Linux ImageMagick） |
+| 昼夜/磁偏角 | ✅ `core/daynight.rs` NOAA 简化日出日落（季节性/极昼极夜）、`core/magnetic.rs` 偶极磁偏角近似（HDG 磁北→真北修正，精度 ±3°） |
 | 路由 UI | ✅ 主菜单选起终点（地图点击拾取）、路线绘制（深蓝底+亮蓝线）、地图拖拽平移、开始/停止导航、反向路线 |
 | OBF POI 索引 | ✅ 可用：`map/obf_poi.rs` 解析 poiIndex（分类表/box 树/PoiData/textValues）；天津地图实测 72577 POI、46495 个有中文名 |
 | POI 搜索 UI | ✅ 搜索框实时联想 + Enter、9 个类别快搜按钮、结果列表点击定位、地图紫色标记；`FERRISNAV_SEARCH=酒店` 实测 87 结果 |
@@ -144,6 +162,14 @@ cargo run -- probe-transport "E:/Osmand/nav-desktop/build/navdesktop-win/map_dat
 6. POI 名称通过 name 字段 + textValues 兜底（POI 的 nameIndex 后缀词典未接，部分纯 nameIndex 名称的 POI 会无名）；subtypesTable 未解析，标签显示为 text_N
 7. nearest_node / POI 搜索已加空间索引（网格 + bigram/类别，含全扫描回退）；incompleteRoutes 已解析，`map/obf_transport.rs::merge_incomplete_routes` 可按 routeId 合并多个 OBF 分块并按 routeRef 偏移拼接站点（线路记录文件偏移），单文件地图无分块）；手机端 C ABI + JNI 骨架已就绪，Android/iOS 真机编译需相应 SDK（本机未验证）
 8. ~~egui 默认字体不含中文字形~~ 已修复：使用 OsmAnd 官方 Roboto + DroidSansFallback（`res/fonts/`，随包分发）；~~少数特殊符号（◎➤☰）字体不含显示为 `?`~~ 已修复：右栏按钮与导航图标改用字体覆盖的 ASCII/汉字（定/路/格/夜/昼/自/音/静/单/转），保留 hover 提示
+9. **对照 nav-desktop 重构后的剩余差距**（本轮已补齐定位源/导航闭环/render.xml/注记/SVG 图标/在线地理编码/公交规划/沿路线 POI/避让/标记/停车点/坐标工具/PNG 导出/下载器/日出日落/磁偏角；测试 83 → 112）：
+   - 样式引擎为简化版：不展开 `<apply>` 子块的线宽（用内置 encoding rules 兜底），不按 appMode/nightMode/roadStyle 多条件分支；SVG 图标按文件名模糊匹配而非 POI type→图标映射表；
+   - 公交规划无班次表/实时数据，按 travel_time 或 2 分钟/站估算；路线规划用 routing.xml 的 32 项参数在 UI 中仍为占位；
+   - 3D 注记未逐字贴地/深度遮挡，无 Gouraud 顶点光照；Ctrl+拖动旋转未在 3D 下接线；
+   - 坐标网格仅 WGS84 经纬网，缺 UTM/CGCS2000 高斯 3°/6°；地图右键上下文菜单与要素信息卡未实现；
+   - 下载器未解析 `regions.ocbf` 区域树（列表来自在线索引按名称推断国家），无 `.obf.diff` 增量（nav-desktop 本身也没有）；
+   - 磁偏角是偶极近似（±3°），精确导航需 WMM2025 全系数表；地图导出 PNG 为全屏快照而非离屏重渲；
+   - 验证体系：112 个 Rust 测试 vs nav-desktop 135 个 Probe 探针 + CI 门禁
 
 ## 构建
 

@@ -502,6 +502,7 @@ impl App {
                         self.last_raw = line.clone();
                         parse_nmea(&line, &mut self.gps);
                         if self.gps.fix_valid {
+                            crate::core::daynight::set_lat(self.gps.latitude);
                             let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
                                 .map(|d| d.as_secs() as i64).unwrap_or(0);
                             self.track_rec.add(self.gps.latitude, self.gps.longitude,
