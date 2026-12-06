@@ -91,6 +91,7 @@ pub struct App {
     download_filter: String,
     download_progress: Option<(String, u64, u64)>,
     region_tree: Option<crate::map::region_tree::RegionTree>,
+    gtfs: Option<crate::route::gtfs::Gtfs>,
     context_menu: Option<(f32, f32, f64, f64)>, // x,y,lat,lon
     feature_info: Option<(f64, f64, String)>,   // lat,lon,描述
     route: Option<crate::model::route::Route>,
@@ -195,6 +196,8 @@ impl Default for App {
             download_progress: None,
             region_tree: crate::map::region_tree::RegionTree::open(
                 &crate::map::region_tree::RegionTree::builtin_path()).ok(),
+            gtfs: crate::route::gtfs::Gtfs::builtin_path().and_then(|p|
+                crate::route::gtfs::Gtfs::open_dir(&p).ok()),
             context_menu: None,
             feature_info: None,
             route: None,
@@ -739,7 +742,7 @@ impl App {
                     Some(i) => i,
                     None => { self.hint = "当前地图没有公交索引".into(); return; }
                 };
-                match crate::route::transit_planner::plan(idx, from, to, 800.0) {
+                match crate::route::transit_planner::plan_with_gtfs(idx, from, to, 800.0, self.gtfs.as_ref()) {
                     Some(p) => {
                         self.hint = format!("公交方案：{} 段，约 {:.0} 分钟",
                             p.legs.len(), p.total_time_sec / 60.0);

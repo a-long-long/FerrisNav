@@ -55,8 +55,14 @@ fn haversine(a: (f64, f64), b: (f64, f64)) -> f64 {
     2.0 * r * h.sqrt().asin()
 }
 
-/// 规划公交行程：起点/终点 500m 内站点可上下车
+/// 规划公交行程（带可选 GTFS 静态时刻表）：起点/终点 500m 内站点可上下车
 pub fn plan(index: &TransitIndex, from: (f64, f64), to: (f64, f64), max_walk_m: f64) -> Option<TransitPlan> {
+    plan_with_gtfs(index, from, to, max_walk_m, None)
+}
+
+/// 有 GTFS 时按最近一班真实发车时间估算候车（替换固定发车间隔）
+pub fn plan_with_gtfs(index: &TransitIndex, from: (f64, f64), to: (f64, f64),
+                      max_walk_m: f64, gtfs: Option<&super::gtfs::Gtfs>) -> Option<TransitPlan> {
     if index.routes.is_empty() { return None; }
 
     // 站点坐标表
@@ -142,9 +148,21 @@ pub fn plan(index: &TransitIndex, from: (f64, f64), to: (f64, f64), max_walk_m: 
     // 线路类型 → 发车间隔表（用于起点候车估算）
     let headways: HashMap<i64, f64> = index.routes.iter()
         .map(|r| (r.id, headway_sec(&r.route_type))).collect();
+    // 当前时刻（秒，本地时区按 UTC+8 简化；GTFS 表按日重复）
+    let now_sec = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default().as_secs() % 86400;
     for (n, d) in &starts {
-        let wait = headways.get(&n.route).copied().unwrap_or(600.0) * 0.5;
-        let cost = d / 1.3 + wait; // 步行 1.3 m/s + 平均候车（发车间隔一半）
+        // 优先 GTFS 实际班次：站点经纬度匹配最近 stop（150m 内），查下一班发车
+        let gtfs_wait = gtfs.and_then(|g| {
+            let p = stop_pos.get(&n.stop)?;
+            let id = g.stop_pos.iter()
+                .filter(|(_, &(lat, lon))| haversine((p.0, p.1), (lat, lon)) <= 150.0)
+                .min_by(|a, b| haversine((p.0, p.1), *a.1).partial_cmp(&haversine((p.0, p.1), *b.1)).unwrap())
+                .map(|(id, _)| id.as_str())?;
+            g.next_departure(id, now_sec as i32).map(|(w, _, _)| w as f64)
+        });
+        let wait = gtfs_wait.unwrap_or_else(|| headways.get(&n.route).copied().unwrap_or(600.0) * 0.5);
+        let cost = d / 1.3 + wait; // 步行 1.3 m/s + 候车
         if cost < *dist.get(n).unwrap_or(&f64::INFINITY) {
             dist.insert(*n, cost);
             open.push(St { cost, node: *n });
