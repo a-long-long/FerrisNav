@@ -47,22 +47,30 @@ pub fn style_for(rule: &EncodingRule) -> Style {
     }
 }
 
+/// 按 minZoom 与 type 标志挑选主样式；完全不匹配时回退首个规则，避免要素消失
+fn pick_style(obj: &MapObject, rules: &[EncodingRule], zoom: f64) -> Option<Style> {
+    let mut best: Option<Style> = None;
+    let mut fallback: Option<Style> = None;
+    for &tid in &obj.types {
+        if let Some(rule) = rules.iter().find(|r| r.id == tid) {
+            let st = style_for(rule);
+            if fallback.is_none() { fallback = Some(st.clone()); }
+            if (rule.min_zoom as f64) > zoom + 0.5 { continue; }
+            if rule.type_flags != 0 { continue; } // additional(%2==1) 与属性规则(type=2) 均不作为主样式
+            if best.as_ref().map(|b| st.zorder < b.zorder).unwrap_or(true) { best = Some(st); }
+        }
+    }
+    best.or(fallback)
+}
+
 /// 绘制一批 OBF 对象（按 zorder 排序后画）
 pub fn paint_objects(
     painter: &Painter, objects: &[MapObject], rules: &[EncodingRule], proj: &Proj,
-    clip: eframe::egui::Rect,
+    clip: eframe::egui::Rect, zoom: f64,
 ) {
-    // 建立 type id → 样式（取最小 zorder 的主类型）
     let mut items: Vec<(&MapObject, Style)> = Vec::new();
     for obj in objects {
-        let mut best: Option<Style> = None;
-        for &tid in &obj.types {
-            if let Some(rule) = rules.iter().find(|r| r.id == tid) {
-                let st = style_for(rule);
-                if best.as_ref().map(|b| st.zorder < b.zorder).unwrap_or(true) { best = Some(st); }
-            }
-        }
-        if let Some(st) = best { items.push((obj, st)); }
+        if let Some(st) = pick_style(obj, rules, zoom) { items.push((obj, st)); }
     }
     items.sort_by_key(|(_, st)| st.zorder);
 
@@ -83,5 +91,38 @@ pub fn paint_objects(
             painter.add(eframe::egui::Shape::line(pts, Stroke::new(st.width, st.color)));
         }
         let _ = clip;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn rule(id: u32, tag: &str, value: &str, min_zoom: i32, type_flags: u32) -> EncodingRule {
+        EncodingRule { id, tag: tag.into(), value: value.into(), min_zoom, type_flags }
+    }
+
+    #[test]
+    fn skip_attribute_and_high_minzoom_rules() {
+        let rules = vec![
+            rule(1, "name", "", 2, 2),                 // 属性规则
+            rule(2, "highway", "residential", 12, 0),  // 几何规则
+            rule(3, "highway", "motorway", 5, 0),      // 几何规则
+        ];
+        let obj = MapObject {
+            points: Vec::new(), types: vec![1, 2, 3], names: Vec::new(), area: false, id: 0,
+        };
+        // zoom=10：name 是属性跳过，residential minZoom=12 跳过，只剩 motorway(zorder 20)
+        assert_eq!(pick_style(&obj, &rules, 10.0).map(|s| s.zorder), Some(20));
+        // zoom=13：residential 生效，zorder 15 < 20
+        assert_eq!(pick_style(&obj, &rules, 13.0).map(|s| s.zorder), Some(15));
+        // zoom=3：全部几何规则未达 minZoom，回退属性规则(name zorder 10)
+        assert_eq!(pick_style(&obj, &rules, 3.0).map(|s| s.zorder), Some(10));
+    }
+
+    #[test]
+    fn style_for_known_tags() {
+        assert_eq!(style_for(&rule(1, "highway", "motorway", 0, 0)).zorder, 20);
+        assert!(style_for(&rule(2, "natural", "water", 0, 0)).fill.is_some());
     }
 }

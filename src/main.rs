@@ -509,7 +509,7 @@ fn probe_obf(path: Option<&str>) {
                                 for o in &objs { for &(la, lo) in &o.points { mna=mna.min(la); mxa=mxa.max(la); mnl=mnl.min(lo); mxl=mxl.max(lo); } }
                                 println!("  bounds: lat={:.4}..{:.4} lon={:.4}..{:.4}", mna, mxa, mnl, mxl);
                                 let rules = &f.map_indexes[0].rules;
-                                println!("  rules sample: {:?}", rules.iter().take(8).map(|r| (r.id, r.tag.as_str(), r.value.as_str())).collect::<Vec<_>>());
+                                println!("  rules sample: {:?}", rules.iter().take(8).map(|r| (r.id, r.tag.as_str(), r.value.as_str(), r.min_zoom, r.type_flags)).collect::<Vec<_>>());
                                 if let Some(o) = objs.first() {
                                     println!("  obj types={:?} matched rules: {:?}", o.types,
                                         o.types.iter().map(|t| rules.iter().find(|r| r.id == *t).map(|r| (r.tag.as_str(), r.value.as_str()))).collect::<Vec<_>>());

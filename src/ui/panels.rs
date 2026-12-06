@@ -85,7 +85,7 @@ pub fn map_canvas(
 
     // OBF 矢量地图（道路/建筑/水系）
     if !obf_objects.is_empty() {
-        crate::map::render::paint_objects(painter, obf_objects, obf_rules, &proj, rect);
+        crate::map::render::paint_objects(painter, obf_objects, obf_rules, &proj, rect, zoom);
     }
 
     // 路线（对齐 nav-desktop MapRouteLayer：深蓝底 + 亮蓝线）

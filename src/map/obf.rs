@@ -108,6 +108,8 @@ pub struct EncodingRule {
     pub id: u32,
     pub tag: String,
     pub value: String,
+    pub min_zoom: i32,   // 规则开始显示的最小 zoom（field 9）
+    pub type_flags: u32, // field 10，%2==1 表示 additional 规则
 }
 
 #[derive(Clone, Debug)]
@@ -270,16 +272,18 @@ fn parse_map_index(slice: &[u8], full: &[u8], slice_abs: usize) -> Result<MapInd
 fn parse_rule(slice: &[u8]) -> Option<EncodingRule> {
     let mut c = Cursor::new(slice);
     let (mut tag, mut value) = (String::new(), String::new());
-    let mut id = 0u32;
+    let (mut id, mut min_zoom, mut type_flags) = (0u32, 0i32, 0u32);
     while let Some((f, w)) = c.tag() {
         match f {
             3 if w == 2 => tag = c.str()?,
             5 if w == 2 => value = c.str()?,
             7 if w == 0 => id = c.varint()? as u32,
+            9 if w == 0 => min_zoom = c.varint()? as i32,
+            10 if w == 0 => type_flags = c.varint()? as u32,
             _ => c.skip(w)?,
         }
     }
-    Some(EncodingRule { id, tag, value })
+    Some(EncodingRule { id, tag, value, min_zoom, type_flags })
 }
 
 fn parse_map_root(slice: &[u8], full: &[u8], level_abs: usize) -> Option<MapRoot> {

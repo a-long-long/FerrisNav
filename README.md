@@ -129,7 +129,7 @@ cargo run -- probe-transport "E:/Osmand/nav-desktop/build/navdesktop-win/map_dat
 ## 已知问题 / 下一步
 
 1. OBF 已解析 mapIndex/poiIndex/routingIndex/addressIndex/transportIndex；addressIndex 的 nameIndex 后缀词典已实现并还原中文名；POI 的 nameIndex 未接（POI 名称仍走直接字段 + textValues 兜底，实测可用）
-2. encoding rules 的 minZoom/type 标志未完全利用，样式选择是简化版
+2. ~~encoding rules 的 minZoom/type 标志未完全利用，样式选择是简化版~~ 已修复：`map/obf.rs` 解析 minZoom(9)/type(10)，`map/render.rs` 按当前 zoom 过滤规则并跳过 additional/属性规则（实测天津地图 name/ref 为 type=2、highway 为 type=0），全不匹配时回退首个规则避免要素消失；2 个新测试覆盖过滤逻辑
 3. stringTable 名称回填对部分对象未生效（显示索引数字）
 4. ~~fit-bounds 用全部要素（含异常点），个别地图 zoom 偏低~~ 已修复：`map/fit.rs` 用中位数 + 5×MAD 剔除远离主体的异常点（含非法坐标），再按跨度算 zoom；5 个测试覆盖异常点/大范围地图/点数不足
 5. 路由/语音/Navigator/收藏/GPX/在线瓦片地形/地址/公交/沿轨迹精确回放均已通；无 GPS 时沿路线模拟推进（便于验证分级播报），有 GPS 时用真实定位投影，有 GPX 轨迹时用「沿轨迹精确回放定位」（按 time 插值 + 真实方位角）；在线源实测仅 Esri 影像可用（Carto 需 API Key，OSM/topo/cycle 在本网络不可达），地形阴影在平原按设计保持透明
