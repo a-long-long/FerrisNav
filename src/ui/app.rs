@@ -78,6 +78,7 @@ pub struct App {
 
     // --- 路由状态 ---
     road_graph: Option<crate::route::astar::RoadGraph>,
+    osrm: crate::route::osrm::OsrmPlanner,
     route: Option<crate::model::route::Route>,
     route_from: Option<(f64, f64)>,
     route_to: Option<(f64, f64)>,
@@ -162,6 +163,7 @@ impl Default for App {
             obf_zoom_idx: 0,
             map_loaded: false,
             road_graph: None,
+            osrm: crate::route::osrm::OsrmPlanner::new(),
             route: None,
             route_from: None,
             route_to: None,
@@ -375,9 +377,18 @@ impl App {
             (Some(a), Some(b)) => (a, b),
             _ => { self.hint = "请先选择起点和终点（主菜单 → 路线规划）".into(); return; }
         };
+        let online = self.settings.get("route.osrm", "0") == "1";
         let graph = match self.road_graph.as_ref() {
             Some(g) => g,
-            None => { self.hint = "当前地图没有路网数据（无 routingIndex）".into(); return; }
+            None => {
+                if online {
+                    self.hint = "本地无路网，正在请求 OSRM 在线路由…".into();
+                    self.osrm.request(from, to);
+                } else {
+                    self.hint = "当前地图没有路网数据（无 routingIndex）".into();
+                }
+                return;
+            }
         };
         match graph.plan(from, to) {
             Some(r) => {
@@ -385,7 +396,14 @@ impl App {
                 self.route_exists = true;
                 self.route = Some(r);
             }
-            None => self.hint = "未找到路径（路网不连通或起终点偏离太远）".into(),
+            None => {
+                if online {
+                    self.hint = "本地规划失败，正在请求 OSRM 在线路由…".into();
+                    self.osrm.request(from, to);
+                } else {
+                    self.hint = "未找到路径（路网不连通或起终点偏离太远）".into();
+                }
+            }
         }
     }
 
@@ -674,6 +692,23 @@ impl eframe::App for App {
         self.input(ctx);
         // 在线瓦片/地形后台下载完成 → 重绘以显示新纹理
         if self.layers.poll_downloads() { ctx.request_repaint(); }
+
+        // OSRM 在线路由结果（仅接受与当前终点一致的结果，避免过期）
+        if let Some(res) = self.osrm.poll() {
+            if self.route_to.is_some() && res.to == self.route_to.unwrap() {
+                match res.route {
+                    Ok(r) => {
+                        self.hint = format!("OSRM 路线: {} 点, {:.0} m, {:.0} 秒",
+                                            r.points.len(), r.total_distance, r.total_time);
+                        self.route_exists = true;
+                        self.route = Some(r);
+                        self.navigating = false;
+                        self.nav_state = crate::model::route::NavState::default();
+                    }
+                    Err(e) => self.hint = e,
+                }
+            }
+        }
 
         // 新增收藏分组
         let new_group = self.settings.get("__fav_group_new", "");

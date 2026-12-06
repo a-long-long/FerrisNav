@@ -3,6 +3,7 @@
 
 pub mod astar;
 pub mod navigator;
+pub mod osrm;
 
 pub use astar::{RoadGraph, Router};
 pub use navigator::{update as navigator_update, apply_nearest, bearing, OFF_ROUTE_M, ARRIVE_M};

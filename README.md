@@ -40,6 +40,7 @@ res/fonts/          # OsmAnd 官方字体：Roboto-Regular + DroidSansFallback�
 | 设置持久化 | ✅ `~/.navdesktop/settings.properties`，键名与 nav-desktop 一致（K_* 70+ 键） |
 | 跨平台 | ✅ 核心在 lib.rs；bluer 依赖隔离为 Linux-only；桌面 main 入口 |
 | OBF 路由索引 | ✅ 可用：`map/obf_routing.rs` 解析 OsmAndRoutingIndex（规则表/空间树/RouteData）；Routing_test_100 实测读出 975 路 |
+| 在线路由兜底 | ✅ `route/osrm.rs`：本地无路网或规划失败时可切换 OSRM（设置 `route.osrm=1`），后台线程请求 GeoJSON 并解析坐标/里程/时长为 Route，UI 轮询结果且校验终点防过期；3 个解析/非阻塞测试 |
 | A* 路由引擎 | ✅ 可用：`route/astar.rs` 基于共享坐标点建图、时间最优 A*；实测算出 209 点/11.8km/19min 路径 |
 | 路由 UI | ✅ 主菜单选起终点（地图点击拾取）、路线绘制（深蓝底+亮蓝线）、地图拖拽平移、开始/停止导航、反向路线 |
 | OBF POI 索引 | ✅ 可用：`map/obf_poi.rs` 解析 poiIndex（分类表/box 树/PoiData/textValues）；天津地图实测 72577 POI、46495 个有中文名 |
