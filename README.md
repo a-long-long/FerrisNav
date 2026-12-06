@@ -18,7 +18,8 @@ src/
     render.rs       # 矢量渲染（encoding rules → 颜色/线宽）
     tiles.rs        # 在线 XYZ 瓦片源 + 后台下载/缓存
     terrain.rs      # Terrarium 高程 / Hillshade / 等高线
-    layers.rs       # egui 瓦片与地形渲染层
+    perspective.rs  # 3D 透视相机：针孔投影 / 高程抬升 / 逆投影拾取
+    layers.rs       # egui 瓦片与地形渲染层（含 3D Mesh 地形）
   data/             # 收藏（OsmAnd GPX）/ GPX 轨迹解析与记录
   ui/               # egui 界面：主菜单15段、对话框、浮层岛、右侧圆钮列、OsmAnd 字体
   gps/              # NMEA 解析 + TCP/模拟数据源
@@ -58,6 +59,7 @@ res/fonts/          # OsmAnd 官方字体：Roboto-Regular + DroidSansFallback�
 | 沿轨迹精确回放 | ✅ `gps/track.rs`：按 GPX `<time>` 二分定位航段、段内线性插值经纬度/高程/速度、航段真实方位角；无时间戳时按距离+点速度推进；200ms 输出 NMEA GGA/RMC 喂入现有定位链路，UI「沿轨迹精确回放定位」一键启动；修复原模拟源 `Route.cum` 全零导致导航进度钳死；`probe-track` 验证插值与 NMEA 往返 |
 | 空间索引优化 | ✅ 路网 `RoadGraph` 加 31 位均匀网格（2^16 ≈ 610m）逐环扩展最近节点查询 + 稀疏兜底，天津 73.5 万节点 1000 次查询 1.5ms（1.5µs/次）；POI 加名称 bigram / 类别 / 空间网格索引 + 全扫描回退，51 个测试全绿 |
 | 在线瓦片/地形 | ✅ `map/tiles.rs`+`terrain.rs`+`layers.rs`：6 个内置 XYZ 源 + 自定义 XYZ（设置面板输入 URL 模板，校验 `{z}/{x}/{y}`、可选 `{s}`，持久化后注入缓存与图层菜单）、`{z}/{x}/{y}/{s}` 模板、4 线程后台下载 + 磁盘/内存缓存 + 父瓦片兜底 + 一键清理；Web Mercator 与 `Proj` 对齐（非整数 zoom 回归测试）；Terrarium 高程解码、Horn 1981 阴影（平坦透明）、marching squares 等高线（几何缓存避免每帧重算）；主菜单图层/地形段切换源与强度；`probe-tiles` 实测 Esri 可用、Carto 需 API Key；32 个测试全绿 |
+| 3D 地形透视 | ✅ `map/perspective.rs`+`layers.rs`：针孔相机（俯仰角 10–85°、高程夸张 0.1–5×、俯视 90° 退化为 2D 正射），按底图瓦片切 16×16 高程网格，用 `egui::Mesh` 做透视纹理映射（无纹理时按高程色带着色），从远到近绘制近似遮挡；路线/GPX/POI/收藏/定位/OBF 矢量统一经透视投影贴合地形，点击拾取走逆投影；设置面板可开关 3D、底图纹理、线框、俯仰角、夸张系数，Shift+拖动地图调俯仰角；5 个投影测试（俯视退化/中心不动/远近压缩/高地抬升/逆投影往返）全绿 |
 | nameIndex 后缀词典 | ✅ `map/obf_nameindex.rs`：解析 IndexedStringTable（key/val 走 OBF readInt 大端、父 key 作前缀）+ 后缀 delta 字典（U+E100 公共前缀 / U+E000 转义）+ atom 位集（偶数为词典索引、奇数为数字），还原名称并过滤 `altnamecommon*` 标记、按名称+类型去重；天津地图实测还原 48133 个名称、`probe-address` 搜索「天津」命中天津大道/天津出口加工区等 |
 | 跨分块公交线 | ✅ `map/obf_transport.rs`：解析 `incompleteRoutes` 的 routeRef / missingStops / 字符串表编号，提供 `search_incomplete`；天津单文件地图实测 0 条（符合预期），单元测试覆盖解析 |
 | 移动端入口 | ✅ `src/mobile.rs` C ABI（`mobile/mobile.h`）：`fnav_init/load_obf/plan/tick/state_json/poll_voice/free`，无 GUI、无平台 TTS，播报走文本队列交宿主；`Cargo.toml` 产出 rlib/cdylib/staticlib，`mobile/android-jni.c` 为 Android JNI 桥接示例；本机 `cargo build` 三类库产物均已生成，6 个 FFI 测试通过；目标平台真机未编译（本机无 NDK/iOS SDK） |

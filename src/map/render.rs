@@ -68,6 +68,19 @@ pub fn paint_objects(
     painter: &Painter, objects: &[MapObject], rules: &[EncodingRule], proj: &Proj,
     clip: eframe::egui::Rect, zoom: f64,
 ) {
+    let mut project = |lat: f64, lon: f64| {
+        let p = proj.from_latlon(lat, lon);
+        eframe::egui::pos2(p.0, p.1)
+    };
+    paint_objects_with(painter, objects, rules, &mut project, clip, zoom);
+}
+
+/// 自定义经纬度→屏幕投影版本（3D 透视模式下贴合地形）
+pub fn paint_objects_with(
+    painter: &Painter, objects: &[MapObject], rules: &[EncodingRule],
+    project: &mut dyn FnMut(f64, f64) -> eframe::egui::Pos2,
+    clip: eframe::egui::Rect, zoom: f64,
+) {
     let mut items: Vec<(&MapObject, Style)> = Vec::new();
     for obj in objects {
         if let Some(st) = pick_style(obj, rules, zoom) { items.push((obj, st)); }
@@ -77,10 +90,7 @@ pub fn paint_objects(
     for (obj, st) in items {
         if obj.points.is_empty() { continue; }
         let pts: Vec<eframe::egui::Pos2> = obj.points.iter()
-            .map(|&(lat, lon)| {
-                let p = proj.from_latlon(lat, lon);
-                eframe::egui::pos2(p.0, p.1)
-            })
+            .map(|&(lat, lon)| project(lat, lon))
             .collect();
         if obj.area && pts.len() >= 3 {
             if let Some(fill) = st.fill {

@@ -13,11 +13,20 @@ pub struct LayerStyle {
     pub show_contours: bool,
     pub strength: f64,
     pub zf: f64,
+    pub enabled_3d: bool,      // 3D 地形透视视图
+    pub pitch: f64,            // 俯仰角（度）
+    pub exag: f64,             // 高程夸张系数
+    pub wireframe: bool,       // 网格线框
+    pub texture_3d: bool,      // 3D 地表贴 2D 底图纹理
 }
 
 impl Default for LayerStyle {
     fn default() -> Self {
-        Self { source: String::new(), show_hillshade: false, show_contours: false, strength: 1.0, zf: 1.0 }
+        Self {
+            source: String::new(), show_hillshade: false, show_contours: false,
+            strength: 1.0, zf: 1.0,
+            enabled_3d: false, pitch: 45.0, exag: 1.0, wireframe: false, texture_3d: true,
+        }
     }
 }
 
@@ -54,16 +63,35 @@ pub fn map_canvas(
     painter.rect_filled(rect, 0.0, bg);
 
     // 在线图层（叠在底色之上、矢量数据之下，对齐 nav-desktop TileLayer/TerrainLayer 层级）
-    if !layer_style.source.is_empty() {
-        layers.paint_tiles(ui.ctx(), painter, rect, &layer_style.source, view_lat, view_lon, zoom);
+    if layer_style.enabled_3d {
+        layers.paint_terrain_3d(
+            ui.ctx(), painter, rect, &layer_style.source, view_lat, view_lon, zoom,
+            layer_style.pitch, layer_style.exag, layer_style.wireframe, layer_style.texture_3d);
+    } else {
+        if !layer_style.source.is_empty() {
+            layers.paint_tiles(ui.ctx(), painter, rect, &layer_style.source, view_lat, view_lon, zoom);
+        }
+        layers.paint_terrain(ui.ctx(), painter, rect, view_lat, view_lon, zoom,
+            layer_style.show_hillshade, layer_style.show_contours, layer_style.strength, layer_style.zf);
     }
-    layers.paint_terrain(ui.ctx(), painter, rect, view_lat, view_lon, zoom,
-        layer_style.show_hillshade, layer_style.show_contours, layer_style.strength, layer_style.zf);
 
     let proj = Proj::new(view_lat, view_lon, zoom, 0.0, rect.width(), rect.height());
+    let cam = crate::map::perspective::Perspective::new(
+        rect.center().x as f64, rect.center().y as f64, rect.height() as f64,
+        layer_style.pitch, layer_style.exag, zoom, view_lat);
+    // 所有覆盖层统一经此投影：2D 时恒等，3D 时按地形高程透视
+    let mut map_point = |lat: f64, lon: f64| -> Pos2 {
+        if !layer_style.enabled_3d {
+            let p = proj.from_latlon(lat, lon);
+            return pos2(p.0, p.1);
+        }
+        let h = layers.terrain.height_at_cached(lat, lon, zoom).unwrap_or(0.0) as f64;
+        let (x, y) = cam.project_latlon_clamped(&proj, lat, lon, h);
+        pos2(x as f32, y as f32)
+    };
 
-    // 经纬网格（可开关）
-    if show_grid {
+    // 经纬网格（可开关；3D 模式下地形网格线框已提供参照）
+    if show_grid && !layer_style.enabled_3d {
         let step = grid_step(zoom);
         let lat_min = proj.lat_of(0.0, rect.height() as f64);
         let lat_max = proj.lat_of(0.0, 0.0);
@@ -92,16 +120,14 @@ pub fn map_canvas(
 
     // OBF 矢量地图（道路/建筑/水系）
     if !obf_objects.is_empty() {
-        crate::map::render::paint_objects(painter, obf_objects, obf_rules, &proj, rect, zoom);
+        crate::map::render::paint_objects_with(painter, obf_objects, obf_rules, &mut map_point, rect, zoom);
     }
 
     // 路线（对齐 nav-desktop MapRouteLayer：深蓝底 + 亮蓝线）
     if let Some(r) = route {
         if r.points.len() >= 2 {
-            let pts: Vec<Pos2> = r.points.iter().map(|&(lat, lon)| {
-                let p = proj.from_latlon(lat, lon);
-                pos2(p.0, p.1)
-            }).collect();
+            let pts: Vec<Pos2> = r.points.iter()
+                .map(|&(lat, lon)| map_point(lat, lon)).collect();
             painter.add(egui::Shape::line(pts.clone(), Stroke::new(9.0, Color32::from_rgba_unmultiplied(20, 58, 92, 160))));
             painter.add(egui::Shape::line(pts, Stroke::new(5.0, style::BLUE)));
         }
@@ -109,18 +135,14 @@ pub fn map_canvas(
 
     // GPX 轨迹（红色折线，对齐 nav-desktop FeatureTracks）
     if show_gpx && gpx_points.len() >= 2 {
-        let pts: Vec<Pos2> = gpx_points.iter().map(|p| {
-            let q = proj.from_latlon(p.lat, p.lon);
-            pos2(q.0, q.1)
-        }).collect();
+        let pts: Vec<Pos2> = gpx_points.iter()
+            .map(|p| map_point(p.lat, p.lon)).collect();
         painter.add(egui::Shape::line(pts, Stroke::new(3.0, Color32::from_rgb(0xD3, 0x2F, 0x2F))));
     }
     // 实时记录轨迹（红色粗线）
     if track_rec.is_on() && track_rec.points.len() >= 2 {
-        let pts: Vec<Pos2> = track_rec.points.iter().map(|p| {
-            let q = proj.from_latlon(p.lat, p.lon);
-            pos2(q.0, q.1)
-        }).collect();
+        let pts: Vec<Pos2> = track_rec.points.iter()
+            .map(|p| map_point(p.lat, p.lon)).collect();
         painter.add(egui::Shape::line(pts, Stroke::new(4.0, Color32::from_rgb(0xE4, 0x57, 0x2E))));
     }
 
@@ -128,8 +150,8 @@ pub fn map_canvas(
     if show_fav {
         for e in &favorites.entries {
             if !favorites.group_visible(&e.group) { continue; }
-            let p = proj.from_latlon(e.lat, e.lon);
-            let x = p.0; let y = p.1;
+            let p = map_point(e.lat, e.lon);
+            let x = p.x; let y = p.y;
             if x < rect.left() || x > rect.right() || y < rect.top() || y > rect.bottom() { continue; }
             let c = Color32::from_rgb((favorites.color_of(e) >> 16) as u8, (favorites.color_of(e) >> 8) as u8, favorites.color_of(e) as u8);
             // 五角星：白底 + 分组色（简化为圆点+星形文字）
@@ -145,8 +167,8 @@ pub fn map_canvas(
 
     // POI 搜索结果标记（对齐 nav-desktop FeaturePois）
     for poi in poi_results {
-        let p = proj.from_latlon(poi.lat, poi.lon);
-        let x = p.0; let y = p.1;
+        let p = map_point(poi.lat, poi.lon);
+        let x = p.x; let y = p.y;
         if x < rect.left() || x > rect.right() || y < rect.top() || y > rect.bottom() { continue; }
         let is_sel = selected_poi.as_ref().map(|s| s.id == poi.id).unwrap_or(false);
         let color = if is_sel { style::ACCENT } else { Color32::from_rgb(0x8B, 0x4A, 0x8B) };
@@ -160,30 +182,29 @@ pub fn map_canvas(
 
     // 途经点标记
     for (lat, lon) in vias {
-        let p = proj.from_latlon(*lat, *lon);
-        painter.circle_filled(pos2(p.0, p.1), 6.0, Color32::from_rgb(0xE6, 0x8A, 0x20));
-        painter.text(pos2(p.0, p.1 - 13.0), egui::Align2::CENTER_BOTTOM, "途",
+        let p = map_point(*lat, *lon);
+        painter.circle_filled(p, 6.0, Color32::from_rgb(0xE6, 0x8A, 0x20));
+        painter.text(pos2(p.x, p.y - 13.0), egui::Align2::CENTER_BOTTOM, "途",
                      egui::FontId::proportional(11.0), Color32::WHITE);
     }
 
     // 起终点标记
     if let Some((lat, lon)) = route_from {
-        let p = proj.from_latlon(*lat, *lon);
-        painter.circle_filled(pos2(p.0, p.1), 7.0, Color32::from_rgb(0x2E, 0x7D, 0x32));
-        painter.text(pos2(p.0, p.1 - 14.0), egui::Align2::CENTER_BOTTOM, "起",
+        let p = map_point(*lat, *lon);
+        painter.circle_filled(p, 7.0, Color32::from_rgb(0x2E, 0x7D, 0x32));
+        painter.text(pos2(p.x, p.y - 14.0), egui::Align2::CENTER_BOTTOM, "起",
                      egui::FontId::proportional(12.0), Color32::WHITE);
     }
     if let Some((lat, lon)) = route_to {
-        let p = proj.from_latlon(*lat, *lon);
-        painter.circle_filled(pos2(p.0, p.1), 7.0, Color32::from_rgb(0xD3, 0x2F, 0x2F));
-        painter.text(pos2(p.0, p.1 - 14.0), egui::Align2::CENTER_BOTTOM, "终",
+        let p = map_point(*lat, *lon);
+        painter.circle_filled(p, 7.0, Color32::from_rgb(0xD3, 0x2F, 0x2F));
+        painter.text(pos2(p.x, p.y - 14.0), egui::Align2::CENTER_BOTTOM, "终",
                      egui::FontId::proportional(12.0), Color32::WHITE);
     }
 
     // 定位点
     if gps.fix_valid && gps.latitude != 0.0 {
-        let p = proj.from_latlon(gps.latitude, gps.longitude);
-        let c = Pos2::new(p.0, p.1);
+        let c = map_point(gps.latitude, gps.longitude);
         painter.circle_filled(c, 7.0, style::BLUE);
         painter.circle_stroke(c, 12.0, Stroke::new(2.0, Color32::WHITE));
         // 航向箭头
@@ -203,7 +224,7 @@ pub fn map_canvas(
     if let Some(m) = measure {
         if !measure_points.is_empty() {
             let mut pts: Vec<Pos2> = measure_points.iter()
-                .map(|&(lat, lon)| { let p = proj.from_latlon(lat, lon); pos2(p.0, p.1) })
+                .map(|&(lat, lon)| map_point(lat, lon))
                 .collect();
             if m == "area" && pts.len() >= 3 { pts.push(pts[0]); }
             painter.add(egui::Shape::line(pts.clone(), Stroke::new(2.0, style::ACCENT)));

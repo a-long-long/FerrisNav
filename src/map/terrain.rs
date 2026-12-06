@@ -76,6 +76,19 @@ impl Terrain {
         Some(v)
     }
 
+    /// 只读缓存的高程采样（UI 线程专用，绝不触发网络 IO）
+    pub fn height_at_cached(&mut self, lat: f64, lon: f64, view_zoom: f64) -> Option<f32> {
+        let z = Self::tile_zoom(view_zoom);
+        let tx = crate::map::tiles::lon_to_tile_x(lon, z);
+        let ty = crate::map::tiles::lat_to_tile_y(lat, z);
+        let xi = tx.floor() as u32;
+        let yi = ty.floor() as u32;
+        let fx = tx - xi as f64;
+        let fy = ty - yi as f64;
+        let tile = self.tile_cached(z, xi, yi)?;
+        bilinear(&tile, fx, fy)
+    }
+
     /// 把地形瓦片下载交给后台线程池
     pub fn queue(&self, dl: &mut super::tiles::Downloader, z: u32, x: u32, y: u32) {
         if self.failed.contains(&(z, x, y)) { return; }

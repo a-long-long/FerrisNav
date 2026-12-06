@@ -2,8 +2,9 @@
 // 把下载好的 PNG 解码成 egui 纹理，按 Web Mercator 铺到屏幕；地形阴影/等高线叠加。
 // 网络 IO 全部交给 tiles::Downloader 后台线程池，UI 线程只读缓存。
 
+use crate::map::perspective::Perspective;
 use crate::map::terrain::{self, Terrain};
-use crate::map::tiles::{lat_to_tile_y, lon_to_tile_x, Downloader, TileCache};
+use crate::map::tiles::{lat_to_tile_y, lon_to_tile_x, tile_x_to_lon, tile_y_to_lat, Downloader, TileCache};
 use eframe::egui;
 use std::collections::{HashMap, HashSet};
 
@@ -227,8 +228,183 @@ impl LayerRenderer {
         }
     }
 
+    /// 3D 透视地形：按底图瓦片切分高程网格，用带 UV 的 Mesh 做纹理映射。
+    /// 从远到近逐瓦片绘制，egui 无深度缓冲，依靠绘制顺序近似遮挡。
+    pub fn paint_terrain_3d(
+        &mut self,
+        ctx: &egui::Context,
+        painter: &egui::Painter,
+        rect: egui::Rect,
+        source_id: &str,
+        view_lat: f64, view_lon: f64, zoom: f64,
+        pitch: f64, exag: f64, wireframe: bool, texture: bool,
+    ) {
+        // 无瓦片源时使用 round(zoom) 的 XYZ 网格，仍能显示纯高程着色地形
+        let (tz, no_source) = match self.tiles.source(source_id) {
+            Some(s) => ((zoom.round() as i32).clamp(s.min_z as i32, s.max_z as i32) as u32, false),
+            None => (zoom.round().max(0.0) as u32, true),
+        };
+        let n = 1u64 << tz;
+        let center_x = lon_to_tile_x(view_lon, tz);
+        let center_y = lat_to_tile_y(view_lat, tz);
+        let px_per_tile = 256.0 * 2f64.powf(zoom - tz as f64);
+        let midx = rect.center().x as f64;
+        let midy = rect.center().y as f64;
+        let (x0, x1, y0, y1) = visible_tiles(rect, center_x, center_y, midx, midy, px_per_tile);
+
+        let cam = Perspective::new(midx, midy, rect.height() as f64, pitch, exag, zoom, view_lat);
+        let proj = crate::model::proj::Proj::new(
+            view_lat, view_lon, zoom, 0.0, rect.width(), rect.height());
+        let extra = perspective_extra_rows(
+            rect.height() as f64 / 2.0, cam.focal, cam.sin_p, cam.cos_p, px_per_tile);
+        let y0 = y0 - extra;
+
+        const N: usize = 16;
+        let stride = N + 1;
+        let tex_default = egui::TextureId::default();
+
+        // 从远（y 小）到近（y 大）
+        for ty in y0..=y1 {
+            for tx in x0..=x1 {
+                if tx < 0 || ty < 0 || (tx as u64) >= n || (ty as u64) >= n { continue; }
+                let (tx, ty) = (tx as u32, ty as u32);
+
+                // 纹理：当前瓦片命中则映射，未命中入队下载；父瓦片兜底不带 UV 故不映射
+                let tex_id = if texture && !no_source {
+                    if self.tiles.get_cached(source_id, tz, tx, ty).is_some() {
+                        let key = (source_id.to_string(), tz, tx, ty);
+                        let tex = match self.textures.entry(key) {
+                            std::collections::hash_map::Entry::Occupied(e) => e.get().clone(),
+                            std::collections::hash_map::Entry::Vacant(e) => {
+                                let png = match self.tiles.get_cached(source_id, tz, tx, ty) {
+                                    Some(d) => d,
+                                    None => continue,
+                                };
+                                let img = match image::load_from_memory(&png) {
+                                    Ok(i) => i.to_rgba8(),
+                                    Err(_) => continue,
+                                };
+                                let w = img.width() as usize;
+                                let h = img.height() as usize;
+                                let color = egui::ColorImage::from_rgba_unmultiplied([w, h], &img.into_raw());
+                                let t = ctx.load_texture(
+                                    format!("tile3d_{}_{}_{}_{}", source_id, tz, tx, ty),
+                                    color, egui::TextureOptions::LINEAR);
+                                e.insert(t.clone());
+                                t
+                            }
+                        };
+                        Some(tex.id())
+                    } else {
+                        self.tiles.queue(&mut self.downloader, source_id, tz, tx, ty);
+                        None
+                    }
+                } else { None };
+
+                // 确保对应地形瓦片已入队（只读缓存采样不触发网络）
+                let htz = Terrain::tile_zoom(zoom);
+                let lon_c = tile_x_to_lon(tx as f64 + 0.5, tz);
+                let lat_c = tile_y_to_lat(ty as f64 + 0.5, tz);
+                let hx = lon_to_tile_x(lon_c, htz).floor() as u32;
+                let hy = lat_to_tile_y(lat_c, htz).floor() as u32;
+                if self.terrain.tile_cached(htz, hx, hy).is_none() {
+                    self.terrain.queue(&mut self.downloader, htz, hx, hy);
+                }
+
+                let mut verts: Vec<egui::epaint::Vertex> = Vec::with_capacity(stride * stride);
+                for j in 0..=N {
+                    for i in 0..=N {
+                        let u = i as f64 / N as f64;
+                        let v = j as f64 / N as f64;
+                        let lon = tile_x_to_lon(tx as f64 + u, tz);
+                        let lat = tile_y_to_lat(ty as f64 + v, tz);
+                        let h = self.terrain.height_at_cached(lat, lon, zoom).unwrap_or(0.0) as f64;
+                        let (sx, sy) = cam.project_latlon_clamped(&proj, lat, lon, h);
+                        let color = if tex_id.is_some() {
+                            egui::Color32::WHITE
+                        } else {
+                            terrain_color(h as f32)
+                        };
+                        verts.push(egui::epaint::Vertex {
+                            pos: egui::pos2(sx as f32, sy as f32),
+                            uv: egui::pos2(u as f32, v as f32),
+                            color,
+                        });
+                    }
+                }
+
+                let wire_positions: Vec<egui::Pos2> = if wireframe {
+                    verts.iter().map(|v| v.pos).collect()
+                } else {
+                    Vec::new()
+                };
+
+                let mut indices = Vec::with_capacity(N * N * 6);
+                for j in 0..N {
+                    for i in 0..N {
+                        let a = (j * stride + i) as u32;
+                        let b = a + 1;
+                        let c = a + stride as u32;
+                        let d = c + 1;
+                        indices.extend_from_slice(&[a, b, c, b, d, c]);
+                    }
+                }
+                painter.add(egui::Shape::mesh(egui::Mesh {
+                    vertices: verts,
+                    indices,
+                    texture_id: tex_id.unwrap_or(tex_default),
+                }));
+
+                if wireframe {
+                    let wc = egui::Color32::from_rgba_unmultiplied(255, 255, 255, 100);
+                    for j in (0..=N).step_by(4) {
+                        for i in 0..N {
+                            painter.line_segment(
+                                [wire_positions[j * stride + i], wire_positions[j * stride + i + 1]],
+                                egui::Stroke::new(0.5, wc));
+                        }
+                    }
+                    for i in (0..=N).step_by(4) {
+                        for j in 0..N {
+                            painter.line_segment(
+                                [wire_positions[j * stride + i], wire_positions[(j + 1) * stride + i]],
+                                egui::Stroke::new(0.5, wc));
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     /// 清除纹理缓存（换源时）
     pub fn clear_textures(&mut self) { self.textures.clear(); }
+}
+
+/// 高程着色（无底图纹理时的地形色带，线性插值）
+fn terrain_color(h: f32) -> egui::Color32 {
+    const STOPS: [(f32, [u8; 3]); 6] = [
+        (-200.0, [42, 88, 130]),
+        (0.0, [70, 120, 72]),
+        (300.0, [110, 140, 78]),
+        (800.0, [150, 135, 100]),
+        (1500.0, [130, 120, 115]),
+        (2500.0, [235, 238, 242]),
+    ];
+    let mut i = 0;
+    while i + 1 < STOPS.len() && h > STOPS[i + 1].0 { i += 1; }
+    let (h0, c0) = STOPS[i];
+    let (h1, c1) = STOPS[i + 1];
+    let t = ((h - h0) / (h1 - h0)).clamp(0.0, 1.0) as f64;
+    let ch = |a: u8, b: u8| -> u8 { (a as f64 + (b as f64 - a as f64) * t).round() as u8 };
+    egui::Color32::from_rgb(ch(c0[0], c1[0]), ch(c0[1], c1[1]), ch(c0[2], c1[2]))
+}
+
+/// 透视下屏幕顶部对应的地面深度超出普通可见范围的行数（远处瓦片被压缩进视野）
+fn perspective_extra_rows(hh: f64, focal: f64, sin_p: f64, cos_p: f64, px_per_tile: f64) -> i64 {
+    let denom = hh * cos_p - focal * sin_p;
+    if denom.abs() < 1e-6 || px_per_tile <= 0.0 { return 8; }
+    let dy_top = hh * focal / sin_p / denom;
+    ((-dy_top) / px_per_tile).ceil().max(0.0).min(12.0) as i64 + 1
 }
 
 impl Default for LayerRenderer { fn default() -> Self { Self::new() } }

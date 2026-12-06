@@ -910,6 +910,11 @@ impl eframe::App for App {
                     show_contours: self.settings.get_bool(settings::K_CONTOURS, false),
                     strength: self.settings.get_f64(settings::K_HILL_STRENGTH, 1.0),
                     zf: self.settings.get_f64(settings::K_HILL_Z, 1.0),
+                    enabled_3d: self.settings.get_bool(settings::K_3D, false),
+                    pitch: self.settings.get_int(settings::K_3D_PITCH, 45) as f64,
+                    exag: self.settings.get_f64(settings::K_3D_EXAG, 1.0),
+                    wireframe: self.settings.get_bool(settings::K_3D_WIRE, false),
+                    texture_3d: self.settings.get_bool(settings::K_3D_TEXTURE, true),
                 };
                 crate::ui::panels::map_canvas(ui, &self.gps, self.view_lat, self.view_lon, self.zoom, self.follow, &self.measure, &self.measure_points, &self.obf_loaded, &self.obf_rules, &self.route_from, &self.route_to, &self.vias, &self.route, &self.poi_results, &self.selected_poi, &self.favorites, &self.gpx_points, &self.track_rec, self.settings.get_bool(settings::K_FAV_SHOW, false), self.settings.get_bool(settings::K_GPX_SHOW, false), self.show_grid,
                     crate::core::daynight::is_night(
@@ -917,20 +922,39 @@ impl eframe::App for App {
                         self.settings.get_int("map.timezone", 8)),
                     &mut self.layers, &layer_style);
 
-                // 地图拖拽平移
+                // 地图拖拽：3D 下 Shift+拖动调俯仰角，否则平移
                 if resp.dragged() {
                     let d = resp.drag_delta();
-                    let deg_per_px = 360.0 / (256.0 * 2f64.powf(self.zoom));
-                    self.view_lon -= d.x as f64 * deg_per_px;
-                    self.view_lat += d.y as f64 * deg_per_px;
-                    self.follow = false;
+                    let shift = ui.ctx().input(|i| i.modifiers.shift);
+                    if shift && self.settings.get_bool(settings::K_3D, false) {
+                        let pitch = self.settings.get_int(settings::K_3D_PITCH, 45)
+                            - (d.y as i32) / 2;
+                        self.settings.put_int(settings::K_3D_PITCH, pitch.clamp(10, 85));
+                        self.need_save = true;
+                    } else {
+                        let deg_per_px = 360.0 / (256.0 * 2f64.powf(self.zoom));
+                        self.view_lon -= d.x as f64 * deg_per_px;
+                        self.view_lat += d.y as f64 * deg_per_px;
+                        self.follow = false;
+                    }
                 }
                 // 地图点击：测量落点优先，否则拾取起终点
                 if resp.clicked() {
                     if let Some(pos) = resp.interact_pointer_pos() {
                         let proj = crate::model::proj::Proj::new(self.view_lat, self.view_lon, self.zoom, 0.0, w as f32, h as f32);
-                        let lat = proj.lat_of(pos.x as f64, pos.y as f64);
-                        let lon = proj.lon_of(pos.x as f64, pos.y as f64);
+                        let (lat, lon) = if self.settings.get_bool(settings::K_3D, false) {
+                            let cam = crate::map::perspective::Perspective::new(
+                                screen.center().x as f64, screen.center().y as f64, h as f64,
+                                self.settings.get_int(settings::K_3D_PITCH, 45) as f64,
+                                self.settings.get_f64(settings::K_3D_EXAG, 1.0),
+                                self.zoom, self.view_lat);
+                            let (dx, dy) = cam.unproject(pos.x as f64, pos.y as f64);
+                            (proj.lat_of(dx + screen.center().x as f64, dy + screen.center().y as f64),
+                             proj.lon_of(dx + screen.center().x as f64, dy + screen.center().y as f64))
+                        } else {
+                            (proj.lat_of(pos.x as f64, pos.y as f64),
+                             proj.lon_of(pos.x as f64, pos.y as f64))
+                        };
                         if self.measure.is_some() {
                             self.measure_points.push((lat, lon));
                         } else {
