@@ -15,6 +15,7 @@ pub struct LayerStyle {
     pub zf: f64,
     pub enabled_3d: bool,      // 3D 地形透视视图
     pub pitch: f64,            // 俯仰角（度）
+    pub yaw: f64,              // 旋转角（度）
     pub exag: f64,             // 高程夸张系数
     pub wireframe: bool,       // 网格线框
     pub texture_3d: bool,      // 3D 地表贴 2D 底图纹理
@@ -25,7 +26,7 @@ impl Default for LayerStyle {
         Self {
             source: String::new(), show_hillshade: false, show_contours: false,
             strength: 1.0, zf: 1.0,
-            enabled_3d: false, pitch: 45.0, exag: 1.0, wireframe: false, texture_3d: true,
+            enabled_3d: false, pitch: 45.0, yaw: 0.0, exag: 1.0, wireframe: false, texture_3d: true,
         }
     }
 }
@@ -69,7 +70,7 @@ pub fn map_canvas(
     if layer_style.enabled_3d {
         layers.paint_terrain_3d(
             ui.ctx(), painter, rect, &layer_style.source, view_lat, view_lon, zoom,
-            layer_style.pitch, layer_style.exag, layer_style.wireframe, layer_style.texture_3d);
+            layer_style.pitch, layer_style.yaw, layer_style.exag, layer_style.wireframe, layer_style.texture_3d);
     } else {
         if !layer_style.source.is_empty() {
             layers.paint_tiles(ui.ctx(), painter, rect, &layer_style.source, view_lat, view_lon, zoom);
@@ -79,19 +80,19 @@ pub fn map_canvas(
     }
 
     let proj = Proj::new(view_lat, view_lon, zoom, 0.0, rect.width(), rect.height());
-    let cam = crate::map::perspective::Perspective::new(
+    let cam = crate::map::perspective::Perspective::new_yaw(
         rect.center().x as f64, rect.center().y as f64, rect.height() as f64,
-        layer_style.pitch, layer_style.exag, zoom, view_lat);
+        layer_style.pitch, layer_style.yaw, layer_style.exag, zoom, view_lat);
     // 所有覆盖层统一经此投影：2D 时恒等，3D 时按地形高程透视
     let mut map_point = |lat: f64, lon: f64| -> Pos2 {
         if !layer_style.enabled_3d {
             let p = proj.from_latlon(lat, lon);
             return pos2(p.0, p.1);
         }
-        let h = layers.terrain.height_at_cached(lat, lon, zoom).unwrap_or(0.0) as f64;
-        let (x, y) = cam.project_latlon_clamped(&proj, lat, lon, h);
+        let (x, y) = cam.project_latlon_clamped(&proj, lat, lon, 0.0);
         pos2(x as f32, y as f32)
     };
+    // 3D 注记贴地由独立函数完成（见 draw_label_3d），避免闭包间借用冲突
 
     // 经纬网格（可开关；3D 模式下地形网格线框已提供参照）
     if show_grid && !layer_style.enabled_3d {
@@ -162,8 +163,13 @@ pub fn map_canvas(
             painter.text(pos2(x, y), egui::Align2::CENTER_CENTER, "★",
                          egui::FontId::proportional(12.0), c);
             if zoom >= 15.0 && !e.name.is_empty() {
-                painter.text(pos2(x, y - 10.0), egui::Align2::CENTER_BOTTOM, &e.name,
-                             egui::FontId::proportional(10.0), style::NAV);
+                if layer_style.enabled_3d {
+                    draw_label_3d(painter, &mut layers.terrain, &proj, &cam, rect, zoom,
+                        e.lat, e.lon, &e.name, 10.0, style::NAV, egui::Align2::CENTER_BOTTOM);
+                } else {
+                    painter.text(pos2(x, y - 10.0), egui::Align2::CENTER_BOTTOM, &e.name,
+                                 egui::FontId::proportional(10.0), style::NAV);
+                }
             }
         }
     }
@@ -200,8 +206,13 @@ pub fn map_canvas(
             painter.circle_stroke(pos2(x, y), if is_sel { 11.0 } else { 7.0 }, Stroke::new(1.5_f32, Color32::WHITE));
         }
         if is_sel && !poi.display_name().is_empty() {
-            painter.text(pos2(x, y - 14.0), egui::Align2::CENTER_BOTTOM,
-                         poi.display_name(), egui::FontId::proportional(12.0), style::NAV);
+            if layer_style.enabled_3d {
+                draw_label_3d(painter, &mut layers.terrain, &proj, &cam, rect, zoom,
+                    poi.lat, poi.lon, poi.display_name(), 12.0, style::NAV, egui::Align2::CENTER_BOTTOM);
+            } else {
+                painter.text(pos2(x, y - 14.0), egui::Align2::CENTER_BOTTOM,
+                             poi.display_name(), egui::FontId::proportional(12.0), style::NAV);
+            }
         }
     }
 
@@ -312,6 +323,47 @@ pub fn map_canvas(
 }
 
 fn pos2(x: f32, y: f32) -> Pos2 { Pos2::new(x, y) }
+
+/// 3D 注记逐字贴地：每个字符按自身地理偏移采样高程并透视投影，
+/// 相机方向采样点若明显高于锚点则视为被地形遮挡而跳过整条注记。
+#[allow(clippy::too_many_arguments)]
+fn draw_label_3d(
+    painter: &egui::Painter, terrain: &mut crate::map::terrain::Terrain,
+    proj: &Proj, cam: &crate::map::perspective::Perspective,
+    rect: egui::Rect, zoom: f64,
+    lat: f64, lon: f64, text: &str, font_size: f32, color: Color32, align: egui::Align2,
+) {
+    if text.is_empty() { return; }
+    let h0 = terrain.height_at_cached(lat, lon, zoom).unwrap_or(0.0) as f64;
+    for k in 1..=3 {
+        let hs = terrain.height_at_cached(lat - k as f64 * 0.0002, lon, zoom).unwrap_or(0.0) as f64;
+        if hs > h0 + 60.0 * k as f64 { return; }
+    }
+    let mut project = |la: f64, lo: f64| -> egui::Pos2 {
+        let h = terrain.height_at_cached(la, lo, zoom).unwrap_or(0.0) as f64;
+        let (x, y) = cam.project_latlon_clamped(proj, la, lo, h);
+        pos2(x as f32, y as f32)
+    };
+    let anchor = project(lat, lon);
+    let scale = (anchor.y - rect.top()) / rect.height().max(1.0) as f32;
+    let fs = (font_size * (0.7 + scale * 0.6)).clamp(8.0, 20.0);
+    let f = egui::FontId::proportional(fs);
+    let char_w = fs * 0.95;
+    let chars: Vec<char> = text.chars().collect();
+    let total_w = char_w * chars.len() as f32;
+    let start_x = match align {
+        egui::Align2::LEFT_BOTTOM | egui::Align2::LEFT_TOP | egui::Align2::LEFT_CENTER => anchor.x,
+        egui::Align2::RIGHT_BOTTOM | egui::Align2::RIGHT_TOP | egui::Align2::RIGHT_CENTER => anchor.x - total_w,
+        _ => anchor.x - total_w / 2.0,
+    };
+    let m_per_deg_lon = 111320.0 * lat.to_radians().cos();
+    for (idx, ch) in chars.iter().enumerate() {
+        let dx_m = (start_x + (idx as f32 + 0.5) * char_w - anchor.x) as f64;
+        let dlon = dx_m / m_per_deg_lon.max(1.0);
+        painter.text(project(lat, lon + dlon), egui::Align2::CENTER_CENTER,
+                     ch.to_string(), f.clone(), color);
+    }
+}
 
 fn grid_step(zoom: f64) -> f64 {
     if zoom >= 14.0 { 0.001 } else if zoom >= 11.0 { 0.01 } else if zoom >= 8.0 { 0.1 } else { 1.0 }

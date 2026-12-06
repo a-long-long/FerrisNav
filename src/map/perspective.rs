@@ -12,26 +12,31 @@ pub struct Perspective {
     pub cos_p: f64,
     pub z_scale: f64, // 米 → 屏幕像素
     pub near: f64,
+    pub sin_yaw: f64,
+    pub cos_yaw: f64,
 }
 
 impl Perspective {
     /// cx,cy = 视口中心绝对屏幕坐标；h_px = 视口高度（焦距基准）
     pub fn new(cx: f64, cy: f64, h_px: f64, pitch_deg: f64, exag: f64, zoom: f64, lat: f64) -> Self {
+        Self::new_yaw(cx, cy, h_px, pitch_deg, 0.0, exag, zoom, lat)
+    }
+
+    /// 带地图旋转（yaw 度，顺时针为正）的相机构造
+    pub fn new_yaw(cx: f64, cy: f64, h_px: f64, pitch_deg: f64, yaw_deg: f64,
+                   exag: f64, zoom: f64, lat: f64) -> Self {
         let pitch = pitch_deg.clamp(10.0, 89.9).to_radians();
         let sin_p = pitch.sin();
         let cos_p = pitch.cos();
+        let yaw = yaw_deg.to_radians();
         // 焦距取视口高度：pitch=90° 且 h=0 时投影因子为 1，与 2D 画布一致
         let focal = h_px.max(1.0);
         let m_per_px = 40075016.686 * lat.to_radians().cos() / (2f64.powf(zoom) * 256.0);
         let z_scale = exag.max(0.0) / m_per_px.max(1e-6);
         Self {
-            cx,
-            cy,
-            focal,
-            sin_p,
-            cos_p,
-            z_scale,
+            cx, cy, focal, sin_p, cos_p, z_scale,
             near: focal * 0.02,
+            sin_yaw: yaw.sin(), cos_yaw: yaw.cos(),
         }
     }
 
@@ -39,11 +44,14 @@ impl Perspective {
     /// 位于相机背面或近裁剪面内时返回 None（调用方应丢弃该点）。
     #[inline]
     pub fn project(&self, dx: f64, dy: f64, h: f64) -> Option<(f64, f64)> {
+        // 先绕视口中心旋转地图平面
+        let rx = dx * self.cos_yaw - dy * self.sin_yaw;
+        let ry = dx * self.sin_yaw + dy * self.cos_yaw;
         let z = h * self.z_scale;
-        let denom = self.focal / self.sin_p - dy * self.cos_p - z * self.sin_p;
+        let denom = self.focal / self.sin_p - ry * self.cos_p - z * self.sin_p;
         if denom <= self.near { return None; }
-        let sx = self.focal * dx / denom;
-        let sy = self.focal * (dy * self.sin_p - z * self.cos_p) / denom;
+        let sx = self.focal * rx / denom;
+        let sy = self.focal * (ry * self.sin_p - z * self.cos_p) / denom;
         Some((sx + self.cx, sy + self.cy))
     }
 
@@ -51,10 +59,11 @@ impl Perspective {
     pub fn unproject(&self, sx: f64, sy: f64) -> (f64, f64) {
         let sx1 = sx - self.cx;
         let sy1 = sy - self.cy;
-        let dy = sy1 * self.focal / self.sin_p
+        let ry = sy1 * self.focal / self.sin_p
             / (self.focal * self.sin_p + sy1 * self.cos_p);
-        let denom = self.focal / self.sin_p - dy * self.cos_p;
-        (sx1 * denom / self.focal, dy)
+        let denom = self.focal / self.sin_p - ry * self.cos_p;
+        let rx = sx1 * denom / self.focal;
+        (rx * self.cos_yaw + ry * self.sin_yaw, -rx * self.sin_yaw + ry * self.cos_yaw)
     }
 
     /// 近裁剪面之外的点：把分母钳到 near，使顶点被推到屏幕极远处由 egui 裁剪，
@@ -63,9 +72,11 @@ impl Perspective {
     pub fn project_clamped(&self, dx: f64, dy: f64, h: f64) -> (f64, f64) {
         if let Some(v) = self.project(dx, dy, h) { return v; }
         let z = h * self.z_scale;
+        let rx = dx * self.cos_yaw - dy * self.sin_yaw;
+        let ry = dx * self.sin_yaw + dy * self.cos_yaw;
         let denom = self.near;
-        (self.focal * dx / denom + self.cx,
-         self.focal * (dy * self.sin_p - z * self.cos_p) / denom + self.cy)
+        (self.focal * rx / denom + self.cx,
+         self.focal * (ry * self.sin_p - z * self.cos_p) / denom + self.cy)
     }
 
     /// 地形网格点：把 (lat,lon,h) 经 2D 投影再透视变换（近处钳到屏幕外）。
@@ -129,6 +140,19 @@ mod tests {
                 let (ux, uy) = cam.unproject(sx, sy);
                 assert!((ux - dx).abs() < 0.01 && (uy - dy).abs() < 0.01,
                     "pitch={} dx={} dy={} -> ({},{})", pitch, dx, dy, ux, uy);
+            }
+        }
+    }
+
+    #[test]
+    fn yaw_rotation_roundtrip() {
+        for yaw in [30.0, -45.0, 120.0] {
+            let cam = Perspective::new_yaw(600.0, 400.0, 800.0, 45.0, yaw, 1.0, 15.0, 31.0);
+            for &(dx, dy) in &[(100.0, -80.0), (-120.0, 60.0)] {
+                let (sx, sy) = cam.project(dx, dy, 0.0).unwrap();
+                let (ux, uy) = cam.unproject(sx, sy);
+                assert!((ux - dx).abs() < 0.01 && (uy - dy).abs() < 0.01,
+                    "yaw={} ({},{}) -> ({},{})", yaw, dx, dy, ux, uy);
             }
         }
     }

@@ -1256,6 +1256,7 @@ impl eframe::App for App {
                     zf: self.settings.get_f64(settings::K_HILL_Z, 1.0),
                     enabled_3d: self.settings.get_bool(settings::K_3D, false),
                     pitch: self.settings.get_int(settings::K_3D_PITCH, 45) as f64,
+                    yaw: self.rotate,
                     exag: self.settings.get_f64(settings::K_3D_EXAG, 1.0),
                     wireframe: self.settings.get_bool(settings::K_3D_WIRE, false),
                     texture_3d: self.settings.get_bool(settings::K_3D_TEXTURE, true),
@@ -1267,15 +1268,17 @@ impl eframe::App for App {
                         self.settings.get_int("map.timezone", 8)),
                     &mut self.layers, &layer_style, &self.markers.markers, &self.parking.spots);
 
-                // 地图拖拽：3D 下 Shift+拖动调俯仰角，否则平移
+                // 地图拖拽：3D 下 Shift+拖动调俯仰、Ctrl+拖动旋转，否则平移
                 if resp.dragged() {
                     let d = resp.drag_delta();
-                    let shift = ui.ctx().input(|i| i.modifiers.shift);
-                    if shift && self.settings.get_bool(settings::K_3D, false) {
+                    let modifiers = ui.ctx().input(|i| i.modifiers);
+                    if modifiers.shift && self.settings.get_bool(settings::K_3D, false) {
                         let pitch = self.settings.get_int(settings::K_3D_PITCH, 45)
                             - (d.y as i32) / 2;
                         self.settings.put_int(settings::K_3D_PITCH, pitch.clamp(10, 85));
                         self.need_save = true;
+                    } else if modifiers.ctrl && self.settings.get_bool(settings::K_3D, false) {
+                        self.rotate = (self.rotate + d.x as f64 * 0.5).rem_euclid(360.0);
                     } else {
                         let deg_per_px = 360.0 / (256.0 * 2f64.powf(self.zoom));
                         self.view_lon -= d.x as f64 * deg_per_px;
@@ -1288,9 +1291,10 @@ impl eframe::App for App {
                     if let Some(pos) = resp.interact_pointer_pos() {
                         let proj = crate::model::proj::Proj::new(self.view_lat, self.view_lon, self.zoom, 0.0, w as f32, h as f32);
                         let (lat, lon) = if self.settings.get_bool(settings::K_3D, false) {
-                            let cam = crate::map::perspective::Perspective::new(
+                            let cam = crate::map::perspective::Perspective::new_yaw(
                                 screen.center().x as f64, screen.center().y as f64, h as f64,
                                 self.settings.get_int(settings::K_3D_PITCH, 45) as f64,
+                                self.rotate,
                                 self.settings.get_f64(settings::K_3D_EXAG, 1.0),
                                 self.zoom, self.view_lat);
                             let (dx, dy) = cam.unproject(pos.x as f64, pos.y as f64);
@@ -1308,9 +1312,10 @@ impl eframe::App for App {
                     if let Some(pos) = resp.interact_pointer_pos() {
                         let proj = crate::model::proj::Proj::new(self.view_lat, self.view_lon, self.zoom, 0.0, w as f32, h as f32);
                         let (lat, lon) = if self.settings.get_bool(settings::K_3D, false) {
-                            let cam = crate::map::perspective::Perspective::new(
+                            let cam = crate::map::perspective::Perspective::new_yaw(
                                 screen.center().x as f64, screen.center().y as f64, h as f64,
                                 self.settings.get_int(settings::K_3D_PITCH, 45) as f64,
+                                self.rotate,
                                 self.settings.get_f64(settings::K_3D_EXAG, 1.0),
                                 self.zoom, self.view_lat);
                             let (dx, dy) = cam.unproject(pos.x as f64, pos.y as f64);

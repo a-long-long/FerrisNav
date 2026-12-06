@@ -53,7 +53,6 @@ pub fn tm_forward(lat: f64, lon: f64, lon0: f64, scale: f64) -> (f64, f64) {
     let n = phi.tan();
     let n2 = n * n;
     let n4 = n2 * n2;
-    let n6 = n4 * n2;
     let t = phi.cos();
     let l = dl.cos();
     let l2 = l * l;

@@ -237,7 +237,7 @@ impl LayerRenderer {
         rect: egui::Rect,
         source_id: &str,
         view_lat: f64, view_lon: f64, zoom: f64,
-        pitch: f64, exag: f64, wireframe: bool, texture: bool,
+        pitch: f64, yaw: f64, exag: f64, wireframe: bool, texture: bool,
     ) {
         // 无瓦片源时使用 round(zoom) 的 XYZ 网格，仍能显示纯高程着色地形
         let (tz, no_source) = match self.tiles.source(source_id) {
@@ -252,12 +252,15 @@ impl LayerRenderer {
         let midy = rect.center().y as f64;
         let (x0, x1, y0, y1) = visible_tiles(rect, center_x, center_y, midx, midy, px_per_tile);
 
-        let cam = Perspective::new(midx, midy, rect.height() as f64, pitch, exag, zoom, view_lat);
+        let cam = Perspective::new_yaw(midx, midy, rect.height() as f64, pitch, yaw, exag, zoom, view_lat);
         let proj = crate::model::proj::Proj::new(
             view_lat, view_lon, zoom, 0.0, rect.width(), rect.height());
         let extra = perspective_extra_rows(
             rect.height() as f64 / 2.0, cam.focal, cam.sin_p, cam.cos_p, px_per_tile);
         let y0 = y0 - extra;
+        // 旋转后原视口四角可能落到相邻瓦片，四周各扩 1 圈兜底
+        let pad = if yaw.abs() % 90.0 > 1.0 { 1i64 } else { 0i64 };
+        let (x0, x1, y0, y1) = (x0 - pad, x1 + pad, y0 - pad, y1 + pad);
 
         const N: usize = 16;
         let stride = N + 1;
@@ -311,6 +314,16 @@ impl LayerRenderer {
                     self.terrain.queue(&mut self.downloader, htz, hx, hy);
                 }
 
+                // 先采样 17×17 高程网格，供 Gouraud 顶点光照（中心差分求法向）
+                let mut heights = vec![0.0f32; stride * stride];
+                for j in 0..=N {
+                    for i in 0..=N {
+                        let lon = tile_x_to_lon(tx as f64 + i as f64 / N as f64, tz);
+                        let lat = tile_y_to_lat(ty as f64 + j as f64 / N as f64, tz);
+                        heights[j * stride + i] = self.terrain.height_at_cached(lat, lon, zoom).unwrap_or(0.0);
+                    }
+                }
+                let cell_m = px_per_tile / N as f64 * 0.5;
                 let mut verts: Vec<egui::epaint::Vertex> = Vec::with_capacity(stride * stride);
                 for j in 0..=N {
                     for i in 0..=N {
@@ -318,12 +331,28 @@ impl LayerRenderer {
                         let v = j as f64 / N as f64;
                         let lon = tile_x_to_lon(tx as f64 + u, tz);
                         let lat = tile_y_to_lat(ty as f64 + v, tz);
-                        let h = self.terrain.height_at_cached(lat, lon, zoom).unwrap_or(0.0) as f64;
+                        let h = heights[j * stride + i] as f64;
                         let (sx, sy) = cam.project_latlon_clamped(&proj, lat, lon, h);
+                        // 中心差分 → 法向 → 与光源 (-0.5,-0.7,1) 的 Lambert 漫反射
+                        let hl = heights[j * stride + i.saturating_sub(1)];
+                        let hr = heights[j * stride + (i + 1).min(N)];
+                        let hu = heights[j.saturating_sub(1) * stride + i];
+                        let hd = heights[(j + 1).min(N) * stride + i];
+                        let dzdx = (hr - hl) / (cell_m as f32 * 2.0).max(1.0);
+                        let dzdy = (hd - hu) / (cell_m as f32 * 2.0).max(1.0);
+                        let inv = 1.0 / (dzdx * dzdx + dzdy * dzdy + 1.0).sqrt();
+                        let lambert = ((-0.5 * dzdx - 0.7 * dzdy + 1.0) * inv).clamp(0.25, 1.0);
+                        let shade = |c: egui::Color32| {
+                            egui::Color32::from_rgb(
+                                (c.r() as f32 * lambert).round().clamp(0.0, 255.0) as u8,
+                                (c.g() as f32 * lambert).round().clamp(0.0, 255.0) as u8,
+                                (c.b() as f32 * lambert).round().clamp(0.0, 255.0) as u8,
+                            )
+                        };
                         let color = if tex_id.is_some() {
-                            egui::Color32::WHITE
+                            shade(egui::Color32::WHITE)
                         } else {
-                            terrain_color(h as f32)
+                            shade(terrain_color(h as f32))
                         };
                         verts.push(egui::epaint::Vertex {
                             pos: egui::pos2(sx as f32, sy as f32),
