@@ -765,7 +765,11 @@ impl eframe::App for App {
                     strength: self.settings.get_f64(settings::K_HILL_STRENGTH, 1.0),
                     zf: self.settings.get_f64(settings::K_HILL_Z, 1.0),
                 };
-                crate::ui::panels::map_canvas(ui, &self.gps, self.view_lat, self.view_lon, self.zoom, self.follow, &self.measure, &self.obf_loaded, &self.obf_rules, &self.route_from, &self.route_to, &self.route, &self.poi_results, &self.selected_poi, &self.favorites, &self.gpx_points, &self.track_rec, self.settings.get_bool(settings::K_FAV_SHOW, false), self.settings.get_bool(settings::K_GPX_SHOW, false), self.show_grid, &mut self.layers, &layer_style);
+                crate::ui::panels::map_canvas(ui, &self.gps, self.view_lat, self.view_lon, self.zoom, self.follow, &self.measure, &self.obf_loaded, &self.obf_rules, &self.route_from, &self.route_to, &self.route, &self.poi_results, &self.selected_poi, &self.favorites, &self.gpx_points, &self.track_rec, self.settings.get_bool(settings::K_FAV_SHOW, false), self.settings.get_bool(settings::K_GPX_SHOW, false), self.show_grid,
+                    crate::core::daynight::is_night(
+                        &self.settings.get(settings::K_DAYNIGHT, "auto"),
+                        self.settings.get_int("map.timezone", 8)),
+                    &mut self.layers, &layer_style);
 
                 // 地图拖拽平移
                 if resp.dragged() {

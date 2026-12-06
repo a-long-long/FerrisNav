@@ -39,6 +39,7 @@ pub fn map_canvas(
     show_fav: bool,
     show_gpx: bool,
     show_grid: bool,
+    night: bool,
     layers: &mut crate::map::LayerRenderer,
     layer_style: &LayerStyle,
 ) {
@@ -46,7 +47,8 @@ pub fn map_canvas(
     let painter = ui.painter();
 
     // 底色：昼夜
-    let bg = Color32::from_rgb(0xF2, 0xEF, 0xE8); // 纸质地图底色
+    let bg = if night { Color32::from_rgb(0x1E, 0x22, 0x28) }
+             else { Color32::from_rgb(0xF2, 0xEF, 0xE8) };
     painter.rect_filled(rect, 0.0, bg);
 
     // 在线图层（叠在底色之上、矢量数据之下，对齐 nav-desktop TileLayer/TerrainLayer 层级）
@@ -65,7 +67,7 @@ pub fn map_canvas(
         let lat_max = proj.lat_of(0.0, 0.0);
         let lon_min = proj.lon_of(0.0, 0.0);
         let lon_max = proj.lon_of(rect.width() as f64, 0.0);
-        let grid_color = Color32::from_gray(215);
+        let grid_color = if night { Color32::from_gray(60) } else { Color32::from_gray(215) };
         let mut lat = (lat_min / step).floor() * step;
         while lat <= lat_max {
             let p = proj.from_latlon(lat, view_lon);
