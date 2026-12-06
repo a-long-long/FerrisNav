@@ -2,6 +2,7 @@
 // 数据格式与 nav-desktop 一致：OsmAnd .obf（不依赖 Java 引擎）
 
 pub mod fit;
+pub mod measure;
 pub mod obf;
 pub mod obf_address;
 pub mod obf_nameindex;

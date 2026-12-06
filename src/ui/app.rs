@@ -57,6 +57,7 @@ pub struct App {
     navigating: bool,
     route_exists: bool,
     measure: Option<String>,
+    measure_points: Vec<(f64, f64)>,
     hint: String,
 
     // --- 在线图层（瓦片 / 地形） ---
@@ -147,6 +148,7 @@ impl Default for App {
             navigating: false,
             route_exists: false,
             measure: None,
+            measure_points: Vec::new(),
             hint: "未连接 GPS — 从主菜单选择定位来源".into(),
             layers: crate::map::LayerRenderer::new(),
             tcp_host: "127.0.0.1".into(),
@@ -553,7 +555,10 @@ impl App {
                     }
                 } else { self.hint = "请先计算路线".into(); }
             }
-            Action::MeasureMode(m) => { self.measure = if m == "off" { None } else { Some(m) }; }
+            Action::MeasureMode(m) => {
+                self.measure = if m == "off" { None } else { Some(m) };
+                self.measure_points.clear();
+            }
             Action::ExportPng => { self.hint = "导出 PNG：待接入".into(); }
             Action::Fullscreen => { /* 由 eframe 处理 */ }
             Action::Help => self.dialog = Some(Dialog::Help),
@@ -822,7 +827,7 @@ impl eframe::App for App {
                     strength: self.settings.get_f64(settings::K_HILL_STRENGTH, 1.0),
                     zf: self.settings.get_f64(settings::K_HILL_Z, 1.0),
                 };
-                crate::ui::panels::map_canvas(ui, &self.gps, self.view_lat, self.view_lon, self.zoom, self.follow, &self.measure, &self.obf_loaded, &self.obf_rules, &self.route_from, &self.route_to, &self.route, &self.poi_results, &self.selected_poi, &self.favorites, &self.gpx_points, &self.track_rec, self.settings.get_bool(settings::K_FAV_SHOW, false), self.settings.get_bool(settings::K_GPX_SHOW, false), self.show_grid,
+                crate::ui::panels::map_canvas(ui, &self.gps, self.view_lat, self.view_lon, self.zoom, self.follow, &self.measure, &self.measure_points, &self.obf_loaded, &self.obf_rules, &self.route_from, &self.route_to, &self.route, &self.poi_results, &self.selected_poi, &self.favorites, &self.gpx_points, &self.track_rec, self.settings.get_bool(settings::K_FAV_SHOW, false), self.settings.get_bool(settings::K_GPX_SHOW, false), self.show_grid,
                     crate::core::daynight::is_night(
                         &self.settings.get(settings::K_DAYNIGHT, "auto"),
                         self.settings.get_int("map.timezone", 8)),
@@ -836,23 +841,27 @@ impl eframe::App for App {
                     self.view_lat += d.y as f64 * deg_per_px;
                     self.follow = false;
                 }
-                // 地图点击：拾取起终点
+                // 地图点击：测量落点优先，否则拾取起终点
                 if resp.clicked() {
                     if let Some(pos) = resp.interact_pointer_pos() {
                         let proj = crate::model::proj::Proj::new(self.view_lat, self.view_lon, self.zoom, 0.0, w as f32, h as f32);
                         let lat = proj.lat_of(pos.x as f64, pos.y as f64);
                         let lon = proj.lon_of(pos.x as f64, pos.y as f64);
-                        match self.picking.take() {
-                            Some(p) if p == "from" => {
-                                self.route_from = Some((lat, lon));
-                                self.hint = format!("起点: ({:.5},{:.5}) — 请选终点", lat, lon);
+                        if self.measure.is_some() {
+                            self.measure_points.push((lat, lon));
+                        } else {
+                            match self.picking.take() {
+                                Some(p) if p == "from" => {
+                                    self.route_from = Some((lat, lon));
+                                    self.hint = format!("起点: ({:.5},{:.5}) — 请选终点", lat, lon);
+                                }
+                                Some(p) if p == "to" => {
+                                    self.route_to = Some((lat, lon));
+                                    self.hint = format!("终点: ({:.5},{:.5}) — 计算路线中…", lat, lon);
+                                    self.compute_route();
+                                }
+                                _ => {}
                             }
-                            Some(p) if p == "to" => {
-                                self.route_to = Some((lat, lon));
-                                self.hint = format!("终点: ({:.5},{:.5}) — 计算路线中…", lat, lon);
-                                self.compute_route();
-                            }
-                            _ => {}
                         }
                     }
                 }

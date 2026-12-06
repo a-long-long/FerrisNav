@@ -26,6 +26,7 @@ pub fn map_canvas(
     ui: &mut egui::Ui, gps: &GpsInfo,
     view_lat: f64, view_lon: f64, zoom: f64, follow: bool,
     measure: &Option<String>,
+    measure_points: &[(f64, f64)],
     obf_objects: &[crate::map::obf::MapObject],
     obf_rules: &[crate::map::obf::EncodingRule],
     route_from: &Option<(f64, f64)>,
@@ -191,8 +192,27 @@ pub fn map_canvas(
 
     // 测量模式提示
     if let Some(m) = measure {
+        if !measure_points.is_empty() {
+            let mut pts: Vec<Pos2> = measure_points.iter()
+                .map(|&(lat, lon)| { let p = proj.from_latlon(lat, lon); pos2(p.0, p.1) })
+                .collect();
+            if m == "area" && pts.len() >= 3 { pts.push(pts[0]); }
+            painter.add(egui::Shape::line(pts.clone(), Stroke::new(2.0, style::ACCENT)));
+            for &p in &pts { painter.circle_filled(p, 4.0, style::ACCENT); }
+            let result = if m == "area" && measure_points.len() >= 3 {
+                format!("面积 {:.3} km²", crate::map::measure::polygon_area(measure_points) / 1e6)
+            } else {
+                let d = crate::map::measure::path_distance(measure_points);
+                if d >= 1000.0 { format!("距离 {:.2} km", d / 1000.0) }
+                else { format!("距离 {:.0} m", d) }
+            };
+            if let Some(last) = pts.last() {
+                painter.text(*last + egui::vec2(10.0, -10.0), egui::Align2::LEFT_BOTTOM,
+                             result, egui::FontId::proportional(14.0), style::ACCENT);
+            }
+        }
         painter.text(rect.center(), egui::Align2::CENTER_TOP,
-                     format!("测量模式: {}（点击落点）", m),
+                     format!("测量模式: {}（点击落点，重新选择模式即清空）", m),
                      egui::FontId::proportional(14.0), style::ACCENT);
     }
 
