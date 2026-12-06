@@ -1,0 +1,273 @@
+// OBF 路由索引解析器：对齐官方 BinaryMapRouteReaderAdapter.java
+// 读取 OsmAndRoutingIndex（顶层 field 9）→ 路网 RouteDataObject（折线 + 规则 + id）
+//
+// 三个关键坑（来自官方实现）：
+//   1. 坐标量化 SHIFT=4（不是 proto 注释的 5），delta=zigzag varint，基准=所在 box 的 left/top
+//   2. 顶层/box 长度用 obf_len()（自定义 4/8 字节前缀），块内字段用 varint 长度
+//   3. 拓扑靠共享 31 位坐标点，无显式节点 id
+
+use crate::map::obf::{Cursor, ObfFile, WT_FIXED32_LEN};
+use crate::model::proj::{x31_to_lon, y31_to_lat};
+
+const ROUTE_SHIFT: i32 = 4;
+
+/// 一条可路由道路（对齐 RouteDataObject）
+#[derive(Clone, Debug)]
+pub struct RouteDataObject {
+    pub id: i64,
+    pub points_x: Vec<i32>,   // 31 级坐标
+    pub points_y: Vec<i32>,
+    pub types: Vec<u32>,      // 规则 id
+    pub names: Vec<(u32, String)>,
+    pub oneway: i8,           // 1=正向, -1=反向, 0=双向
+    pub maxspeed: f32,        // m/s, 0=未知
+}
+
+impl RouteDataObject {
+    pub fn latlon(&self, i: usize) -> (f64, f64) {
+        (y31_to_lat(self.points_y[i] as f64), x31_to_lon(self.points_x[i] as f64))
+    }
+    pub fn name(&self) -> &str {
+        self.names.iter().find(|(t, _)| *t == 0).map(|(_, s)| s.as_str())
+            .or_else(|| self.names.first().map(|(_, s)| s.as_str())).unwrap_or("")
+    }
+}
+
+/// 路由索引（一个 .obf 内可有多个 OsmAndRoutingIndex block）
+#[derive(Clone, Debug, Default)]
+pub struct RoutingIndex {
+    pub rules: Vec<(u32, String, String)>, // (id, tag, value)
+    pub roads: Vec<RouteDataObject>,
+}
+
+/// 解析整个文件中的 routingIndex。
+/// 传入 bbox（31 级坐标）可剪枝，None 表示全部加载。
+pub fn read_routing_index(file: &ObfFile, bbox: Option<(i32, i32, i32, i32)>) -> Result<RoutingIndex, String> {
+    let buf = file.raw();
+    let mut c = Cursor::new(buf);
+    let mut out = RoutingIndex::default();
+    while let Some((field, wire)) = c.tag() {
+        if field == 0 { break; }
+        if field == 9 {
+            // routingIndex: fixed32 length delimited
+            let len = c.obf_len().ok_or("routingIndex 长度错误")?;
+            let block = c.take(len).ok_or("routingIndex 越界")?;
+            parse_routing_block(block, bbox, &mut out)?;
+        } else {
+            c.skip(wire).ok_or("跳过 OBF 顶层字段失败")?;
+        }
+    }
+    Ok(out)
+}
+
+fn parse_routing_block(buf: &[u8], bbox: Option<(i32, i32, i32, i32)>, out: &mut RoutingIndex) -> Result<(), String> {
+    let mut c = Cursor::new(buf);
+    let mut rule_id = 1u32;
+    while let Some((field, wire)) = c.tag() {
+        match field {
+            1 if wire == 2 => { let _ = c.str(); } // name
+            2 if wire == 2 => {
+                // rules: 长度是普通 varint（observed in mapIndex 同样处理）
+                let n = c.varint().ok_or("rule 长度错误")? as usize;
+                let s = c.take(n).ok_or("rule 越界")?;
+                let mut rc = Cursor::new(s);
+                let mut tag = String::new(); let mut value = String::new(); let mut id = 0u32;
+                while let Some((f, w)) = rc.tag() {
+                    match f {
+                        3 if w == 2 => tag = rc.str().unwrap_or_default(),
+                        5 if w == 2 => value = rc.str().unwrap_or_default(),
+                        7 if w == 0 => id = rc.varint().unwrap_or(0) as u32,
+                        _ => { rc.skip(w).ok_or("rule 字段错误")?; }
+                    }
+                }
+                if id == 0 { id = rule_id; }
+                rule_id += 1;
+                out.rules.push((id, tag, value));
+            }
+            3 if wire == WT_FIXED32_LEN => {
+                // rootBoxes: 空间索引树；用 obf_len 切出子树
+                let n = c.obf_len().ok_or("rootBox 长度错误")?;
+                let abs = c.pos; // 子树内容在 block 内的绝对起点
+                let s = c.take(n).ok_or("rootBox 越界")?;
+                parse_route_box_tree(s, buf, abs, (0, 0, 0, 0), bbox, out)?;
+            }
+            4 if wire == WT_FIXED32_LEN => { // basemapBoxes，可跳过
+                let n = c.obf_len().ok_or("basemapBox 长度错误")?;
+                c.take(n).ok_or("basemapBox 越界")?;
+            }
+            _ => { c.skip(wire).ok_or("routingIndex 字段错误")?; }
+        }
+    }
+    Ok(())
+}
+
+/// 递归遍历 RouteDataBox 树；收集命中的 box 的 shiftToData 偏移
+#[allow(clippy::too_many_arguments)]
+fn parse_route_box_tree(
+    buf: &[u8], full: &[u8], box_abs: usize, base: (i32, i32, i32, i32),
+    bbox: Option<(i32, i32, i32, i32)>, out: &mut RoutingIndex,
+) -> Result<(), String> {
+    let mut c = Cursor::new(buf);
+    let mut boxb = base; // (left, right, top, bottom)
+    let mut shift: Option<usize> = None;
+    let mut children: Vec<(usize, usize)> = Vec::new();
+    while let Some((field, wire)) = c.tag() {
+        match field {
+            1 if wire == 0 => boxb.0 = boxb.0.wrapping_add(c.sint32().ok_or("left 错误")?),
+            2 if wire == 0 => boxb.1 = boxb.1.wrapping_add(c.sint32().ok_or("right 错误")?),
+            3 if wire == 0 => boxb.2 = boxb.2.wrapping_add(c.sint32().ok_or("top 错误")?),
+            4 if wire == 0 => boxb.3 = boxb.3.wrapping_add(c.sint32().ok_or("bottom 错误")?),
+            5 if wire == WT_FIXED32_LEN => shift = c.obf_len(),
+            7 if wire == WT_FIXED32_LEN => {
+                let n = c.obf_len().ok_or("子 box 长度错误")?;
+                let rel = c.pos;
+                c.take(n).ok_or("子 box 越界")?;
+                children.push((rel, n));
+            }
+            _ => { c.skip(wire).ok_or("box 字段错误")?; }
+        }
+    }
+
+    // bbox 剪枝：box 是 (left, right, top, bottom)
+    if let Some((ql, qr, qt, qb)) = bbox {
+        if boxb.1 < ql || boxb.0 > qr || boxb.3 < qt || boxb.2 > qb {
+            return Ok(()); // 不相交
+        }
+    }
+
+    if let Some(s) = shift {
+        let off = box_abs + s; // Java: shiftToData + box.filePointer
+        if off < full.len() {
+            // Java: seek(box.filePointer + shiftToData) 后先 readRawVarint32() 作为块长度
+            let mut outer = Cursor::new(&full[off..]);
+            if let Some(block) = outer.varint().and_then(|n| outer.take(n as usize)) {
+                // 坐标 delta 基准 = 当前 box 的 left/top >> 4
+                let base_x = boxb.0 >> ROUTE_SHIFT;
+                let base_y = boxb.2 >> ROUTE_SHIFT;
+                let rules = out.rules.clone();
+                parse_route_data_block(block, &rules, base_x, base_y, out)?;
+            }
+        }
+    }
+    for (rel, n) in children {
+        if rel + n <= buf.len() {
+            parse_route_box_tree(&buf[rel..rel + n], full, box_abs + rel, boxb, bbox, out)?;
+        }
+    }
+    Ok(())
+}
+
+fn parse_route_data_block(buf: &[u8], rules: &[(u32, String, String)], base_x: i32, base_y: i32, out: &mut RoutingIndex) -> Result<(), String> {
+    let mut c = Cursor::new(buf);
+    let mut id_table: Vec<i64> = Vec::new();
+    let mut objects: Vec<RouteDataObject> = Vec::new();
+    while let Some((field, wire)) = c.tag() {
+        match field {
+            5 if wire == 2 => {
+                // IdTable { repeated sint64 routeId = 1 } —— 差分编码
+                let n = c.varint().ok_or("idTable 长度错误")? as usize;
+                let s = c.take(n).ok_or("idTable 越界")?;
+                let mut ic = Cursor::new(s);
+                let mut prev = 0i64;
+                while let Some((f, w)) = ic.tag() {
+                    if f == 1 && w == 0 {
+                        prev = prev.wrapping_add(ic.sint64().ok_or("routeId 错误")?);
+                        id_table.push(prev);
+                    } else { ic.skip(w).ok_or("idTable 字段错误")?; }
+                }
+            }
+            6 if wire == 2 => {
+                let n = c.varint().ok_or("dataObject 长度错误")? as usize;
+                let s = c.take(n).ok_or("dataObject 越界")?;
+                if let Some(obj) = parse_route_data_object(s, rules, base_x, base_y) {
+                    objects.push(obj);
+                }
+            }
+            8 if wire == 2 => { // stringTable，名称回填已在 object 内完成（首版简化）
+                let n = c.varint().ok_or("stringTable 长度错误")? as usize;
+                c.take(n).ok_or("stringTable 越界")?;
+            }
+            _ => { c.skip(wire).ok_or("dataBlock 字段错误")?; }
+        }
+    }
+    // 用 idTable 替换块内局部 id 为全局 id
+    for obj in &mut objects {
+        let local = obj.id as usize;
+        if let Some(&gid) = id_table.get(local) { obj.id = gid; }
+    }
+    out.roads.extend(objects);
+    Ok(())
+}
+
+fn parse_route_data_object(buf: &[u8], rules: &[(u32, String, String)], base_x: i32, base_y: i32) -> Option<RouteDataObject> {
+    let mut c = Cursor::new(buf);
+    let mut points_x = Vec::new();
+    let mut points_y = Vec::new();
+    let mut types = Vec::new();
+    let mut names: Vec<(u32, String)> = Vec::new();
+    let mut id = 0i64;
+    while let Some((field, wire)) = c.tag() {
+        match field {
+            1 if wire == 2 => {
+                // points: zigzag delta 对，基准 box.left>>4 / top>>4（这里 base 为 0，首版用绝对 delta）
+                let n = c.varint()? as usize;
+                let s = c.take(n)?;
+                let mut pc = Cursor::new(s);
+                let mut x = base_x; let mut y = base_y;
+                while !pc.eof() {
+                    let dx = pc.sint32()?;
+                    let dy = pc.sint32()?;
+                    x = x.wrapping_add(dx);
+                    y = y.wrapping_add(dy);
+                    points_x.push(x << ROUTE_SHIFT);
+                    points_y.push(y << ROUTE_SHIFT);
+                }
+            }
+            7 if wire == 2 => {
+                let n = c.varint()? as usize;
+                let s = c.take(n)?;
+                let mut tc = Cursor::new(s);
+                while !tc.eof() { types.push(tc.varint()? as u32); }
+            }
+            12 if wire == 0 => { id = c.varint()? as i64; }
+            14 if wire == 2 => {
+                // stringNames: [tagId, stringTableIndex] varint 对（首版只记录索引为占位）
+                let n = c.varint()? as usize;
+                let s = c.take(n)?;
+                let mut sc = Cursor::new(s);
+                while !sc.eof() {
+                    let tag = sc.varint()? as u32;
+                    let _idx = sc.varint()? as u32;
+                    names.push((tag, String::new()));
+                }
+            }
+            _ => { c.skip(wire)?; }
+        }
+    }
+    if points_x.len() < 2 { return None; }
+
+    // 从规则表分析 oneway / maxspeed
+    let mut oneway = 0i8;
+    let mut maxspeed = 0f32;
+    for &tid in &types {
+        if let Some((_, tag, value)) = rules.iter().find(|(id, _, _)| *id == tid) {
+            match tag.as_str() {
+                "oneway" => oneway = match value.as_str() { "yes" | "1" => 1, "-1" | "reverse" => -1, _ => 0 },
+                "maxspeed" => maxspeed = parse_speed(value),
+                _ => {}
+            }
+        }
+    }
+    Some(RouteDataObject { id, points_x, points_y, types, names, oneway, maxspeed })
+}
+
+fn parse_speed(s: &str) -> f32 {
+    match s {
+        "none" => 40.0 / 3.6,
+        "" => 0.0,
+        _ => {
+            let n: f32 = s.split_whitespace().next().and_then(|p| p.parse().ok()).unwrap_or(0.0);
+            if s.contains("mph") { n * 1.60934 / 3.6 } else { n / 3.6 }
+        }
+    }
+}

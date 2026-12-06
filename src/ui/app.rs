@@ -1,114 +1,1090 @@
-// 主应用窗口
-//
-// 布局:
-//  - 顶部菜单栏: 数据源切换 (Simulated / TCP / 断开)
-//  - 左侧: 卫星天顶图 + GPS 信息卡
-//  - 中央: 地图占位 (下一步接 PBF 渲染)
+// 主应用窗口（对齐 nav-desktop NavApp）
+// 布局：全屏地图铺底 + 浮层岛（ChromeLayout）+ 右侧圆钮列 + 主菜单 + 对话框
 
+use crate::core::settings::{self, Settings};
+use crate::core::style;
+use crate::core::units::Units;
 use crate::gps::{parse_nmea, GpsEvent, GpsInfo, GpsReader};
+use crate::model::chrome::{self, Rects, State as ChromeState};
+use crate::ui::dialogs::{self, Dialog};
+use crate::ui::menu::{self, Action, MenuState};
 use eframe::egui;
 
+/// egui 0.27 的 Area::new 需要 Id
+fn area(id: &str) -> egui::Area { egui::Area::new(egui::Id::new(id)) }
+
+/// 文件名时间戳 yyyyMMdd-HHmmss（std 实现）
+fn chrono_stamp() -> String {
+    let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64).unwrap_or(0) + 8 * 3600; // 东八区
+    let days = secs.div_euclid(86400);
+    let sod = secs.rem_euclid(86400);
+    let z = days + 719468;
+    let era = if z >= 0 { z } else { z - 146096 } / 146097;
+    let doe = z - era * 146097;
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let mo = mp + if mp < 10 { 3 } else { -9 };
+    let y = y + if mo <= 2 { 1 } else { 0 };
+    format!("{:04}{:02}{:02}-{:02}{:02}{:02}", y, mo, d, sod / 3600, (sod % 3600) / 60, sod % 60)
+}
+
 pub struct App {
+    // --- 核心状态 ---
+    settings: Settings,
     gps: GpsInfo,
     reader: Option<GpsReader>,
-    /// TCP 连接输入框状态
+    last_raw: String,
+
+    // --- 视图状态 ---
+    view_lat: f64,
+    view_lon: f64,
+    zoom: f64,
+    rotate: f64,
+    follow: bool,
+    orientation: i32, // 0=北朝上 1=航向朝上 2=手动
+
+    // --- UI 状态 ---
+    search_open: bool,
+    search_text: String,
+    menu_open: bool,
+    dialog: Option<Dialog>,
+    menu_state: MenuState,
+    show_skyplot: bool,
+    navigating: bool,
+    route_exists: bool,
+    measure: Option<String>,
+    hint: String,
+
+    // --- 在线图层（瓦片 / 地形） ---
+    layers: crate::map::LayerRenderer,
+
+    // --- 数据源输入 ---
     tcp_host: String,
     tcp_port: String,
-    /// 最近一行原始 NMEA, 用于调试
-    last_raw: String,
+    need_save: bool,
+
+    // --- OBF 地图数据 ---
+    obf: Option<crate::map::obf::ObfFile>,
+    obf_loaded: Vec<crate::map::obf::MapObject>,
+    obf_rules: Vec<crate::map::obf::EncodingRule>,
+    obf_zoom_idx: usize,
+    map_loaded: bool,
+
+    // --- 路由状态 ---
+    road_graph: Option<crate::route::astar::RoadGraph>,
+    route: Option<crate::model::route::Route>,
+    route_from: Option<(f64, f64)>,
+    route_to: Option<(f64, f64)>,
+    picking: Option<String>, // "from" / "to" 点击地图拾取
+
+    // --- POI 搜索状态 ---
+    poi_index: Option<crate::map::obf_poi::PoiIndex>,
+    poi_results: Vec<crate::map::obf_poi::Poi>,
+    show_results: bool,
+    selected_poi: Option<crate::map::obf_poi::Poi>,
+
+    // --- 地址搜索状态（城市/街道/门牌） ---
+    address_index: Option<crate::map::obf_address::AddressIndex>,
+    address_results: Vec<crate::map::obf_address::AddressEntry>,
+
+    // --- 公交搜索状态（站点/线路） ---
+    transport_index: Option<crate::map::obf_transport::TransitIndex>,
+    transit_stop_results: Vec<crate::map::obf_transport::TransitStop>,
+    transit_route_results: Vec<crate::map::obf_transport::TransitRoute>,
+
+    // --- 语音播报状态 ---
+    voice: crate::voice::tts::VoicePlayer,
+    voice_router: Option<crate::voice::router::VoiceRouter>,
+    last_voice_tick: Option<std::time::Instant>,
+
+    // --- 导航进度状态（Navigator.State） ---
+    nav_state: crate::model::route::NavState,
+
+    // --- 收藏 / GPX 轨迹 ---
+    favorites: crate::data::favorites::Favorites,
+    gpx_points: Vec<crate::data::gpx::GpxPoint>,
+    gpx_stats: crate::data::gpx::GpxStats,
+    track_rec: crate::data::gpx::TrackRecorder,
+    fav_dialog_idx: Option<usize>,  // 编辑收藏的下标（None=新增）
+    show_fav_list: bool,
+    show_gpx_info: bool,
 }
 
 impl Default for App {
     fn default() -> Self {
-        Self {
+        let settings = Settings::load();
+        let view_lat = settings.get_f64(settings::K_LAT, 31.2304);  // 上海
+        let view_lon = settings.get_f64(settings::K_LON, 121.4737);
+        let zoom = settings.get_f64(settings::K_ZOOM, 14.0);
+        // 支持 FERRISNAV_OBF 环境变量启动时加载（对齐 nav-desktop 的命令行地图目录）
+        let env_obf = std::env::var("FERRISNAV_OBF").unwrap_or_default();
+        let startup_obf = if !env_obf.is_empty() && crate::map::obf::ObfFile::exists(&env_obf) {
+            Some(env_obf)
+        } else {
+            let saved = settings.get(settings::K_MAPDIR, "");
+            if !saved.is_empty() && crate::map::obf::ObfFile::exists(&saved) { Some(saved) } else { None }
+        };
+        let mut app = Self {
+            settings,
             gps: GpsInfo::default(),
             reader: None,
+            last_raw: String::new(),
+            view_lat, view_lon, zoom,
+            rotate: 0.0,
+            follow: true,
+            orientation: 0,
+            search_open: false,
+            search_text: String::new(),
+            menu_open: false,
+            dialog: None,
+            menu_state: MenuState { orientation: "北朝上".into() },
+            show_skyplot: false,
+            navigating: false,
+            route_exists: false,
+            measure: None,
+            hint: "未连接 GPS — 从主菜单选择定位来源".into(),
+            layers: crate::map::LayerRenderer::new(),
             tcp_host: "127.0.0.1".into(),
             tcp_port: "10110".into(),
-            last_raw: String::new(),
+            need_save: false,
+            obf: None,
+            obf_loaded: Vec::new(),
+            obf_rules: Vec::new(),
+            obf_zoom_idx: 0,
+            map_loaded: false,
+            road_graph: None,
+            route: None,
+            route_from: None,
+            route_to: None,
+            picking: None,
+            poi_index: None,
+            poi_results: Vec::new(),
+            show_results: false,
+            selected_poi: None,
+            address_index: None,
+            address_results: Vec::new(),
+            transport_index: None,
+            transit_stop_results: Vec::new(),
+            transit_route_results: Vec::new(),
+            voice: crate::voice::tts::VoicePlayer::new(),
+            voice_router: None,
+            last_voice_tick: None,
+            nav_state: crate::model::route::NavState::default(),
+            favorites: {
+                let mut f = crate::data::favorites::Favorites::load();
+                if let Ok(p) = std::env::var("FERRISNAV_FAV") {
+                    if let Ok(s) = std::fs::read_to_string(&p) {
+                        // 用临时路径让 Favorites 解析外部文件
+                        let tmp = crate::data::favorites::Favorites::path();
+                        let _ = std::fs::write(&tmp, &s);
+                        f = crate::data::favorites::Favorites::load();
+                    }
+                }
+                f
+            },
+            gpx_points: Vec::new(),
+            gpx_stats: crate::data::gpx::GpxStats::default(),
+            track_rec: crate::data::gpx::TrackRecorder::default(),
+            fav_dialog_idx: None,
+            show_fav_list: false,
+            show_gpx_info: false,
+        };
+        // 语音：从设置读取开关，初始化播报路由
+        let voice_on = app.settings.get(crate::core::settings::K_VOICE, "1") != "0";
+        app.voice.set_enabled(voice_on);
+        let units = crate::core::units::Units::from_str(&app.settings.get(crate::core::settings::K_UNITS, "METRIC"));
+        app.voice_router = Some(crate::voice::router::VoiceRouter::new(app.voice.clone(), units));
+
+        if let Some(path) = startup_obf {
+            app.load_obf(&path);
         }
+        // 诊断：启动时自动搜索 POI（FERRISNAV_SEARCH=关键词）
+        if let Ok(q) = std::env::var("FERRISNAV_SEARCH") {
+            if !q.is_empty() {
+                app.search_text = q.clone();
+                app.do_search(&q);
+            }
+        }
+        // 诊断：启动时自动规划一条路线并绘制（FERRISNAV_ROUTE_TEST=1）
+        if std::env::var("FERRISNAV_ROUTE_TEST").unwrap_or_default() == "1" {
+            if let Some(g) = app.road_graph.as_ref() {
+                // 用路网的首尾节点经纬度作为起终点（与 test-astar 一致）
+                let f = app.obf.as_ref().unwrap();
+                if let Ok(ri) = crate::map::obf_routing::read_routing_index(f, None) {
+                    if ri.roads.len() >= 2 {
+                        let a = ri.roads[0].latlon(0);
+                        let last = &ri.roads[ri.roads.len() - 1];
+                        let b = last.latlon(last.points_x.len() - 1);
+                        drop(g);
+                        app.route_from = Some(a);
+                        app.route_to = Some(b);
+                        app.compute_route();
+                    }
+                }
+            }
+        }
+        app
     }
 }
 
-impl eframe::App for App {
-    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        // 1. 拉取后台数据源事件
+impl App {
+    /// 加载 OBF 地图（对齐 nav-desktop 的 MapData.loadDir / applyMapData）
+    fn load_obf(&mut self, path: &str) {
+        match crate::map::obf::ObfFile::open(path) {
+            Ok(f) => {
+                // 选 zoom 最接近当前的 root（OBF root 按 zoom 分档）
+                let target = self.zoom as i32;
+                let idx = f.map_indexes.first()
+                    .map(|mi| {
+                        mi.roots.iter().enumerate()
+                            .min_by_key(|(_, r)| (r.min_zoom - target).abs())
+                            .map(|(i, _)| i).unwrap_or(0)
+                    }).unwrap_or(0);
+                let objects = f.read_objects(0, idx).unwrap_or_default();
+                // 加载后按实际要素范围 fit bounds（对齐 nav-desktop 的 fitMapToData）
+                if !objects.is_empty() {
+                    let mut min_lat = f64::MAX; let mut max_lat = f64::MIN;
+                    let mut min_lon = f64::MAX; let mut max_lon = f64::MIN;
+                    for o in &objects {
+                        for &(lat, lon) in &o.points {
+                            min_lat = min_lat.min(lat); max_lat = max_lat.max(lat);
+                            min_lon = min_lon.min(lon); max_lon = max_lon.max(lon);
+                        }
+                    }
+                    self.view_lat = (min_lat + max_lat) / 2.0;
+                    self.view_lon = (min_lon + max_lon) / 2.0;
+                    let span = (max_lon - min_lon).max(max_lat - min_lat);
+                    if span > 0.0 {
+                        // 让 span 填满约 600px：2^z = 360*600/(256*span)
+                        self.zoom = (360.0_f64 * 600.0 / (256.0 * span)).log2().clamp(2.0, 18.0);
+                    }
+                    self.follow = false;
+                } else if let Some((lat, lon)) = f.center(idx) {
+                    self.view_lat = lat;
+                    self.view_lon = lon;
+                    self.follow = false;
+                }
+                // 加载 POI 索引（对齐 nav-desktop 的 MapPoi / PoiCategories）
+                let mut poi_info = String::new();
+                match crate::map::obf_poi::read_poi_index(&f, None) {
+                    Ok(pi) if !pi.pois.is_empty() => {
+                        poi_info = format!(" · POI {}", pi.pois.len());
+                        self.poi_index = Some(pi);
+                    }
+                    _ => { self.poi_index = None; }
+                }
+                // 加载地址索引（城市/街道/门牌，对齐 nav-desktop AddressSearch）
+                let mut addr_info = String::new();
+                match crate::map::obf_address::read_address_index(&f, None) {
+                    Ok(ai) if !ai.entries.is_empty() => {
+                        addr_info = format!(" · 地址 {}", ai.entries.len());
+                        self.address_index = Some(ai);
+                    }
+                    _ => { self.address_index = None; }
+                }
+                // 加载公交索引（站点/线路，对齐 nav-desktop TransportIndex）
+                let mut transit_info = String::new();
+                match crate::map::obf_transport::read_transport_index(&f, None) {
+                    Ok(ti) if !ti.stops.is_empty() || !ti.routes.is_empty() => {
+                        transit_info = format!(" · 公交 {}/{}", ti.stops.len(), ti.routes.len());
+                        self.transport_index = Some(ti);
+                    }
+                    _ => { self.transport_index = None; }
+                }
+                // 加载路由索引并建图（对齐 nav-desktop 的 RouteEngine attach）
+                let mut route_info = String::new();
+                match crate::map::obf_routing::read_routing_index(&f, None) {
+                    Ok(ri) if !ri.roads.is_empty() => {
+                        let graph = crate::route::astar::RoadGraph::build(&ri.roads);
+                        route_info = format!(" · 路网 {} 路/{} 节点", ri.roads.len(), graph.node_count());
+                        self.road_graph = Some(graph);
+                    }
+                    _ => { self.road_graph = None; }
+                }
+                self.hint = format!("地图已加载: {} ({} 个要素){}{}{}{}", path, objects.len(), route_info, poi_info, addr_info, transit_info);
+                self.obf_rules = f.map_indexes.first().map(|m| m.rules.clone()).unwrap_or_default();
+                self.obf_loaded = objects;
+                self.obf = Some(f);
+                self.obf_zoom_idx = idx;
+                self.map_loaded = true;
+            }
+            Err(e) => { self.hint = format!("地图加载失败: {}", e); }
+        }
+    }
+
+    fn source_label(&self) -> &str {
+        self.reader.as_ref().map(|r| r.label.as_str()).unwrap_or("未连接")
+    }
+
+    /// 保存收藏（带错误提示）
+    fn save_favorites(&mut self) {
+        if let Err(e) = self.favorites.save() {
+            self.hint = format!("保存收藏失败: {}", e);
+        }
+    }
+
+    /// 执行 POI + 地址搜索（对齐 nav-desktop SearchFieldModel / MapPoi / AddressSearch）
+    fn do_search(&mut self, query: &str) {
+        let mut pois: Vec<crate::map::obf_poi::Poi> = Vec::new();
+        if let Some(idx) = self.poi_index.as_ref() {
+            pois = idx.search_by_name(query, 30).into_iter().cloned().collect();
+            // 名称无结果时尝试中文类别词表
+            if pois.is_empty() {
+                pois = idx.search_by_category(query, 30).into_iter().cloned().collect();
+            }
+        }
+        let mut addrs: Vec<crate::map::obf_address::AddressEntry> = Vec::new();
+        if let Some(idx) = self.address_index.as_ref() {
+            addrs = idx.search(query, 20).into_iter().cloned().collect();
+        }
+        let mut tstops: Vec<crate::map::obf_transport::TransitStop> = Vec::new();
+        let mut troutes: Vec<crate::map::obf_transport::TransitRoute> = Vec::new();
+        if let Some(idx) = self.transport_index.as_ref() {
+            tstops = idx.search_stops(query, 10).into_iter().cloned().collect();
+            troutes = idx.search_routes(query, 10).into_iter().cloned().collect();
+        }
+        let total = pois.len() + addrs.len() + tstops.len() + troutes.len();
+        self.hint = if total == 0 {
+            format!("搜索 {:?}: 无结果", query)
+        } else {
+            format!("搜索 {:?}: {} 个结果（地点 {} / 地址 {} / 站点 {} / 线路 {}）",
+                    query, total, pois.len(), addrs.len(), tstops.len(), troutes.len())
+        };
+        self.poi_results = pois;
+        self.address_results = addrs;
+        self.transit_stop_results = tstops;
+        self.transit_route_results = troutes;
+        self.show_results = total > 0;
+    }
+
+    /// 计算路线（起终点都选好后）
+    fn compute_route(&mut self) {
+        let (from, to) = match (self.route_from, self.route_to) {
+            (Some(a), Some(b)) => (a, b),
+            _ => { self.hint = "请先选择起点和终点（主菜单 → 路线规划）".into(); return; }
+        };
+        let graph = match self.road_graph.as_ref() {
+            Some(g) => g,
+            None => { self.hint = "当前地图没有路网数据（无 routingIndex）".into(); return; }
+        };
+        match graph.plan(from, to) {
+            Some(r) => {
+                self.hint = format!("路线: {} 点, {:.0} m, {:.0} 秒", r.points.len(), r.total_distance, r.total_time);
+                self.route_exists = true;
+                self.route = Some(r);
+            }
+            None => self.hint = "未找到路径（路网不连通或起终点偏离太远）".into(),
+        }
+    }
+
+    fn drain_gps(&mut self) {
         if let Some(r) = &self.reader {
             for ev in r.try_drain() {
                 match ev {
                     GpsEvent::Line(line) => {
                         self.last_raw = line.clone();
                         parse_nmea(&line, &mut self.gps);
+                        if self.gps.fix_valid {
+                            let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
+                                .map(|d| d.as_secs() as i64).unwrap_or(0);
+                            self.track_rec.add(self.gps.latitude, self.gps.longitude,
+                                               (self.gps.speed_kmh / 3.6) as f32, now);
+                        }
+                        if self.gps.fix_valid && self.follow {
+                            self.view_lat = self.gps.latitude;
+                            self.view_lon = self.gps.longitude;
+                        }
                     }
                     GpsEvent::Error(e) => {
                         self.last_raw = format!("[ERROR] {}", e);
+                        self.hint = format!("定位源错误: {}", e);
                         self.reader = None;
                     }
                 }
             }
         }
+    }
 
-        // 2. 顶部菜单
-        egui::TopBottomPanel::top("menu").show(ctx, |ui| {
-            ui.horizontal(|ui| {
-                ui.strong("FerrisNav");
-                ui.separator();
+    fn chrome_state(&self) -> ChromeState {
+        ChromeState {
+            navigating: self.navigating,
+            search_open: self.search_open,
+            alts_count: 0,
+            route_not_null: self.route_exists,
+            transit: self.settings.get(settings::K_VEHICLE, "car") == "public_transport",
+            transit_plans_empty: true,
+            transit_card_height: 0,
+            right_col_height: 8 * 46 + 7 * 10,
+        }
+    }
 
-                let label = self
-                    .reader
-                    .as_ref()
-                    .map(|r| r.label.clone())
-                    .unwrap_or_else(|| "未连接".to_string());
-                ui.label(format!("当前源: {}", label));
-
-                ui.separator();
-
-                if self.reader.is_none() {
-                    if ui.button("启动模拟").clicked() {
-                        self.reader = Some(crate::gps::start_simulated());
+    fn handle_action(&mut self, action: Action) {
+        match action {
+            Action::Simulate => {
+                self.reader = Some(crate::gps::start_simulated());
+                self.hint = "模拟定位已启动（上海陆家嘴绕圈）".into();
+            }
+            Action::SystemGps | Action::SerialGps => {
+                self.dialog = Some(Dialog::Input {
+                    title: "串口 GPS (SPP)".into(),
+                    prompt: "输入 COM 口或设备路径（Windows: COM3 / Linux: /dev/ttyUSB0）：".into(),
+                    key: "gps.serial".into(),
+                });
+            }
+            Action::NmeaUdp => {
+                self.dialog = Some(Dialog::Input {
+                    title: "NMEA over UDP".into(),
+                    prompt: "输入 UDP 端口（默认 10110）：".into(),
+                    key: "gps.udpPort".into(),
+                });
+            }
+            Action::LoadMapDir => {
+                let current = self.settings.get(settings::K_MAPDIR, "");
+                self.dialog = Some(Dialog::Input {
+                    title: "加载 OBF 地图".into(),
+                    prompt: "输入 .obf 文件路径（可用 settings.mapDir 指定目录）：".into(),
+                    key: "__load_obf".into(),
+                });
+                if !current.is_empty() { self.settings.put("__load_obf", &current); }
+            }
+            Action::OrientationCycle => {
+                self.orientation = (self.orientation + 1) % 3;
+                self.menu_state.orientation = ["北朝上", "航向朝上", "手动旋转"][self.orientation as usize].into();
+            }
+            Action::Vehicle(v) => { self.settings.put(settings::K_VEHICLE, &v); self.need_save = true; }
+            Action::DayNight(v) => { self.settings.put(settings::K_DAYNIGHT, &v); self.need_save = true; }
+            Action::TogglePoi => { let v = !self.settings.get_bool(settings::K_SHOW_POI, false); self.settings.put_bool(settings::K_SHOW_POI, v); self.need_save = true; }
+            Action::TogglePoiIcons => { let v = !self.settings.get_bool(settings::K_POI_ICONS, true); self.settings.put_bool(settings::K_POI_ICONS, v); self.need_save = true; }
+            Action::ToggleFavorite => { let v = !self.settings.get_bool(settings::K_FAV_SHOW, false); self.settings.put_bool(settings::K_FAV_SHOW, v); self.need_save = true; }
+            Action::TrackShow => { let v = !self.settings.get_bool(settings::K_GPX_SHOW, false); self.settings.put_bool(settings::K_GPX_SHOW, v); self.need_save = true; }
+            Action::TileSource(id) => {
+                self.settings.put(settings::K_TILE, &id);
+                self.layers.clear_textures();
+                self.need_save = true;
+                self.hint = if id.is_empty() { "在线瓦片已关闭（纯离线）".into() }
+                            else { format!("在线瓦片源: {}（后台下载中）", id) };
+            }
+            Action::ToggleHillshade => {
+                let v = !self.settings.get_bool(settings::K_HILLSHADE, false);
+                self.settings.put_bool(settings::K_HILLSHADE, v);
+                self.need_save = true;
+            }
+            Action::ToggleContours => {
+                let v = !self.settings.get_bool(settings::K_CONTOURS, false);
+                self.settings.put_bool(settings::K_CONTOURS, v);
+                self.need_save = true;
+            }
+            Action::HillStrength(v) => { self.settings.put_f64(settings::K_HILL_STRENGTH, v); self.need_save = true; }
+            Action::HillZ(v) => { self.settings.put_f64(settings::K_HILL_Z, v); self.need_save = true; }
+            Action::ClearRoute => { self.route_exists = false; self.navigating = false; }
+            Action::PickStart => { self.picking = Some("from".into()); self.hint = "请在地图上点击选择起点".into(); }
+            Action::PickDestination => { self.picking = Some("to".into()); self.hint = "请在地图上点击选择终点".into(); }
+            Action::ComputeRoute => self.compute_route(),
+            Action::StartNavigation => {
+                if self.route.is_some() {
+                    self.navigating = true;
+                    if let Some(r) = self.voice_router.as_mut() { r.reset(); r.start(); }
+                    self.last_voice_tick = Some(std::time::Instant::now());
+                    self.hint = "导航开始（语音播报已启用）".into();
+                } else { self.hint = "请先计算路线".into(); }
+            }
+            Action::StopNavigation => {
+                self.navigating = false;
+                self.hint = "导航已停止".into();
+            }
+            Action::ToggleVoice => {
+                let on = !self.voice.is_enabled();
+                self.voice.set_enabled(on);
+                self.settings.put(crate::core::settings::K_VOICE, if on { "1" } else { "0" });
+                self.need_save = true;
+                self.hint = format!("语音播报: {}", if on { "开" } else { "关" });
+                if on { self.voice.say("语音播报已开启"); }
+            }
+            Action::TestVoice => {
+                self.voice.say("前方300米右转，进入南京路");
+                self.hint = format!("测试播报已排队（后端: {}）", self.voice.backend_name());
+            }
+            Action::ReverseRoute => {
+                if let (Some(a), Some(b)) = (self.route_from, self.route_to) {
+                    self.route_from = Some(b);
+                    self.route_to = Some(a);
+                    self.compute_route();
+                } else { self.hint = "请先选择起终点".into(); }
+            }
+            Action::StartRecording => {
+                if self.track_rec.is_on() {
+                    let dir = self.settings.get(settings::K_GPXDIR, "gpx");
+                    match self.track_rec.stop() {
+                        Some(_) => {
+                            let name = format!("track-{}.gpx", chrono_stamp());
+                            match self.track_rec.save(&dir, &name) {
+                                Ok(p) => self.hint = format!("轨迹已保存: {}", p),
+                                Err(e) => self.hint = format!("保存失败: {}", e),
+                            }
+                        }
+                        None => self.hint = "轨迹点不足（<2），已丢弃".into(),
                     }
-                    ui.text_edit_singleline(&mut self.tcp_host);
-                    ui.text_edit_singleline(&mut self.tcp_port);
-                    if ui.button("连接 TCP").clicked() {
-                        let port: u16 = self.tcp_port.parse().unwrap_or(10110);
-                        match crate::gps::connect_tcp(&self.tcp_host, port) {
-                            Ok(r) => self.reader = Some(r),
-                            Err(e) => self.last_raw = e,
+                } else {
+                    self.track_rec.start();
+                    self.hint = "开始记录轨迹".into();
+                    self.voice.say("开始记录轨迹");
+                }
+            }
+            Action::DownloadMap => { self.hint = "地图下载：待接入".into(); }
+            Action::ImportGpx => {
+                self.dialog = Some(Dialog::Input {
+                    title: "导入 GPX".into(),
+                    prompt: "输入 GPX 文件路径（轨迹/收藏均可）：".into(),
+                    key: "__import_gpx".into(),
+                });
+            }
+            Action::SaveRouteGpx => {
+                if let Some(r) = &self.route {
+                    let xml = crate::data::gpx::save_route_xml(r);
+                    let dir = self.settings.get(settings::K_GPXDIR, "gpx");
+                    let name = format!("route-{}.gpx", chrono_stamp());
+                    let _ = std::fs::create_dir_all(&dir);
+                    let path = std::path::Path::new(&dir).join(&name);
+                    match std::fs::write(&path, xml) {
+                        Ok(_) => self.hint = format!("路线已导出: {}", path.display()),
+                        Err(e) => self.hint = format!("导出失败: {}", e),
+                    }
+                } else { self.hint = "请先计算路线".into(); }
+            }
+            Action::MeasureMode(m) => { self.measure = if m == "off" { None } else { Some(m) }; }
+            Action::ExportPng => { self.hint = "导出 PNG：待接入".into(); }
+            Action::Fullscreen => { /* 由 eframe 处理 */ }
+            Action::Help => self.dialog = Some(Dialog::Help),
+            Action::About => self.dialog = Some(Dialog::About),
+            Action::Quit => {}
+            Action::SettingsDialog => self.dialog = Some(Dialog::Settings),
+            Action::RoutePrefs => self.dialog = Some(Dialog::RoutePrefs),
+            Action::MapPrefsDialog => self.dialog = Some(Dialog::MapPrefs),
+            Action::StyleDialog => self.dialog = Some(Dialog::Style),
+            Action::StageDialog => { self.hint = "3D 视图设置：待接入".into(); }
+            Action::RegionDialog => self.dialog = Some(Dialog::Region),
+            Action::FavAddHere => {
+                let mut e = crate::data::favorites::FavoriteEntry::new("", self.view_lat, self.view_lon);
+                e.name = format!("收藏 {:.4},{:.4}", self.view_lat, self.view_lon);
+                self.fav_dialog_idx = None;
+                if self.favorites.add(e) { self.save_favorites(); }
+                self.hint = "已把地图中心加入收藏".into();
+            }
+            Action::FavList => { self.show_fav_list = !self.show_fav_list; }
+            Action::FavExport => {
+                let xml = self.favorites.export_group(crate::data::favorites::DEFAULT_GROUP);
+                let path = "favorites-export.gpx";
+                match std::fs::write(path, xml) {
+                    Ok(_) => self.hint = format!("收藏已导出: {}", path),
+                    Err(e) => self.hint = format!("导出失败: {}", e),
+                }
+            }
+            Action::FavAddDialog => self.dialog = Some(Dialog::FavAdd),
+            Action::FavGroupDialog => self.dialog = Some(Dialog::FavGroup),
+            Action::ViaDialog => self.dialog = Some(Dialog::ViaDialog),
+            Action::AlarmDialog => self.dialog = Some(Dialog::Alarm),
+            Action::GpxImport => {
+                self.dialog = Some(Dialog::Input {
+                    title: "导入 GPX 轨迹".into(),
+                    prompt: "输入 GPX 文件路径：".into(),
+                    key: "__import_gpx".into(),
+                });
+            }
+            Action::GpxSimulate => {
+                if self.gpx_points.len() >= 2 {
+                    // 用 to_route() 生成带 cum/total_distance 的路线，避免进度被钳死在 0
+                    let gf = crate::data::gpx::GpxFile {
+                        name: String::new(), points: self.gpx_points.clone(),
+                        waypoints: Vec::new(), stats: self.gpx_stats.clone(),
+                    };
+                    if let Some(r) = gf.to_route() {
+                        self.road_graph = Some(crate::route::astar::RoadGraph::default());
+                        self.route_exists = true;
+                        self.route = Some(r);
+                        self.nav_state = crate::model::route::NavState::default();
+                        self.navigating = true;
+                        self.follow = true;
+                        if let Some(vr) = self.voice_router.as_mut() { vr.reset(); vr.start(); }
+                        self.last_voice_tick = Some(std::time::Instant::now());
+                        // 精确插值定位源：按 GPX 时间轴推进，产生 fix_valid 的 NMEA
+                        let timeline = crate::gps::TrackTimeline::new(&self.gpx_points);
+                        self.reader = Some(crate::gps::start_track_playback(
+                            self.gpx_points.clone(), crate::gps::TrackPlayOptions::default()));
+                        self.hint = format!("沿轨迹精确回放已启动（{} 点 / {:.0}s / {:.0}m）",
+                            self.gpx_points.len(), timeline.duration, self.gpx_stats.distance);
+                    } else { self.hint = "轨迹点不足，无法生成路线".into(); }
+                } else { self.hint = "请先导入 GPX 轨迹".into(); }
+            }
+            Action::GpxClear => {
+                self.gpx_points.clear();
+                self.gpx_stats = crate::data::gpx::GpxStats::default();
+                self.hint = "已清除 GPX 轨迹".into();
+            }
+            Action::GpxInfo => {
+                let d = self.gpx_stats.distance;
+                let t = self.gpx_stats.duration;
+                self.dialog = Some(Dialog::Message {
+                    title: "轨迹信息".into(),
+                    body: format!("点数: {}\n距离: {:.0} m\n时长: {:.0} s\n爬升: {:.0} m / 下降: {:.0} m\n均速: {:.1} m/s",
+                        self.gpx_points.len(), d, t, self.gpx_stats.ascent, self.gpx_stats.descent, self.gpx_stats.avg_speed),
+                });
+            }
+            Action::None => {}
+        }
+    }
+
+    fn input(&mut self, ctx: &egui::Context) {
+        // 快捷键
+        ctx.input(|i| {
+            if i.key_pressed(egui::Key::F) && i.modifiers.ctrl { self.search_open = true; }
+            if i.key_pressed(egui::Key::B) && i.modifiers.ctrl { self.handle_action(Action::OrientationCycle); }
+            if i.key_pressed(egui::Key::Comma) && i.modifiers.ctrl { self.dialog = Some(Dialog::Settings); }
+            if i.key_pressed(egui::Key::Plus) || i.key_pressed(egui::Key::Equals) { self.zoom = (self.zoom + 0.6).min(20.0); self.follow = false; }
+            if i.key_pressed(egui::Key::Minus) { self.zoom = (self.zoom - 0.6).max(2.0); self.follow = false; }
+            if i.key_pressed(egui::Key::ArrowLeft) { self.view_lon -= 0.01; self.follow = false; }
+            if i.key_pressed(egui::Key::ArrowRight) { self.view_lon += 0.01; self.follow = false; }
+            if i.key_pressed(egui::Key::ArrowUp) { self.view_lat += 0.01; self.follow = false; }
+            if i.key_pressed(egui::Key::ArrowDown) { self.view_lat -= 0.01; self.follow = false; }
+        });
+    }
+}
+
+impl eframe::App for App {
+    fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
+        self.drain_gps();
+        self.input(ctx);
+        // 在线瓦片/地形后台下载完成 → 重绘以显示新纹理
+        if self.layers.poll_downloads() { ctx.request_repaint(); }
+
+        // 导航中：每 200ms 用真实 Navigator 推进进度 + 喂播报路由（对齐 nav-desktop onTick 200ms）
+        if self.navigating {
+            let tick = self.last_voice_tick.get_or_insert_with(std::time::Instant::now);
+            if tick.elapsed() >= std::time::Duration::from_millis(200) {
+                *tick = std::time::Instant::now();
+                if let Some(route) = self.route.as_mut() {
+                    let speed = self.gps.speed_kmh / 3.6;
+                    // 有 GPS 定位用真实位置，否则沿路线模拟推进（便于无 GPS 时验证分级播报）
+                    if self.gps.fix_valid {
+                        crate::route::navigator::apply_nearest(route, self.gps.latitude, self.gps.longitude);
+                        self.nav_state = crate::route::navigator::update(route, self.gps.latitude, self.gps.longitude, speed);
+                    } else {
+                        // 模拟推进：沿路线按速度前进（cum 插值找经纬度）
+                        let new_along = (self.nav_state.along_dist + speed * 0.2).min(route.total_distance);
+                        self.nav_state = crate::route::navigator::update(route, 0.0, 0.0, speed);
+                        self.nav_state.along_dist = new_along;
+                        self.nav_state.dist_remaining = (route.total_distance - new_along).max(0.0);
+                        self.nav_state.dist_to_next = (route.maneuvers.first()
+                            .map(|m| m.dist_from_start).unwrap_or(0.0) - new_along).max(0.0);
+                        self.nav_state.eta_sec = if speed > 0.5 { self.nav_state.dist_remaining / speed } else { 0.0 };
+                    }
+                    // 告警：直接用 Navigator 挑出的最值得提示的一个
+                    if let Some(a) = self.nav_state.alarm.clone() {
+                        self.nav_state.alarm_dist = a.dist_to;
+                    }
+                    if let Some(router) = self.voice_router.as_mut() {
+                        router.update(route, &self.nav_state, self.nav_state.dist_remaining, speed);
+                    }
+                }
+            }
+        }
+
+        // OBF 路径输入对话框提交后加载
+        let load_path = self.settings.get("__load_obf", "");
+        if !load_path.is_empty() {
+            self.settings.remove("__load_obf");
+            self.settings.put(settings::K_MAPDIR, &load_path);
+            self.load_obf(&load_path);
+            self.need_save = true;
+        }
+        // GPX 导入对话框提交后加载
+        let gpx_path = self.settings.get("__import_gpx", "");
+        if !gpx_path.is_empty() {
+            self.settings.remove("__import_gpx");
+            self.settings.put(settings::K_GPXDIR, std::path::Path::new(&gpx_path)
+                .parent().map(|p| p.to_string_lossy().to_string()).unwrap_or_default().as_str());
+            match crate::data::gpx::GpxFile::load(&gpx_path) {
+                Ok(g) => {
+                    self.hint = format!("GPX 已导入: {} 点, {:.0} m", g.points.len(), g.stats.distance);
+                    if !g.points.is_empty() {
+                        self.view_lat = g.points[0].lat;
+                        self.view_lon = g.points[0].lon;
+                        self.follow = false;
+                    }
+                    self.gpx_stats = g.stats;
+                    self.gpx_points = g.points;
+                    self.settings.put_bool(settings::K_GPX_SHOW, true);
+                }
+                Err(e) => self.hint = format!("GPX 导入失败: {}", e),
+            }
+            self.need_save = true;
+        }
+
+        let screen = ctx.screen_rect();
+        let w = screen.width() as i32;
+        let h = screen.height() as i32;
+        let rects: Rects = chrome::compute(w, h, self.chrome_state());
+
+        // 1. 全屏地图
+        area("map_canvas")
+            .order(egui::Order::Background)
+            .fixed_pos(egui::pos2(0.0, 0.0))
+            .show(ctx, |ui| {
+                let (_, resp) = ui.allocate_exact_size(egui::vec2(w as f32, h as f32), egui::Sense::click_and_drag());
+                let p = ui.painter();
+                p.rect_filled(screen, 0.0, egui::Color32::from_gray(28));
+                let layer_style = crate::ui::panels::LayerStyle {
+                    source: self.settings.get(settings::K_TILE, ""),
+                    show_hillshade: self.settings.get_bool(settings::K_HILLSHADE, false),
+                    show_contours: self.settings.get_bool(settings::K_CONTOURS, false),
+                    strength: self.settings.get_f64(settings::K_HILL_STRENGTH, 1.0),
+                    zf: self.settings.get_f64(settings::K_HILL_Z, 1.0),
+                };
+                crate::ui::panels::map_canvas(ui, &self.gps, self.view_lat, self.view_lon, self.zoom, self.follow, &self.measure, &self.obf_loaded, &self.obf_rules, &self.route_from, &self.route_to, &self.route, &self.poi_results, &self.selected_poi, &self.favorites, &self.gpx_points, &self.track_rec, self.settings.get_bool(settings::K_FAV_SHOW, false), self.settings.get_bool(settings::K_GPX_SHOW, false), &mut self.layers, &layer_style);
+
+                // 地图拖拽平移
+                if resp.dragged() {
+                    let d = resp.drag_delta();
+                    let deg_per_px = 360.0 / (256.0 * 2f64.powf(self.zoom));
+                    self.view_lon -= d.x as f64 * deg_per_px;
+                    self.view_lat += d.y as f64 * deg_per_px;
+                    self.follow = false;
+                }
+                // 地图点击：拾取起终点
+                if resp.clicked() {
+                    if let Some(pos) = resp.interact_pointer_pos() {
+                        let proj = crate::model::proj::Proj::new(self.view_lat, self.view_lon, self.zoom, 0.0, w as f32, h as f32);
+                        let lat = proj.lat_of(pos.x as f64, pos.y as f64);
+                        let lon = proj.lon_of(pos.x as f64, pos.y as f64);
+                        match self.picking.take() {
+                            Some(p) if p == "from" => {
+                                self.route_from = Some((lat, lon));
+                                self.hint = format!("起点: ({:.5},{:.5}) — 请选终点", lat, lon);
+                            }
+                            Some(p) if p == "to" => {
+                                self.route_to = Some((lat, lon));
+                                self.hint = format!("终点: ({:.5},{:.5}) — 计算路线中…", lat, lon);
+                                self.compute_route();
+                            }
+                            _ => {}
                         }
                     }
-                } else if ui.button("断开").clicked() {
-                    self.reader = None;
                 }
             });
-        });
 
-        // 3. 左侧信息栏
-        egui::SidePanel::left("sidebar")
-            .resizable(true)
-            .default_width(260.0)
+        // 2. 顶部搜索栏 / 类别条 / 打开搜索钮
+        if rects.top_bar.visible {
+            area("top_bar").fixed_pos(egui::pos2(rects.top_bar.x as f32, rects.top_bar.y as f32))
+                .show(ctx, |ui| {
+                    ui.set_width(rects.top_bar.w as f32);
+                    style::card_frame(ui).show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            let response = ui.add(egui::TextEdit::singleline(&mut self.search_text)
+                                .hint_text("搜索地点/类别…").desired_width(rects.top_bar.w as f32 - 90.0));
+                            // 输入即搜索（延迟由 repaint 控制，实时联想）
+                            if response.changed() && !self.search_text.trim().is_empty() {
+                                let q = self.search_text.clone();
+                                self.do_search(&q);
+                            }
+                            if response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                                let q = self.search_text.clone();
+                                self.do_search(&q);
+                            }
+                            if ui.button("🔍").clicked() {
+                                let q = self.search_text.clone();
+                                self.do_search(&q);
+                            }
+                            if ui.button("×").clicked() { self.search_open = false; self.show_results = false; }
+                        });
+                    });
+                });
+        }
+        if rects.cat_bar.visible {
+            area("cat_bar").fixed_pos(egui::pos2(rects.cat_bar.x as f32, rects.cat_bar.y as f32))
+                .show(ctx, |ui| {
+                    ui.set_width(rects.cat_bar.w as f32);
+                    ui.horizontal_wrapped(|ui| {
+                        for c in ["加油", "停车", "餐饮", "酒店", "医院", "银行", "公园", "充电", "超市"] {
+                            if ui.button(c).clicked() {
+                                self.search_text = c.into();
+                                let q = c.to_string();
+                                self.do_search(&q);
+                            }
+                        }
+                    });
+                });
+        }
+        if rects.btn_open_search.visible {
+            area("btn_search").fixed_pos(egui::pos2(rects.btn_open_search.x as f32, rects.btn_open_search.y as f32))
+                .show(ctx, |ui| {
+                    if ui.add(egui::Button::new("🔍").min_size(egui::vec2(46.0, 46.0))).clicked() {
+                        self.search_open = true;
+                    }
+                });
+        }
+
+        // POI + 地址 + 公交搜索结果列表（对齐 nav-desktop results 岛）
+        if self.show_results && (!self.poi_results.is_empty() || !self.address_results.is_empty()
+            || !self.transit_stop_results.is_empty() || !self.transit_route_results.is_empty()) {
+            area("results").fixed_pos(egui::pos2(rects.results.x as f32, rects.results.y as f32))
+                .show(ctx, |ui| {
+                    ui.set_width(rects.results.w as f32);
+                    style::card_frame(ui).show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            ui.strong(format!("搜索结果 ({})",
+                                self.poi_results.len() + self.address_results.len()
+                                + self.transit_stop_results.len() + self.transit_route_results.len()));
+                            if ui.button("×").clicked() { self.show_results = false; }
+                        });
+                        ui.separator();
+                        egui::ScrollArea::vertical().max_height(rects.results.h as f32 - 40.0).show(ui, |ui| {
+                            let results = self.poi_results.clone();
+                            for poi in &results {
+                                let label = if poi.display_name().is_empty() {
+                                    format!("[{}] {:.5},{:.5}", poi.kind(), poi.lat, poi.lon)
+                                } else {
+                                    format!("{} · {}", poi.display_name(), poi.kind())
+                                };
+                                if ui.button(&label).clicked() {
+                                    self.view_lat = poi.lat;
+                                    self.view_lon = poi.lon;
+                                    self.follow = false;
+                                    self.selected_poi = Some(poi.clone());
+                                    self.hint = format!("定位到: {} ({:.5},{:.5})", label, poi.lat, poi.lon);
+                                }
+                            }
+                            addrs_section(ui, &self.address_results, &mut self.view_lat,
+                                          &mut self.view_lon, &mut self.follow,
+                                          &mut self.selected_poi, &mut self.hint);
+                            transit_section(ui, &self.transit_stop_results, &self.transit_route_results,
+                                            &mut self.view_lat, &mut self.view_lon, &mut self.follow,
+                                            &mut self.selected_poi, &mut self.hint);
+                        });
+                    });
+                });
+        }
+
+        // 3. 导航顶栏 / 底栏
+        if rects.nav_top.visible {
+            area("nav_top").fixed_pos(egui::pos2(rects.nav_top.x as f32, rects.nav_top.y as f32))
+                .show(ctx, |ui| {
+                    ui.set_width(rects.nav_top.w as f32);
+                    crate::ui::panels::nav_top(ui, &self.gps, &self.settings, &self.nav_state);
+                });
+        }
+        if rects.nav_bottom.visible {
+            area("nav_bottom").fixed_pos(egui::pos2(rects.nav_bottom.x as f32, rects.nav_bottom.y as f32))
+                .show(ctx, |ui| {
+                    ui.set_width(rects.nav_bottom.w as f32);
+                    crate::ui::panels::nav_bottom(ui, &self.gps, &self.settings, &self.hint, &self.nav_state, &self.route);
+                });
+        }
+
+        // 4. 路线卡 / 备选卡
+        if rects.route_card.visible {
+            area("route_card").fixed_pos(egui::pos2(rects.route_card.x as f32, rects.route_card.y as f32))
+                .show(ctx, |ui| {
+                    ui.set_width(rects.route_card.w as f32);
+                    style::card_frame(ui).show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            ui.strong("路线");
+                            if ui.button("×").clicked() { self.handle_action(Action::ClearRoute); }
+                        });
+                        ui.label("路线摘要（待接入路由引擎）");
+                    });
+                });
+        }
+
+        // 5. 右侧圆钮列
+        area("right_col").fixed_pos(egui::pos2(rects.right_col.x as f32, rects.right_col.y as f32))
             .show(ctx, |ui| {
-                crate::ui::panels::skyplot_panel(ui, &self.gps);
-                let label = self
-                    .reader
-                    .as_ref()
-                    .map(|r| r.label.clone())
-                    .unwrap_or_else(|| "未连接".to_string());
-                crate::ui::panels::info_panel(ui, &self.gps, &label);
-
-                ui.separator();
-                ui.collapsing("原始 NMEA (调试)", |ui| {
-                    ui.monospace(&self.last_raw);
+                ui.set_width(rects.right_col.w as f32);
+                ui.vertical(|ui| {
+                    let btn = |ui: &mut egui::Ui, icon: &str, tip: &str| -> bool {
+                        ui.add(egui::Button::new(icon).min_size(egui::vec2(46.0, 46.0)))
+                            .on_hover_text(tip).clicked()
+                    };
+                    if btn(ui, "◎", "定位到当前位置") { self.follow = true; }
+                    if btn(ui, "+", "放大") { self.zoom = (self.zoom + 1.0).min(20.0); }
+                    if btn(ui, "−", "缩小") { self.zoom = (self.zoom - 1.0).max(2.0); }
+                    if btn(ui, "N", "指北 / 地图朝向循环") { self.handle_action(Action::OrientationCycle); }
+                    if btn(ui, "➤", "路线规划") { self.route_exists = true; }
+                    if btn(ui, "⊞", "切换坐标网格") { /* TODO */ }
+                    let dn = self.settings.get(settings::K_DAYNIGHT, "auto");
+                    let dn_icon = if dn == "night" { "☾" } else if dn == "day" { "☀" } else { "◐" };
+                    if btn(ui, dn_icon, "昼夜模式") {
+                        let next = if dn == "auto" { "day" } else if dn == "day" { "night" } else { "auto" };
+                        self.settings.put(settings::K_DAYNIGHT, next); self.need_save = true;
+                    }
+                    let vol_icon = if self.voice.is_enabled() { "♪" } else { "×" };
+                    if btn(ui, vol_icon, "语音播报开关") { self.handle_action(Action::ToggleVoice); }
+                    if btn(ui, "☰", "主菜单（地图/昼夜/POI/收藏/退出…）") { self.menu_open = !self.menu_open; }
                 });
             });
 
-        // 4. 中央地图占位
-        egui::CentralPanel::default().show(ctx, |ui| {
-            crate::ui::panels::map_panel(ui, &self.gps);
-        });
+        // 6. 主菜单
+        if self.menu_open {
+            let anchor = egui::Rect::from_min_size(
+                egui::pos2(rects.right_col.x as f32, rects.right_col.y as f32 + 7.0 * 56.0),
+                egui::vec2(58.0, 46.0),
+            );
+            let action = menu::show(ctx, anchor, &self.settings, &self.menu_state);
+            if action != Action::None {
+                // 滑块连续调整时保持菜单打开
+                if !matches!(action, Action::HillStrength(_) | Action::HillZ(_)) {
+                    self.menu_open = false;
+                }
+                self.handle_action(action);
+            }
+        }
 
-        // 5. 模拟源持续有数据时, 强制重绘
+        // 7. GPS 信息卡（可折叠，默认收起——车载布局地图优先）
+        if self.show_skyplot {
+            area("gps_card").anchor(egui::Align2::RIGHT_TOP, egui::vec2(-80.0, 8.0))
+                .show(ctx, |ui| {
+                    style::card_frame(ui).show(ui, |ui| {
+                        ui.set_width(230.0);
+                        ui.horizontal(|ui| {
+                            ui.heading("GPS");
+                            if ui.button("×").clicked() { self.show_skyplot = false; }
+                        });
+                        crate::ui::panels::skyplot_panel(ui, &self.gps);
+                        crate::ui::panels::info_panel(ui, &self.gps, self.source_label());
+                    });
+                });
+        }
+
+        // 7.5 收藏列表浮层（对齐 nav-desktop ResultsList 收藏页）
+        if self.show_fav_list {
+            area("fav_list").anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+                .show(ctx, |ui| {
+                    ui.set_width(420.0);
+                    style::card_frame(ui).show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            ui.strong(format!("收藏 ({})", self.favorites.entries.len()));
+                            if ui.button("×").clicked() { self.show_fav_list = false; }
+                        });
+                        ui.separator();
+                        egui::ScrollArea::vertical().max_height(360.0).show(ui, |ui| {
+                            let mut remove_idx = None;
+                            for (i, e) in self.favorites.entries.iter().enumerate() {
+                                ui.horizontal(|ui| {
+                                    ui.label("★");
+                                    if ui.button(&e.name).clicked() {
+                                        self.view_lat = e.lat; self.view_lon = e.lon;
+                                        self.follow = false;
+                                        self.hint = format!("定位到收藏: {}", e.name);
+                                    }
+                                    ui.label(egui::RichText::new(&e.group).size(10.0).color(style::TEXT_MUTED));
+                                    if ui.small_button("删").clicked() { remove_idx = Some(i); }
+                                });
+                            }
+                            if let Some(i) = remove_idx {
+                                self.favorites.remove(i);
+                                self.save_favorites();
+                            }
+                        });
+                    });
+                });
+        }
+
+        // 8. 底部状态提示
+        area("status_bar").anchor(egui::Align2::LEFT_BOTTOM, egui::vec2(8.0, -4.0))
+            .show(ctx, |ui| {
+                ui.label(egui::RichText::new(&self.hint).size(11.0).color(style::TEXT_MUTED));
+                if ui.small_button(if self.show_skyplot { "隐藏GPS" } else { "GPS详情" }).clicked() {
+                    self.show_skyplot = !self.show_skyplot;
+                }
+            });
+
+        // 9. 对话框
+        if dialogs::show(ctx, &mut self.dialog, &mut self.settings) { self.need_save = true; }
+
+        if self.need_save {
+            self.settings.save();
+            self.need_save = false;
+        }
         if self.reader.is_some() {
             ctx.request_repaint_after(std::time::Duration::from_millis(200));
+        }
+        let _ = frame;
+    }
+}
+
+/// 搜索结果中的地址分区（点击定位）
+fn addrs_section(
+    ui: &mut egui::Ui,
+    addrs: &[crate::map::obf_address::AddressEntry],
+    view_lat: &mut f64, view_lon: &mut f64, follow: &mut bool,
+    selected_poi: &mut Option<crate::map::obf_poi::Poi>,
+    hint: &mut String,
+) {
+    if addrs.is_empty() { return; }
+    ui.separator();
+    ui.label(egui::RichText::new("地址").size(11.0).color(style::TEXT_MUTED));
+    for a in addrs {
+        let label = if a.city.is_empty() {
+            format!("[{}] {}", a.kind.label(), a.name)
+        } else if a.street.is_empty() {
+            format!("[{}] {} · {}", a.kind.label(), a.city, a.name)
+        } else {
+            format!("[{}] {} · {} {}", a.kind.label(), a.city, a.street, a.name)
+        };
+        if ui.button(&label).clicked() {
+            *view_lat = a.lat;
+            *view_lon = a.lon;
+            *follow = false;
+            *selected_poi = None;
+            *hint = format!("定位到地址: {} ({:.5},{:.5})", label, a.lat, a.lon);
+        }
+    }
+}
+
+/// 搜索结果中的公交分区（站点点击定位，线路定位到首站）
+fn transit_section(
+    ui: &mut egui::Ui,
+    stops: &[crate::map::obf_transport::TransitStop],
+    routes: &[crate::map::obf_transport::TransitRoute],
+    view_lat: &mut f64, view_lon: &mut f64, follow: &mut bool,
+    selected_poi: &mut Option<crate::map::obf_poi::Poi>,
+    hint: &mut String,
+) {
+    if stops.is_empty() && routes.is_empty() { return; }
+    if !stops.is_empty() {
+        ui.separator();
+        ui.label(egui::RichText::new("公交站点").size(11.0).color(style::TEXT_MUTED));
+        for s in stops {
+            let label = if s.name.is_empty() { format!("站点 {}", s.id) }
+                        else { format!("{} · {}", s.name, s.id) };
+            if ui.button(&label).clicked() {
+                *view_lat = s.lat;
+                *view_lon = s.lon;
+                *follow = false;
+                *selected_poi = None;
+                *hint = format!("定位到站点: {} ({:.5},{:.5})", label, s.lat, s.lon);
+            }
+        }
+    }
+    if !routes.is_empty() {
+        ui.separator();
+        ui.label(egui::RichText::new("公交线路").size(11.0).color(style::TEXT_MUTED));
+        for r in routes {
+            let label = format!("{} {} · {} ({}站)", r.ref_no, r.name, r.route_type, r.stops.len());
+            if ui.button(&label).clicked() {
+                *selected_poi = None;
+                if let Some(first) = r.stops.first() {
+                    *view_lat = first.lat;
+                    *view_lon = first.lon;
+                    *follow = false;
+                    *hint = format!("线路 {}: {} · 首站 {} ({}站)",
+                                    r.ref_no, r.name, first.name, r.stops.len());
+                } else {
+                    *hint = format!("线路 {}: {} · 无站点坐标", r.ref_no, r.name);
+                }
+            }
         }
     }
 }

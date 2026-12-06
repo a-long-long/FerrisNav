@@ -2,8 +2,18 @@
 name = "ferrisnav"
 version = "0.1.0"
 edition = "2021"
-description = "Rust 离线车载导航 - PBF 地图 + NMEA GPS"
+description = "Rust 离线车载导航 - OsmAnd OBF 地图 + NMEA GPS"
 license = "MIT/Apache-2.0"
+
+[lib]
+name = "ferrisnav"
+path = "src/lib.rs"
+# rlib 供桌面 bin 使用；cdylib = Android .so；staticlib = iOS/macOS 静态库
+crate-type = ["rlib", "cdylib", "staticlib"]
+
+[[bin]]
+name = "ferrisnav"
+path = "src/main.rs"
 
 [dependencies]
 # GUI
@@ -11,17 +21,24 @@ eframe = "0.27"
 egui = "0.27"
 egui_plot = "0.27"
 
-# 异步/蓝牙
-bluer = { version = "0.17", features = ["rfcomm", "bluetoothd"] }
+# 异步
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "time", "sync"] }
 futures = "0.3"
 crossbeam-channel = "0.5"
 
-# PBF 地图解析
-# 待添加: osmpbf / protobuf
+# GPX/XML 解析与生成（收藏 / 轨迹）
+quick-xml = "0.31"
+
+# 在线瓦片 / 地形：HTTP 下载 + PNG 解码
+ureq = "2.9"
+image = "0.24"
 
 # 坐标转换（复用 nmea_reader）
 # 已内嵌于 coords/mod.rs
+
+# 蓝牙 SPP：Linux-only（对齐 nav-desktop 的关键决策：Windows 走串口/system定位，不引入蓝牙 API）
+[target.'cfg(target_os = "linux")'.dependencies]
+bluer = { version = "0.17", features = ["rfcomm", "bluetoothd"] }
 
 [profile.dev]
 opt-level = 1

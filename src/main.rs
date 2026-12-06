@@ -1,28 +1,521 @@
 // =============================================================================
 // FerrisNav - Rust 离线车载导航
-// 支持: PBF 地图 / NMEA GPS (蓝牙SPP+TCP) / A* 路由 / TTS 语音
+// 数据: OsmAnd OBF | GPS: NMEA(TCP/串口/模拟) | 路由: A* | 语音: TTS
+// 桌面入口；核心逻辑在 lib.rs（手机端复用）
 // =============================================================================
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-mod coords;
-mod gps;
-mod map;
-mod route;
-mod ui;
-mod voice;
+use ferrisnav::map::obf::ObfFile;
 
 fn main() -> eframe::Result<()> {
+    let args: Vec<String> = std::env::args().collect();
+    // 诊断子命令：probe-obf <file.obf> —— 验证 OBF 解析
+    if args.get(1).map(|s| s.as_str()) == Some("probe-obf") {
+        probe_obf(args.get(2).map(|s| s.as_str()));
+        return Ok(());
+    }
+    if args.get(1).map(|s| s.as_str()) == Some("probe-route") {
+        probe_route(args.get(2).map(|s| s.as_str()));
+        return Ok(());
+    }
+    if args.get(1).map(|s| s.as_str()) == Some("test-astar") {
+        test_astar(args.get(2).map(|s| s.as_str()));
+        return Ok(());
+    }
+    if args.get(1).map(|s| s.as_str()) == Some("probe-poi") {
+        probe_poi(args.get(2).map(|s| s.as_str()));
+        return Ok(());
+    }
+    if args.get(1).map(|s| s.as_str()) == Some("probe-tts") {
+        probe_tts();
+        return Ok(());
+    }
+    if args.get(1).map(|s| s.as_str()) == Some("probe-nav") {
+        probe_nav();
+        return Ok(());
+    }
+    if args.get(1).map(|s| s.as_str()) == Some("probe-data") {
+        probe_data(args.get(2).map(|s| s.as_str()));
+        return Ok(());
+    }
+    if args.get(1).map(|s| s.as_str()) == Some("probe-tiles") {
+        probe_tiles();
+        return Ok(());
+    }
+    if args.get(1).map(|s| s.as_str()) == Some("probe-track") {
+        probe_track(args.get(2).map(|s| s.as_str()));
+        return Ok(());
+    }
+    if args.get(1).map(|s| s.as_str()) == Some("probe-address") {
+        probe_address(args.get(2).map(|s| s.as_str()));
+        return Ok(());
+    }
+    if args.get(1).map(|s| s.as_str()) == Some("probe-transport") {
+        probe_transport(args.get(2).map(|s| s.as_str()));
+        return Ok(());
+    }
+    if args.get(1).map(|s| s.as_str()) == Some("speak") {
+        // 直接播报一句话：ferrisnav speak "前方300米右转"
+        let text = args.get(2).cloned().unwrap_or_else(|| "语音测试".into());
+        let p = ferrisnav::voice::tts::VoicePlayer::new();
+        p.say(&text);
+        std::thread::sleep(std::time::Duration::from_secs(3));
+        return Ok(());
+    }
+
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_inner_size([1200.0, 800.0])
             .with_title("FerrisNav - Rust 离线导航"),
         ..Default::default()
     };
-
     eframe::run_native(
         "FerrisNav",
         options,
-        Box::new(|_cc| Box::new(ui::App::default())),
+        Box::new(|cc| {
+            // 安装 OsmAnd 官方字体（Roboto 主字体 + DroidSansFallback 中文回退）
+            let (main_font, cjk_font) = ferrisnav::ui::fonts::install(&cc.egui_ctx);
+            if let Some(p) = &main_font { eprintln!("[FerrisNav] 主字体: {}", p); }
+            if let Some(p) = &cjk_font { eprintln!("[FerrisNav] 中文回退: {}", p); }
+            Box::new(ferrisnav::ui::App::default())
+        }),
     )
+}
+
+fn probe_transport(path: Option<&str>) {
+    use ferrisnav::map::obf_transport::read_transport_index;
+    let path = match path {
+        Some(p) => p,
+        None => { eprintln!("用法: ferrisnav probe-transport <file.obf> [关键词]"); return; }
+    };
+    let f = match ObfFile::open(path) {
+        Ok(f) => f,
+        Err(e) => { eprintln!("打开失败: {}", e); return; }
+    };
+    let t0 = std::time::Instant::now();
+    match read_transport_index(&f, None) {
+        Ok(idx) => {
+            println!("公交索引: {} 区域={:?} 站点={} 线路={} 跨分块={} / {:?}",
+                     path, idx.name, idx.stops.len(), idx.routes.len(),
+                     idx.incomplete_routes.len(), t0.elapsed());
+            for s in idx.stops.iter().take(8) {
+                println!("    站 {:6} {:20} ({:.5},{:.5}) 线路偏移 {:?}",
+                         s.id, s.name, s.lat, s.lon, s.route_offsets.len());
+            }
+            for r in idx.routes.iter().take(5) {
+                println!("    线 {:>8} {:20} {:12} 站点={} 距离={}m",
+                         r.ref_no, r.name, r.route_type, r.stops.len(), r.distance);
+            }
+            let kw = args_keyword();
+            if !kw.is_empty() {
+                let stops = idx.search_stops(&kw, 10);
+                let routes = idx.search_routes(&kw, 10);
+                println!("  搜索 {:?}: 站点 {} / 线路 {}", kw, stops.len(), routes.len());
+                for s in stops { println!("    站 {:6} {:20} ({:.5},{:.5})", s.id, s.name, s.lat, s.lon); }
+                for r in routes { println!("    线 {:>8} {:20} {:12} 站点={}", r.ref_no, r.name, r.route_type, r.stops.len()); }
+            }
+        }
+        Err(e) => eprintln!("公交索引解析失败: {}", e),
+    }
+}
+
+fn probe_address(path: Option<&str>) {
+    use ferrisnav::map::obf_address::{read_address_index, AddrKind};
+    let path = match path {
+        Some(p) => p,
+        None => { eprintln!("用法: ferrisnav probe-address <file.obf> [关键词]"); return; }
+    };
+    let f = match ObfFile::open(path) {
+        Ok(f) => f,
+        Err(e) => { eprintln!("打开失败: {}", e); return; }
+    };
+    let t0 = std::time::Instant::now();
+    match read_address_index(&f, None) {
+        Ok(idx) => {
+            println!("地址索引: {} 区域={:?} 记录={} / {:?}", path, idx.name, idx.entries.len(), t0.elapsed());
+            for k in [AddrKind::City, AddrKind::Town, AddrKind::Village, AddrKind::Postcode,
+                      AddrKind::Street, AddrKind::Building] {
+                let n = idx.entries.iter().filter(|e| e.kind == k).count();
+                if n > 0 { println!("  {}: {}", k.label(), n); }
+            }
+            for e in idx.entries.iter().take(10) {
+                println!("    {:6} {:24} ({:.5},{:.5}) 城市={} 街道={}",
+                         e.kind.label(), e.name, e.lat, e.lon, e.city, e.street);
+            }
+            let kw = args_keyword();
+            if !kw.is_empty() {
+                let r = idx.search(&kw, 15);
+                println!("  搜索 {:?}: {} 结果", kw, r.len());
+                for e in r {
+                    println!("    {:6} {:24} ({:.5},{:.5})", e.kind.label(), e.name, e.lat, e.lon);
+                }
+            }
+        }
+        Err(e) => eprintln!("地址索引解析失败: {}", e),
+    }
+
+    // nameIndex（后缀词典位集）解析验证
+    let t1 = std::time::Instant::now();
+    use ferrisnav::map::obf_nameindex::read_address_name_index;
+    match read_address_name_index(&f) {
+        Ok(ni) => {
+            println!("  nameIndex: 名称={} 常见词={} / {:?}", ni.entries.len(), ni.common_words.len(), t1.elapsed());
+            for e in ni.entries.iter().take(8) {
+                println!("    [{}] {:24} prefix={:?} shift={}", e.kind, e.name, e.prefix, e.shift);
+            }
+            let kw = args_keyword();
+            if !kw.is_empty() {
+                let r = ni.search(&kw, 10);
+                println!("    nameIndex 搜索 {:?}: {} 结果", kw, r.len());
+                for e in r { println!("      [{}] {} (前缀={})", e.kind, e.name, e.prefix); }
+            }
+        }
+        Err(e) => eprintln!("  nameIndex 解析失败: {}", e),
+    }
+}
+
+fn probe_track(path: Option<&str>) {
+    use ferrisnav::data::gpx::GpxFile;
+    use ferrisnav::gps::track::fix_to_nmea;
+    use ferrisnav::gps::{parse_nmea, GpsInfo, TrackTimeline};
+
+    let path = match path {
+        Some(p) => p,
+        None => { eprintln!("用法: ferrisnav probe-track <file.gpx>"); return; }
+    };
+    let g = match GpxFile::load(path) {
+        Ok(g) => g,
+        Err(e) => { eprintln!("加载 GPX 失败: {}", e); return; }
+    };
+    let tl = TrackTimeline::new(&g.points);
+    println!("轨迹回放诊断: {}", path);
+    println!("  点数={} 距离={:.0}m 原始时长={:.0}s 播放时间轴={:.0}s",
+             g.points.len(), g.stats.distance, g.stats.duration, tl.duration);
+    println!("  {:>8} {:>12} {:>12} {:>10} {:>9} {:>8}", "t(s)", "lat", "lon", "速度m/s", "航向°", "高程m");
+    for &frac in &[0.0, 0.1, 0.25, 0.5, 0.75, 0.9, 1.0] {
+        let t = tl.duration * frac;
+        if let Some(f) = tl.at(t) {
+            println!("  {:>8.1} {:>12.6} {:>12.6} {:>10.2} {:>9.1} {:>8.1}",
+                     t, f.lat, f.lon, f.speed_mps, f.bearing_deg, f.ele);
+        }
+    }
+    let t = tl.duration * 0.5;
+    if let Some(f) = tl.at(t) {
+        let mut gps = GpsInfo::default();
+        for line in fix_to_nmea(&f, tl.unix_at(t)) { parse_nmea(&line, &mut gps); }
+        println!("  NMEA 往返: fix={} lat={:.6} lon={:.6} speed={:.1}km/h track={:.1}°",
+                 gps.fix_valid, gps.latitude, gps.longitude, gps.speed_kmh, gps.track_deg);
+    }
+}
+
+fn probe_tiles() {
+    use ferrisnav::map::terrain::{self, Terrain};
+    use ferrisnav::map::tiles::{self, Downloader, TileCache};
+
+    let (lat, lon, z) = (31.2304, 121.4737, 12u32);
+    let x = tiles::lon_to_tile_x(lon, z).floor() as u32;
+    let y = tiles::lat_to_tile_y(lat, z).floor() as u32;
+    println!("在线图层冒烟：中心 ({:.4},{:.4}) → z{}/{}/{}", lat, lon, z, x, y);
+    println!("  往返校验: lon {:.6} lat {:.6}",
+             tiles::tile_x_to_lon(x as f64 + 0.5, z), tiles::tile_y_to_lat(y as f64 + 0.5, z));
+
+    // 探针写入临时目录，不污染用户瓦片缓存
+    let probe_dir = std::env::temp_dir().join("ferrisnav-probe-tiles");
+    let _ = std::fs::remove_dir_all(&probe_dir);
+    let mut cache = TileCache::new();
+    cache.dir = probe_dir.join("tiles");
+
+    // 1. 内置源可用性扫描（诊断命令允许阻塞；GUI 路径走后台 Downloader）
+    println!("  内置源可用性（z{}/{}/{}）:", z, x, y);
+    let mut first_ok = None;
+    for s in tiles::builtin() {
+        let t0 = std::time::Instant::now();
+        match cache.get(&s.id, z, x, y) {
+            Some(png) => {
+                let note = if png.len() < 5000 { " ← 疑似占位/错误图" } else { "" };
+                println!("    {:12} OK {:>7} bytes / {:?}{}", s.id, png.len(), t0.elapsed(), note);
+                if png.len() >= 5000 && first_ok.is_none() { first_ok = Some(s.id.clone()); }
+            }
+            None => println!("    {:12} 失败 / {:?}", s.id, t0.elapsed()),
+        }
+    }
+
+    // 2. Terrarium 高程瓦片 → Hillshade / 等高线
+    let mut terrain = Terrain::new();
+    terrain.cache.dir = probe_dir.join("terrain");
+    let tz = Terrain::tile_zoom(z as f64);
+    let tx = tiles::lon_to_tile_x(lon, tz).floor() as u32;
+    let ty = tiles::lat_to_tile_y(lat, tz).floor() as u32;
+    let t0 = std::time::Instant::now();
+    match terrain.tile(tz, tx, ty) {
+        Some(grid) => {
+            let min = grid.iter().cloned().fold(f32::INFINITY, f32::min);
+            let max = grid.iter().cloned().fold(f32::NEG_INFINITY, f32::max);
+            println!("  地形瓦片: {} 点, 高程 {:.1}..{:.1}m / {:?}", grid.len(), min, max, t0.elapsed());
+            let shade = terrain::hillshade(&grid, 20.0, 1.0, 1.0);
+            let flat = shade.iter().filter(|&&v| v == 0.0).count();
+            let lit = shade.iter().filter(|&&v| v > 0.0).count();
+            let dark = shade.iter().filter(|&&v| v < 0.0).count();
+            println!("    Hillshade: 平坦 {} / 阳坡 {} / 阴坡 {}", flat, lit, dark);
+            let (minor, major) = terrain::contour_interval(z as f64);
+            let segs = terrain::contour_segments(&grid, (min as f64 / minor).ceil() * minor);
+            println!("    等高线: 间隔 {}/{}m, 首层 {} 段", minor, major, segs.len());
+        }
+        None => println!("  地形瓦片下载失败（网络不可达时属预期）"),
+    }
+
+    // 3. 后台下载器入队 + 落盘（不阻塞主线程）
+    if let Some(src_id) = first_ok {
+        let mut dl = Downloader::new();
+        let src = tiles::builtin().into_iter().find(|s| s.id == src_id).unwrap();
+        let path = probe_dir.join("__probe__").join(format!("{}.png", src_id));
+        dl.request(src.tile_url(z, x, y), path.clone());
+        let t0 = std::time::Instant::now();
+        while dl.done_count() == 0 && t0.elapsed() < std::time::Duration::from_secs(12) {
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+        println!("  后台下载({}): 完成 {} / 落盘 {} / {:?}", src_id, dl.done_count(), path.exists(), t0.elapsed());
+    }
+    let _ = std::fs::remove_dir_all(&probe_dir);
+}
+
+fn probe_data(path: Option<&str>) {
+    use ferrisnav::data::favorites::Favorites;
+    use ferrisnav::data::gpx::GpxFile;
+    let path = match path {
+        Some(p) => p,
+        None => { eprintln!("用法: ferrisnav probe-data <file.gpx>"); return; }
+    };
+    // 先当 GPX 轨迹解析（trk/rte/wpt）
+    let g = GpxFile::load(path).unwrap_or_default();
+    println!("GPX: {} 轨迹点={} 航点={} 距离={:.0}m 时长={:.0}s 爬升={:.0}m",
+             path, g.points.len(), g.waypoints.len(), g.stats.distance, g.stats.duration, g.stats.ascent);
+    for p in g.points.iter().take(5) {
+        println!("  pt {:.5},{:.5} ele={:.1} t={}", p.lat, p.lon, p.ele, p.time);
+    }
+    // 再当 OsmAnd 收藏解析（从临时路径读取）
+    let s = std::fs::read_to_string(path).unwrap_or_default();
+    let mut f = Favorites::default();
+    // 用公开的从字符串解析（通过写临时文件绕开私有方法）— 直接测 to_gpx 往返在单元测试里
+    println!("  收藏格式检测: {} 个 <wpt>", s.matches("<wpt").count());
+    let _ = &f;
+}
+
+fn probe_nav() {
+    use ferrisnav::model::route::{Maneuver, Route};
+    use ferrisnav::route::navigator;
+    // 构造一条 1000m 直线：纬度 39.0→39.009（≈1000m），转向在 800m
+    let mut r = Route::new(2, 1000.0, 100.0);
+    r.points = vec![(39.0, 117.0), (39.009, 117.0)];
+    r.cum = vec![0.0, 1000.0];
+    r.speeds = vec![20.0, 20.0];
+    r.maneuvers = vec![Maneuver {
+        turn_type: "right".into(), street: "测试路".into(), dist_from_start: 800.0, ..Default::default()
+    }];
+    println!(" Navigator 进度验证（路线 1000m，转向 800m，限速 72km/h）");
+    println!(" {:<10} {:<10} {:<10} {:<8} {:<8} {:<8}", "进度m", "距转向m", "剩余m", "ETA秒", "偏航", "超速");
+    for frac in [0.0, 0.2, 0.5, 0.75, 0.9, 1.0] {
+        let along = frac * 1000.0;
+        let lat = 39.0 + frac * 0.009;
+        let st = navigator::update(&r, lat, 117.0, 25.0);
+        println!(" {:<10.0} {:<10.0} {:<10.0} {:<8.0} {:<8} {:<8}",
+                 st.along_dist, st.dist_to_next, st.dist_remaining, st.eta_sec,
+                 if st.off_route { "是" } else { "否" }, if st.over_speed { "是" } else { "否" });
+        let _ = along;
+    }
+    // 分级播报触发点验证：distToTurn 依次跨过 800/350/120/70
+    let stages = [800.0, 350.0, 120.0, 70.0];
+    for &th in stages.iter() {
+        let lat = 39.0 + ((800.0 - th) / 1000.0) * 0.009;
+        let st = navigator::update(&r, lat, 117.0, 25.0);
+        let reached = ferrisnav::voice::router::action_cn("right", 0);
+        println!(" 距转向 {:>4.0}m → 触发「前方{}{}」", st.dist_to_next, th, reached);
+    }
+    // 偏航
+    let st = navigator::update(&r, 39.0045, 117.002, 25.0);
+    println!(" 偏航检测：垂距 {:.0}m → {}（阈值 45m）", st.dist_to_route, if st.off_route { "偏航" } else { "正常" });
+}
+
+fn probe_tts() {
+    use ferrisnav::voice::router::{action_cn, alarm_phrase};
+    use ferrisnav::core::units::Units;
+    let backend = ferrisnav::voice::tts::detect_backend();
+    println!("TTS 后端: {} (可用={})", backend.name(), backend != ferrisnav::voice::tts::Backend::None);
+    println!("播报文案样例:");
+    for t in ["straight", "left", "right", "roundabout", "uturn"] {
+        println!("  转向 {}: 前方300米{}", t, action_cn(t, 2));
+    }
+    let a = ferrisnav::model::route::Alarm {
+        alarm_type: "speed_camera".into(), dist_from_start: 500.0, end_dist_from_start: -1.0,
+        dist_to: 0.0,
+    };
+    println!("  告警: {}", alarm_phrase(&a, Units::Metric));
+    println!("  限速: 前方限速 60 公里每小时");
+    println!("  超速: 您已超速，当前限速 60 公里每小时");
+    println!("  偏航: 已偏离路线，正在重新规划");
+    println!("  到达: 您已到达目的地附近，导航结束");
+}
+
+fn probe_poi(path: Option<&str>) {
+    use ferrisnav::map::obf_poi::read_poi_index;
+    let path = match path {
+        Some(p) => p,
+        None => { eprintln!("用法: ferrisnav probe-poi <file.obf> [关键词]"); return; }
+    };
+    let kw = args_keyword();
+    let f = match ferrisnav::map::obf::ObfFile::open(path) { Ok(f) => f, Err(e) => { eprintln!("打开失败: {}", e); return; } };
+    match read_poi_index(&f, None) {
+        Ok(idx) => {
+            println!("POI: {} name={:?} categories={} pois={}", path, idx.name, idx.categories.len(), idx.pois.len());
+            for (i, cat) in idx.categories.iter().take(10).enumerate() {
+                println!("  cat[{}] {}={:?}", i, cat.tag, cat.subcategories.iter().take(5).collect::<Vec<_>>());
+            }
+            let named = idx.pois.iter().filter(|p| !p.display_name().is_empty()).count();
+            println!("  有名称的 POI: {}", named);
+            let shown: Vec<_> = if kw.is_empty() {
+                idx.pois.iter().filter(|p| !p.display_name().is_empty()).take(15)
+                    .chain(idx.pois.iter().take(3)).collect()
+            } else {
+                idx.pois.iter().filter(|p| p.display_name().to_lowercase().contains(&kw.to_lowercase())).take(15).collect()
+            };
+            for p in shown {
+                println!("  POI {:.5},{:.5} name={:?} kind={}/{:?} id={}",
+                         p.lat, p.lon, p.display_name(), p.category, p.subcategory, p.id);
+            }
+        }
+        Err(e) => eprintln!("POI 解析失败: {}", e),
+    }
+}
+
+fn args_keyword() -> String {
+    std::env::args().nth(3).unwrap_or_default()
+}
+
+fn test_astar(path: Option<&str>) {
+    use ferrisnav::map::obf_routing::read_routing_index;
+    use ferrisnav::route::astar::RoadGraph;
+    let path = match path {
+        Some(p) => p,
+        None => { eprintln!("用法: ferrisnav test-astar <file.obf>"); return; }
+    };
+    let f = match ferrisnav::map::obf::ObfFile::open(path) { Ok(f) => f, Err(e) => { eprintln!("打开失败: {}", e); return; } };
+    let idx = match read_routing_index(&f, None) { Ok(i) => i, Err(e) => { eprintln!("路由索引失败: {}", e); return; } };
+    println!("路网: {} 条道路", idx.roads.len());
+    let graph = RoadGraph::build(&idx.roads);
+    println!("图: {} 节点", graph.node_count());
+    if idx.roads.len() < 2 { return; }
+    // 用第一条路的首点和最后一条路的末点作为起终点
+    let a = idx.roads[0].latlon(0);
+    let b = idx.roads[idx.roads.len() - 1].latlon(idx.roads[idx.roads.len() - 1].points_x.len() - 1);
+    println!("起终点: ({:.5},{:.5}) → ({:.5},{:.5})", a.0, a.1, b.0, b.1);
+    match graph.plan(a, b) {
+        Some(r) => {
+            println!("✓ 路径找到: {} 点, {:.1} m, {:.1} s", r.points.len(), r.total_distance, r.total_time);
+            for (i, &p) in r.points.iter().enumerate().take(5) {
+                println!("  [{}] ({:.5},{:.5})", i, p.0, p.1);
+            }
+        }
+        None => println!("✗ 未找到路径（路网可能不连通）"),
+    }
+}
+
+fn probe_route(path: Option<&str>) {
+    use ferrisnav::map::obf_routing::read_routing_index;
+    let path = match path {
+        Some(p) => p,
+        None => { eprintln!("用法: ferrisnav probe-route <file.obf>"); return; }
+    };
+    match ferrisnav::map::obf::ObfFile::open(path) {
+        Ok(f) => match read_routing_index(&f, None) {
+            Ok(idx) => {
+                println!("ROUTE: {} rules={} roads={}", path, idx.rules.len(), idx.roads.len());
+                for (id, tag, value) in idx.rules.iter().take(12) {
+                    println!("  rule[{}] {}={}", id, tag, value);
+                }
+                for r in idx.roads.iter().take(5) {
+                    println!("  road id={} pts={} oneway={} speed={:.1}m/s types={:?} name={:?}",
+                             r.id, r.points_x.len(), r.oneway, r.maxspeed, r.types, r.name());
+                    if let Some((lat, lon)) = r.points_x.first().map(|&x| (r.points_y[0], x))
+                        .map(|(y, x)| (ferrisnav::model::proj::y31_to_lat(y as f64), ferrisnav::model::proj::x31_to_lon(x as f64))) {
+                        println!("    first=({:.5},{:.5})", lat, lon);
+                    }
+                }
+                // 网格空间索引统计与最近节点查询吞吐
+                let t0 = std::time::Instant::now();
+                let g = ferrisnav::route::astar::RoadGraph::build(&idx.roads);
+                println!("  建图: 节点={} 网格={} / {:?}",
+                         g.node_count(), g.grid_cell_count(), t0.elapsed());
+                let t1 = std::time::Instant::now();
+                let n = 1000;
+                for i in 0..n {
+                    let lat = 39.0 + (i % 100) as f64 * 0.001;
+                    let lon = 117.0 + (i / 100) as f64 * 0.001;
+                    let _ = g.nearest_node(lat, lon);
+                }
+                println!("  最近节点查询 {} 次: {:?} ({:.1}µs/次)",
+                         n, t1.elapsed(), t1.elapsed().as_micros() as f64 / n as f64);
+            }
+            Err(e) => eprintln!("路由索引解析失败: {}", e),
+        },
+        Err(e) => eprintln!("打开失败: {}", e),
+    }
+}
+
+fn probe_obf(path: Option<&str>) {
+    let path = match path {
+        Some(p) => p,
+        None => { eprintln!("用法: ferrisnav probe-obf <file.obf>"); return; }
+    };
+    match ObfFile::open(path) {
+        Ok(f) => {
+            println!("OBF: {}", f.path);
+            println!("  version={} date={}", f.version, f.date_created);
+            println!("  map indexes: {}", f.map_indexes.len());
+            for (i, mi) in f.map_indexes.iter().enumerate() {
+                println!("  [{}] name={} rules={} roots={}", i, mi.name, mi.rules.len(), mi.roots.len());
+                for (j, r) in mi.roots.iter().enumerate() {
+                    println!("      root[{}] zoom={}..{} bounds=({},{})-({},{}) blocks={}",
+                             j, r.min_zoom, r.max_zoom, r.left, r.top, r.right, r.bottom, r.blocks.len());
+                }
+            }
+            // 读第一个有数据的 root 的对象数与样例
+            if let Some(r) = f.map_indexes.first().and_then(|m| m.roots.first()) {
+                if let Some(&(off, l, t, rgt, b)) = r.blocks.first() {
+                    let bytes: Vec<u8> = f.debug_bytes(off, 12);
+                    println!("  首个 block: off={} bounds=({},{})-({},{}) bytes={:02x?}", off, l, t, rgt, b, bytes);
+                }
+            }
+            'outer: for (i, mi) in f.map_indexes.iter().enumerate() {
+                for (j, _) in mi.roots.iter().enumerate() {
+                    match f.read_objects(i, j) {
+                        Ok(objs) => {
+                            println!("  读取: map[{}] root[{}] 对象数={}", i, j, objs.len());
+                            if !objs.is_empty() {
+                                let mut mnl = f64::MAX; let mut mxl = f64::MIN; let mut mna = f64::MAX; let mut mxa = f64::MIN;
+                                for o in &objs { for &(la, lo) in &o.points { mna=mna.min(la); mxa=mxa.max(la); mnl=mnl.min(lo); mxl=mxl.max(lo); } }
+                                println!("  bounds: lat={:.4}..{:.4} lon={:.4}..{:.4}", mna, mxa, mnl, mxl);
+                                let rules = &f.map_indexes[0].rules;
+                                println!("  rules sample: {:?}", rules.iter().take(8).map(|r| (r.id, r.tag.as_str(), r.value.as_str())).collect::<Vec<_>>());
+                                if let Some(o) = objs.first() {
+                                    println!("  obj types={:?} matched rules: {:?}", o.types,
+                                        o.types.iter().map(|t| rules.iter().find(|r| r.id == *t).map(|r| (r.tag.as_str(), r.value.as_str()))).collect::<Vec<_>>());
+                                }
+                                for o in objs.iter().take(3) {
+                                    println!("    points={} types={:?} names={:?} id={}",
+                                             o.points.len(), o.types, o.names, o.id);
+                                    if let Some(&(lat, lon)) = o.points.first() {
+                                        println!("      first=({:.5},{:.5})", lat, lon);
+                                    }
+                                }
+                                break 'outer;
+                            }
+                        }
+                        Err(e) => println!("  读取失败: map[{}] root[{}]: {}", i, j, e),
+                    }
+                }
+            }
+        }
+        Err(e) => eprintln!("解析失败: {}", e),
+    }
 }

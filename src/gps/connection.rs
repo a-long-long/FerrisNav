@@ -31,6 +31,11 @@ pub struct GpsReader {
 }
 
 impl GpsReader {
+    /// 由自定义数据源（轨迹回放等）构造读取句柄
+    pub(crate) fn new(rx: Receiver<GpsEvent>, label: String, worker: thread::JoinHandle<()>) -> Self {
+        Self { rx, label, _worker: Some(worker) }
+    }
+
     /// 非阻塞拉取所有可获得的事件; 没有就返回空 vec
     pub fn try_drain(&self) -> Vec<GpsEvent> {
         let mut out = Vec::new();

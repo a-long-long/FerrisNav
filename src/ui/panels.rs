@@ -1,25 +1,279 @@
-// 面板组件: 地图/天顶图/信息卡片/菜单设置
+// 面板组件：地图画布 / 导航横幅 / 导航底栏 / GPS 天顶图 / 信息卡片
 
+use crate::core::style;
+use crate::core::units::Units;
 use crate::gps::GpsInfo;
-use egui::{Color32, Pos2, Rect, Stroke};
+use crate::model::proj::Proj;
+use eframe::egui::{Color32, Pos2, Rect, Stroke};
 
-/// GPS 信息卡片: 经纬度 / 速度 / 高度 / 卫星
+/// 在线图层显示参数（由设置面板填入）
+pub struct LayerStyle {
+    pub source: String,        // 空串 = 不显示在线瓦片
+    pub show_hillshade: bool,
+    pub show_contours: bool,
+    pub strength: f64,
+    pub zf: f64,
+}
+
+impl Default for LayerStyle {
+    fn default() -> Self {
+        Self { source: String::new(), show_hillshade: false, show_contours: false, strength: 1.0, zf: 1.0 }
+    }
+}
+
+/// 全屏地图画布（对齐 nav-desktop MapView；PBF 渲染尚未接入，先画网格 + 定位点）
+pub fn map_canvas(
+    ui: &mut egui::Ui, gps: &GpsInfo,
+    view_lat: f64, view_lon: f64, zoom: f64, follow: bool,
+    measure: &Option<String>,
+    obf_objects: &[crate::map::obf::MapObject],
+    obf_rules: &[crate::map::obf::EncodingRule],
+    route_from: &Option<(f64, f64)>,
+    route_to: &Option<(f64, f64)>,
+    route: &Option<crate::model::route::Route>,
+    poi_results: &[crate::map::obf_poi::Poi],
+    selected_poi: &Option<crate::map::obf_poi::Poi>,
+    favorites: &crate::data::favorites::Favorites,
+    gpx_points: &[crate::data::gpx::GpxPoint],
+    track_rec: &crate::data::gpx::TrackRecorder,
+    show_fav: bool,
+    show_gpx: bool,
+    layers: &mut crate::map::LayerRenderer,
+    layer_style: &LayerStyle,
+) {
+    let rect = ui.max_rect();
+    let painter = ui.painter();
+
+    // 底色：昼夜
+    let bg = Color32::from_rgb(0xF2, 0xEF, 0xE8); // 纸质地图底色
+    painter.rect_filled(rect, 0.0, bg);
+
+    // 在线图层（叠在底色之上、矢量数据之下，对齐 nav-desktop TileLayer/TerrainLayer 层级）
+    if !layer_style.source.is_empty() {
+        layers.paint_tiles(ui.ctx(), painter, rect, &layer_style.source, view_lat, view_lon, zoom);
+    }
+    layers.paint_terrain(ui.ctx(), painter, rect, view_lat, view_lon, zoom,
+        layer_style.show_hillshade, layer_style.show_contours, layer_style.strength, layer_style.zf);
+
+    let proj = Proj::new(view_lat, view_lon, zoom, 0.0, rect.width(), rect.height());
+
+    // 经纬网格
+    let step = grid_step(zoom);
+    let lat_min = proj.lat_of(0.0, rect.height() as f64);
+    let lat_max = proj.lat_of(0.0, 0.0);
+    let lon_min = proj.lon_of(0.0, 0.0);
+    let lon_max = proj.lon_of(rect.width() as f64, 0.0);
+    let grid_color = Color32::from_gray(215);
+    let mut lat = (lat_min / step).floor() * step;
+    while lat <= lat_max {
+        let p = proj.from_latlon(lat, view_lon);
+        let y = p.1;
+        if y >= rect.top() && y <= rect.bottom() {
+            painter.line_segment([pos2(rect.left(), y), pos2(rect.right(), y)], Stroke::new(0.5, grid_color));
+        }
+        lat += step;
+    }
+    let mut lon = (lon_min / step).floor() * step;
+    while lon <= lon_max {
+        let p = proj.from_latlon(view_lat, lon);
+        let x = p.0;
+        if x >= rect.left() && x <= rect.right() {
+            painter.line_segment([pos2(x, rect.top()), pos2(x, rect.bottom())], Stroke::new(0.5, grid_color));
+        }
+        lon += step;
+    }
+
+    // OBF 矢量地图（道路/建筑/水系）
+    if !obf_objects.is_empty() {
+        crate::map::render::paint_objects(painter, obf_objects, obf_rules, &proj, rect);
+    }
+
+    // 路线（对齐 nav-desktop MapRouteLayer：深蓝底 + 亮蓝线）
+    if let Some(r) = route {
+        if r.points.len() >= 2 {
+            let pts: Vec<Pos2> = r.points.iter().map(|&(lat, lon)| {
+                let p = proj.from_latlon(lat, lon);
+                pos2(p.0, p.1)
+            }).collect();
+            painter.add(egui::Shape::line(pts.clone(), Stroke::new(9.0, Color32::from_rgba_unmultiplied(20, 58, 92, 160))));
+            painter.add(egui::Shape::line(pts, Stroke::new(5.0, style::BLUE)));
+        }
+    }
+
+    // GPX 轨迹（红色折线，对齐 nav-desktop FeatureTracks）
+    if show_gpx && gpx_points.len() >= 2 {
+        let pts: Vec<Pos2> = gpx_points.iter().map(|p| {
+            let q = proj.from_latlon(p.lat, p.lon);
+            pos2(q.0, q.1)
+        }).collect();
+        painter.add(egui::Shape::line(pts, Stroke::new(3.0, Color32::from_rgb(0xD3, 0x2F, 0x2F))));
+    }
+    // 实时记录轨迹（红色粗线）
+    if track_rec.is_on() && track_rec.points.len() >= 2 {
+        let pts: Vec<Pos2> = track_rec.points.iter().map(|p| {
+            let q = proj.from_latlon(p.lat, p.lon);
+            pos2(q.0, q.1)
+        }).collect();
+        painter.add(egui::Shape::line(pts, Stroke::new(4.0, Color32::from_rgb(0xE4, 0x57, 0x2E))));
+    }
+
+    // 收藏标记（五角星，对齐 nav-desktop FeatureDeco）
+    if show_fav {
+        for e in &favorites.entries {
+            if !favorites.group_visible(&e.group) { continue; }
+            let p = proj.from_latlon(e.lat, e.lon);
+            let x = p.0; let y = p.1;
+            if x < rect.left() || x > rect.right() || y < rect.top() || y > rect.bottom() { continue; }
+            let c = Color32::from_rgb((favorites.color_of(e) >> 16) as u8, (favorites.color_of(e) >> 8) as u8, favorites.color_of(e) as u8);
+            // 五角星：白底 + 分组色（简化为圆点+星形文字）
+            painter.circle_filled(pos2(x, y), 6.0, Color32::WHITE);
+            painter.text(pos2(x, y), egui::Align2::CENTER_CENTER, "★",
+                         egui::FontId::proportional(12.0), c);
+            if zoom >= 15.0 && !e.name.is_empty() {
+                painter.text(pos2(x, y - 10.0), egui::Align2::CENTER_BOTTOM, &e.name,
+                             egui::FontId::proportional(10.0), style::NAV);
+            }
+        }
+    }
+
+    // POI 搜索结果标记（对齐 nav-desktop FeaturePois）
+    for poi in poi_results {
+        let p = proj.from_latlon(poi.lat, poi.lon);
+        let x = p.0; let y = p.1;
+        if x < rect.left() || x > rect.right() || y < rect.top() || y > rect.bottom() { continue; }
+        let is_sel = selected_poi.as_ref().map(|s| s.id == poi.id).unwrap_or(false);
+        let color = if is_sel { style::ACCENT } else { Color32::from_rgb(0x8B, 0x4A, 0x8B) };
+        painter.circle_filled(pos2(x, y), if is_sel { 8.0 } else { 5.0 }, color);
+        painter.circle_stroke(pos2(x, y), if is_sel { 11.0 } else { 7.0 }, Stroke::new(1.5, Color32::WHITE));
+        if is_sel && !poi.display_name().is_empty() {
+            painter.text(pos2(x, y - 14.0), egui::Align2::CENTER_BOTTOM,
+                         poi.display_name(), egui::FontId::proportional(12.0), style::NAV);
+        }
+    }
+
+    // 起终点标记
+    if let Some((lat, lon)) = route_from {
+        let p = proj.from_latlon(*lat, *lon);
+        painter.circle_filled(pos2(p.0, p.1), 7.0, Color32::from_rgb(0x2E, 0x7D, 0x32));
+        painter.text(pos2(p.0, p.1 - 14.0), egui::Align2::CENTER_BOTTOM, "起",
+                     egui::FontId::proportional(12.0), Color32::WHITE);
+    }
+    if let Some((lat, lon)) = route_to {
+        let p = proj.from_latlon(*lat, *lon);
+        painter.circle_filled(pos2(p.0, p.1), 7.0, Color32::from_rgb(0xD3, 0x2F, 0x2F));
+        painter.text(pos2(p.0, p.1 - 14.0), egui::Align2::CENTER_BOTTOM, "终",
+                     egui::FontId::proportional(12.0), Color32::WHITE);
+    }
+
+    // 定位点
+    if gps.fix_valid && gps.latitude != 0.0 {
+        let p = proj.from_latlon(gps.latitude, gps.longitude);
+        let c = Pos2::new(p.0, p.1);
+        painter.circle_filled(c, 7.0, style::BLUE);
+        painter.circle_stroke(c, 12.0, Stroke::new(2.0, Color32::WHITE));
+        // 航向箭头
+        let heading = gps.track_deg.to_radians();
+        let tip = Pos2::new(c.x + 18.0 * heading.sin() as f32, c.y - 18.0 * heading.cos() as f32);
+        painter.line_segment([c, tip], Stroke::new(2.5, style::ACCENT));
+    }
+
+    // 中心十字（未跟随时）
+    if !follow {
+        let c = rect.center();
+        painter.line_segment([pos2(c.x - 8.0, c.y), pos2(c.x + 8.0, c.y)], Stroke::new(1.0, Color32::GRAY));
+        painter.line_segment([pos2(c.x, c.y - 8.0), pos2(c.x, c.y + 8.0)], Stroke::new(1.0, Color32::GRAY));
+    }
+
+    // 测量模式提示
+    if let Some(m) = measure {
+        painter.text(rect.center(), egui::Align2::CENTER_TOP,
+                     format!("测量模式: {}（点击落点）", m),
+                     egui::FontId::proportional(14.0), style::ACCENT);
+    }
+
+    // 状态栏
+    let status = if !obf_objects.is_empty() {
+        format!("OBF · {} 要素 · {:.5}°N {:.5}°E · z{:.1}", obf_objects.len(), view_lat, view_lon, zoom)
+    } else {
+        format!("未加载地图 · {:.5}°N {:.5}°E · z{:.1} — 从菜单「加载 OBF 地图」", view_lat, view_lon, zoom)
+    };
+    painter.text(
+        pos2(rect.center().x, rect.bottom() - 20.0), egui::Align2::CENTER_CENTER,
+        status, egui::FontId::proportional(11.0), Color32::from_gray(100),
+    );
+}
+
+fn pos2(x: f32, y: f32) -> Pos2 { Pos2::new(x, y) }
+
+fn grid_step(zoom: f64) -> f64 {
+    if zoom >= 14.0 { 0.001 } else if zoom >= 11.0 { 0.01 } else if zoom >= 8.0 { 0.1 } else { 1.0 }
+}
+
+/// 导航顶栏：转向图标 / 距下一转向 / 路名 / 限速牌（对齐 nav-desktop nav_top）
+pub fn nav_top(ui: &mut egui::Ui, gps: &GpsInfo, settings: &crate::core::settings::Settings, ns: &crate::model::route::NavState) {
+    let units = Units::from_str(&settings.get(crate::core::settings::K_UNITS, "METRIC"));
+    let icon = if ns.index >= 0 { "→" } else { "◎" };
+    let dist = crate::core::units::format_distance(ns.dist_to_next, units);
+    style::card_frame(ui).show(ui, |ui| {
+        ui.horizontal(|ui| {
+            ui.label(egui::RichText::new(icon).size(32.0).color(style::NAV));
+            ui.vertical(|ui| {
+                ui.label(egui::RichText::new(&dist).size(20.0).strong());
+                ui.label(if ns.current_street.is_empty() { "沿路线行驶" } else { &ns.current_street });
+            });
+            ui.separator();
+            ui.vertical(|ui| {
+                ui.label(egui::RichText::new("然后").size(11.0).color(style::TEXT_MUTED));
+                ui.label(if ns.then_street.is_empty() { "—" } else { &ns.then_street });
+            });
+            ui.separator();
+            let limit = (ns.speed_limit * 3.6).round() as i32;
+            if limit > 0 {
+                ui.label(egui::RichText::new(&limit.to_string()).size(24.0).strong().color(style::RED));
+                ui.label("km/h");
+                if ns.over_speed { ui.label(egui::RichText::new("超速").size(11.0).color(style::RED)); }
+            } else {
+                ui.label(egui::RichText::new("无限速数据").size(11.0).color(style::TEXT_MUTED));
+            }
+        });
+    });
+}
+
+/// 导航底栏：四列信息 + hint（对齐 nav-desktop nav_bottom）
+pub fn nav_bottom(ui: &mut egui::Ui, gps: &GpsInfo, settings: &crate::core::settings::Settings, hint: &str,
+                  ns: &crate::model::route::NavState, route: &Option<crate::model::route::Route>) {
+    let units = Units::from_str(&settings.get(crate::core::settings::K_UNITS, "METRIC"));
+    // 到达时刻：本地时间 + ETA（std 无日期库，用 libc 风格秒数换算）
+    let arrive = if ns.eta_sec > 0.0 {
+        let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs()).unwrap_or(0) + ns.eta_sec as u64;
+        let local_sec = (secs + 8 * 3600) % 86400; // 简化：东八区
+        format!("{:02}:{:02}", local_sec / 3600, (local_sec % 3600) / 60)
+    } else { "—".into() };
+    style::card_frame(ui).show(ui, |ui| {
+        ui.columns(4, |cols| {
+            cols[0].label(format!("剩余\n{}", crate::core::units::format_distance(ns.dist_remaining, units)));
+            cols[1].label(format!("预计\n{} 分钟", (ns.eta_sec / 60.0).round() as i64));
+            cols[2].label(format!("到达\n{}", arrive));
+            cols[3].label(format!("速度\n{}", crate::core::units::format_speed(gps.speed_kmh / 3.6, units)));
+        });
+        let status = if ns.off_route { "⚠ 已偏航" } else if ns.arrived { "✓ 已到达" } else { hint };
+        ui.label(egui::RichText::new(status).size(11.0).color(if ns.off_route { style::RED } else { style::TEXT_MUTED }));
+        let _ = route;
+    });
+}
+
+/// GPS 信息卡片：经纬度 / 速度 / 高度 / 卫星
 pub fn info_panel(ui: &mut egui::Ui, gps: &GpsInfo, source_label: &str) {
     egui::Frame::group(ui.style()).show(ui, |ui| {
         ui.heading("GPS 状态");
         ui.label(format!("数据源: {}", source_label));
-
         let fix_text = match (gps.fix_valid, gps.fix_quality) {
-            (true, 1) => "✓ GPS 定位",
-            (true, 2) => "✓ DGPS",
-            (false, _) => "✗ 未定位",
-            (_, 0) => "✗ 无效",
-            _ => "? 未知",
+            (true, 1) => "✓ GPS 定位", (true, 2) => "✓ DGPS",
+            (false, _) => "✗ 未定位", (_, 0) => "✗ 无效", _ => "? 未知",
         };
         ui.label(fix_text);
-
         ui.separator();
-
         ui.columns(2, |cols| {
             cols[0].label(format!("纬度  {:.6}°", gps.latitude));
             cols[1].label(format!("经度  {:.6}°", gps.longitude));
@@ -36,116 +290,34 @@ pub fn info_panel(ui: &mut egui::Ui, gps: &GpsInfo, source_label: &str) {
 }
 
 fn fmt_time(t: &str) -> String {
-    // HHMMSS(.ss) -> HH:MM:SS
-    if t.len() >= 6 {
-        format!("{}:{}:{}", &t[0..2], &t[2..4], &t[4..6])
-    } else {
-        t.to_string()
-    }
+    if t.len() >= 6 { format!("{}:{}:{}", &t[0..2], &t[2..4], &t[4..6]) } else { t.to_string() }
 }
 
-/// 卫星天顶图: 极坐标, 中心=天顶, 边缘=地平线
-/// 颜色: SNR>30 绿, 15~30 黄, <15 灰
+/// 卫星天顶图：极坐标，中心=天顶，边缘=地平线
 pub fn skyplot_panel(ui: &mut egui::Ui, gps: &GpsInfo) {
     egui::Frame::group(ui.style()).show(ui, |ui| {
         ui.heading("卫星天顶图");
-
-        let size = egui::Vec2::new(220.0, 220.0);
+        let size = egui::Vec2::new(200.0, 200.0);
         let (resp, painter) = ui.allocate_painter(size, egui::Sense::hover());
         let rect = resp.rect;
         let center = rect.center();
         let radius = rect.width().min(rect.height()) / 2.0 - 8.0;
-
-        // 外圈 (地平线)
         painter.circle_stroke(center, radius, Stroke::new(1.0, Color32::GRAY));
-        // 内圈 45°
         painter.circle_stroke(center, radius * 0.5, Stroke::new(0.5, Color32::DARK_GRAY));
-        // 十字
-        painter.line_segment(
-            [
-                Pos2::new(center.x - radius, center.y),
-                Pos2::new(center.x + radius, center.y),
-            ],
-            Stroke::new(0.5, Color32::DARK_GRAY),
-        );
-        painter.line_segment(
-            [
-                Pos2::new(center.x, center.y - radius),
-                Pos2::new(center.x, center.y + radius),
-            ],
-            Stroke::new(0.5, Color32::DARK_GRAY),
-        );
-
-        // 方位标注 N/E/S/W
-        let n_anchor = Pos2::new(center.x, center.y - radius - 4.0);
-        painter.text(
-            n_anchor,
-            egui::Align2::CENTER_BOTTOM,
-            "N",
-            egui::FontId::proportional(11.0),
-            Color32::LIGHT_GRAY,
-        );
-
-        // 画每颗卫星
+        painter.line_segment([pos2(center.x - radius, center.y), pos2(center.x + radius, center.y)], Stroke::new(0.5, Color32::DARK_GRAY));
+        painter.line_segment([pos2(center.x, center.y - radius), pos2(center.x, center.y + radius)], Stroke::new(0.5, Color32::DARK_GRAY));
+        painter.text(pos2(center.x, center.y - radius - 4.0), egui::Align2::CENTER_BOTTOM, "N",
+                     egui::FontId::proportional(11.0), Color32::LIGHT_GRAY);
         for sat in &gps.sats {
-            // 仰角 0°=边缘, 90°=中心
             let r = radius * (1.0 - sat.elevation / 90.0);
-            // 方位角 0°=北(上), 90°=东(右)
             let rad = (sat.azimuth - 90.0).to_radians();
             let x = center.x + r * rad.cos();
             let y = center.y + r * rad.sin();
-
-            let color = if sat.snr >= 30.0 {
-                Color32::GREEN
-            } else if sat.snr >= 15.0 {
-                Color32::YELLOW
-            } else {
-                Color32::GRAY
-            };
-
-            painter.circle_filled(Pos2::new(x, y), 4.0, color);
-            painter.text(
-                Pos2::new(x + 6.0, y - 6.0),
-                egui::Align2::LEFT_BOTTOM,
-                format!("{}", sat.svid),
-                egui::FontId::proportional(10.0),
-                Color32::WHITE,
-            );
+            let color = if sat.snr >= 30.0 { Color32::GREEN } else if sat.snr >= 15.0 { Color32::YELLOW } else { Color32::GRAY };
+            painter.circle_filled(pos2(x, y), 4.0, color);
+            painter.text(pos2(x + 6.0, y - 6.0), egui::Align2::LEFT_BOTTOM, format!("{}", sat.svid),
+                         egui::FontId::proportional(10.0), Color32::WHITE);
         }
-
-        // 占位 rect (保持 layout)
         ui.allocate_rect(Rect::from_center_size(center, size), egui::Sense::hover());
-    });
-}
-
-/// 简易位置面板: 一个"地图"占位框, 之后接 PBF 渲染
-pub fn map_panel(ui: &mut egui::Ui, gps: &GpsInfo) {
-    egui::Frame::group(ui.style()).show(ui, |ui| {
-        ui.heading("地图 (待实现 PBF 渲染)");
-        let (resp, painter) = ui.allocate_painter(ui.available_size(), egui::Sense::hover());
-        let rect = resp.rect;
-        painter.rect_filled(rect, 0.0, Color32::from_gray(30));
-
-        if gps.fix_valid && gps.latitude != 0.0 {
-            // 画一个中心点作为定位位置 (暂时不用做坐标映射)
-            let c = rect.center();
-            painter.circle_filled(c, 6.0, Color32::LIGHT_BLUE);
-            painter.circle_stroke(c, 10.0, Stroke::new(1.5, Color32::LIGHT_BLUE));
-            painter.text(
-                c + egui::vec2(12.0, -12.0),
-                egui::Align2::LEFT_BOTTOM,
-                format!("{:.5}, {:.5}", gps.latitude, gps.longitude),
-                egui::FontId::proportional(12.0),
-                Color32::WHITE,
-            );
-        } else {
-            painter.text(
-                rect.center(),
-                egui::Align2::CENTER_CENTER,
-                "等待 GPS 定位...",
-                egui::FontId::proportional(14.0),
-                Color32::LIGHT_GRAY,
-            );
-        }
     });
 }

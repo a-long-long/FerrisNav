@@ -1,47 +1,170 @@
 # FerrisNav
 
-Rust 离线车载导航：PBF 地图 + NMEA GPS + A* 路由 + TTS 语音。
+Rust 离线车载导航：**直接读取 OsmAnd OBF 地图** + NMEA GPS + 路由 + TTS 语音。
+目标：用 Rust 重写 nav-desktop（OsmAnd 桌面版）的程序逻辑，同一套核心库既可在 PC 运行，也可复用到手机端。
 
-## 当前状态（2026-12-05）
+## 架构（2026-12-06 起）
+
+```
+src/
+  lib.rs            # 核心库（跨平台共用）：coords/core/gps/map/model/route/ui/voice
+  main.rs           # 桌面入口（额外提供 probe-obf 诊断子命令）
+  core/             # 对齐 nav-desktop core/：设置、单位、样式令牌
+  model/            # 对齐 nav-desktop model/：ChromeLayout、Proj、Route
+  map/
+    obf.rs          # ★ OBF 二进制读取器（自研，不依赖 Java 引擎）
+    obf_poi.rs      # OBF POI 索引（分类表/box 树/PoiData）
+    obf_routing.rs  # OBF 路由索引（规则表/空间树/RouteData）
+    render.rs       # 矢量渲染（encoding rules → 颜色/线宽）
+    tiles.rs        # 在线 XYZ 瓦片源 + 后台下载/缓存
+    terrain.rs      # Terrarium 高程 / Hillshade / 等高线
+    layers.rs       # egui 瓦片与地形渲染层
+  data/             # 收藏（OsmAnd GPX）/ GPX 轨迹解析与记录
+  ui/               # egui 界面：主菜单15段、对话框、浮层岛、右侧圆钮列、OsmAnd 字体
+  gps/              # NMEA 解析 + TCP/模拟数据源
+res/fonts/          # OsmAnd 官方字体：Roboto-Regular + DroidSansFallback（中文回退）
+```
+
+**数据格式**：与 nav-desktop 完全一致，用 OsmAnd `.obf`（不是 PBF）。OBF 是变体 protobuf
+（索引块 wire-type=6 + `readInt()` 长度），格式依据 `E:/Osmand/OsmAnd-resources/protos/OBF.proto`
+与官方 `BinaryMapIndexReader.java`。
+
+## 当前状态
 
 | 模块 | 状态 |
 |---|---|
-| GPS 解析（NMEA 0183） | ✅ 完成：GGA/RMC/GSA/GSV，校验位验证，7 个单元测试全绿 |
-| GPS 数据源 | ✅ 完成：TCP（跨平台 std::net）+ 内置模拟源（上海陆家嘴绕圈） |
-| UI | ✅ 骨架：egui 窗口，左侧天顶图 + GPS 信息卡，中央地图占位 |
-| PBF 地图 | ⬜ 空骨架，待做 |
-| 地图渲染 | ⬜ 空骨架，待做 |
-| A* 路由 | ⬜ 空骨架，待做 |
-| TTS 语音 | ⬜ 空骨架，待做 |
+| OBF 读取器 | ✅ 可用：文件头/OsmAndStructure、MapIndex、encoding rules（defaultId++）、MapRoot/Box 树、MapDataBlock、几何解码；legend.obf 实测读出 1362 要素，坐标正确 |
+| 矢量渲染 | ✅ 基础：按 encoding rule 映射颜色/线宽，绘制道路/建筑/水系多边形 + 网格 + 定位点 |
+| GPS | ✅ NMEA 0183（GGA/RMC/GSA/GSV）+ TCP + 模拟源（上海绕圈） |
+| UI | ✅ egui：全屏地图 + ChromeLayout 浮层岛 + 右侧8圆钮 + 15段主菜单 + 设置/路线参数/地图源等对话框 + 快捷键 |
+| 设置持久化 | ✅ `~/.navdesktop/settings.properties`，键名与 nav-desktop 一致（K_* 70+ 键） |
+| 跨平台 | ✅ 核心在 lib.rs；bluer 依赖隔离为 Linux-only；桌面 main 入口 |
+| OBF 路由索引 | ✅ 可用：`map/obf_routing.rs` 解析 OsmAndRoutingIndex（规则表/空间树/RouteData）；Routing_test_100 实测读出 975 路 |
+| A* 路由引擎 | ✅ 可用：`route/astar.rs` 基于共享坐标点建图、时间最优 A*；实测算出 209 点/11.8km/19min 路径 |
+| 路由 UI | ✅ 主菜单选起终点（地图点击拾取）、路线绘制（深蓝底+亮蓝线）、地图拖拽平移、开始/停止导航、反向路线 |
+| OBF POI 索引 | ✅ 可用：`map/obf_poi.rs` 解析 poiIndex（分类表/box 树/PoiData/textValues）；天津地图实测 72577 POI、46495 个有中文名 |
+| POI 搜索 UI | ✅ 搜索框实时联想 + Enter、9 个类别快搜按钮、结果列表点击定位、地图紫色标记；`FERRISNAV_SEARCH=酒店` 实测 87 结果 |
+| TTS 引擎 | ✅ `voice/tts.rs`：Windows PowerShell + System.Speech(SAPI) 常驻会话（失败回退单句进程），Linux/macOS 命令链（spd-say/espeak/pico2wave/festival），后台队列串行播放不重叠；`probe-tts`/`speak` 诊断命令可用 |
+| 播报逻辑 | ✅ `voice/router.rs`：分级转向（普通 800/350/120m、快速路 2000/1000/400/120m、70m"现在"）、限速/超速/告警/偏航/到达，冷却+去重；中文文案对齐 nav-desktop（修正"前方前方"瑕疵）；主菜单语音段 + 右栏开关 + 导航联动；12 个测试全绿 |
+| Navigator 进度 | ✅ `route/navigator.rs`：把定位点投影到路线，算沿路里程/距下一转向/剩余距离/ETA/偏航(45m)/到达(25m)/限速超速/前方告警优先级；导航中每 200ms 推进，播报用真实 distToTurn 精确触发分级；顶栏/底栏显示真实数据；`probe-nav` 验证进度序列与 800/350/120/70m 触发点；17 个测试全绿 |
+| 收藏 | ✅ `data/favorites.rs`：收藏点/分组/11色调色板、去重(同名+80m)、OsmAnd GPX 持久化（`~/.navdesktop/favorites.gpx`，wpt+points_groups）、导入导出；主菜单加收藏/列表(点击定位/删除)/导出；地图五角星标记(分组色, zoom≥15显名)；23 个测试全绿 |
+| GPX 轨迹 | ✅ `data/gpx.rs`：GPX 解析(trk/rte/wpt)+统计(距离/爬升/均速)、轨迹记录(5m/2s 采样+速度封顶)、轨迹 GPX 保存、路线三段式导出(trk/rte/wpt)；导入/清除/信息菜单、地图红线、沿轨迹导航、GPS 回调喂点；真实 OsmAnd favorites.gpx 实测 7 点正确 |
+| 地址索引 | ✅ `map/obf_address.rs`：解析 addressIndex（cities fixed32 块 → CityIndex → 街道/门牌 varint 块），城市/城镇/村庄/街道/门牌直接 UTF-8 名 + 24 zoom delta 坐标，名称搜索（精确/前缀/包含）+ 最近地址 + 门牌插值；天津地图实测 18030 条（14213 街道/437 门牌），中文名正确；搜索结果与 POI 并列显示、点击定位 |
+| 公交索引 | ✅ `map/obf_transport.rs`：解析 transportIndex（站点树 24 zoom delta 递归 + baseId、字符串表、线路负偏移关联、站点 delta 链），站名/线路搜索 + 附近站点 + 经过站点的线路；天津地图实测 9783 站点 / 947 线路（地铁/公交类型与中文名正确） |
+| 沿轨迹精确回放 | ✅ `gps/track.rs`：按 GPX `<time>` 二分定位航段、段内线性插值经纬度/高程/速度、航段真实方位角；无时间戳时按距离+点速度推进；200ms 输出 NMEA GGA/RMC 喂入现有定位链路，UI「沿轨迹精确回放定位」一键启动；修复原模拟源 `Route.cum` 全零导致导航进度钳死；`probe-track` 验证插值与 NMEA 往返 |
+| 空间索引优化 | ✅ 路网 `RoadGraph` 加 31 位均匀网格（2^16 ≈ 610m）逐环扩展最近节点查询 + 稀疏兜底，天津 73.5 万节点 1000 次查询 1.5ms（1.5µs/次）；POI 加名称 bigram / 类别 / 空间网格索引 + 全扫描回退，51 个测试全绿 |
+| 在线瓦片/地形 | ✅ `map/tiles.rs`+`terrain.rs`+`layers.rs`：6 个内置 XYZ 源、`{z}/{x}/{y}/{s}` 模板、4 线程后台下载 + 磁盘/内存缓存 + 父瓦片兜底；Web Mercator 与 `Proj` 对齐（非整数 zoom 回归测试）；Terrarium 高程解码、Horn 1981 阴影（平坦透明）、marching squares 等高线（几何缓存避免每帧重算）；主菜单图层/地形段切换源与强度；`probe-tiles` 实测 Esri 可用、Carto 需 API Key；32 个测试全绿 |
+| nameIndex 后缀词典 | ✅ `map/obf_nameindex.rs`：解析 IndexedStringTable（key/val 走 OBF readInt 大端、父 key 作前缀）+ 后缀 delta 字典（U+E100 公共前缀 / U+E000 转义）+ atom 位集（偶数为词典索引、奇数为数字），还原名称并过滤 `altnamecommon*` 标记、按名称+类型去重；天津地图实测还原 48133 个名称、`probe-address` 搜索「天津」命中天津大道/天津出口加工区等 |
+| 跨分块公交线 | ✅ `map/obf_transport.rs`：解析 `incompleteRoutes` 的 routeRef / missingStops / 字符串表编号，提供 `search_incomplete`；天津单文件地图实测 0 条（符合预期），单元测试覆盖解析 |
+| 移动端入口 | ✅ `src/mobile.rs` C ABI（`mobile/mobile.h`）：`fnav_init/load_obf/plan/tick/state_json/poll_voice/free`，无 GUI、无平台 TTS，播报走文本队列交宿主；`Cargo.toml` 产出 rlib/cdylib/staticlib，`mobile/android-jni.c` 为 Android JNI 桥接示例；本机 `cargo build` 三类库产物均已生成，6 个 FFI 测试通过；目标平台真机未编译（本机无 NDK/iOS SDK） |
 
-## 明天（Windows 机器）从这里继续
+## 运行
 
-推荐第一步：**PBF 最小环**
+```powershell
+# 启动（可选自动加载 OBF）
+$env:FERRISNAV_OBF = "E:/Osmand/map_data/China_beijing_asia_2.obf"
+cargo run
 
-1. `cargo add osmpbf`
-2. 在 [src/map/pbf.rs](src/map/pbf.rs) 里读出所有 `highway=*` way
-3. 在 [src/map/render.rs](src/map/render.rs) 实现简单墨卡托投影（lat/lon → 屏幕 px）
-4. 在 [src/ui/panels.rs](src/ui/panels.rs) 的 `map_panel` 里把路画出来
+# 诊断 OBF 解析（打印索引/规则/几何）
+cargo run -- probe-obf "E:/Osmand/nav-desktop/build/selfcheck-obf/legend.obf"
 
-跑通标准：加载一个上海 PBF 文件，屏幕上能看到路。
+# 诊断路由索引（规则表/道路/限速）
+cargo run -- probe-route "E:/Osmand/nav-desktop/conf/res/test-resources/routing/Routing_test_100_private_delivery.obf"
+
+# A* 冒烟测试（首末路网点算路）
+cargo run -- test-astar "E:/Osmand/nav-desktop/conf/res/test-resources/routing/Routing_test_100_private_delivery.obf"
+
+# 诊断 POI 索引（分类/POI/名称，可带关键词过滤）
+cargo run -- probe-poi "E:/Osmand/nav-desktop/build/navdesktop-win/map_data/China_tianjin_asia_2.obf" 酒店
+
+# 诊断 TTS 后端与播报文案 / 直接播报一句
+cargo run -- probe-tts
+cargo run -- speak "前方300米右转"
+
+# 诊断导航进度（沿路线推进的里程/距转向/ETA/偏航 + 分级播报触发点）
+cargo run -- probe-nav
+
+# 诊断 GPX/收藏解析（真实 OsmAnd favorites.gpx）
+cargo run -- probe-data "E:/Osmand/nav-desktop/build/favprobe/favorites.gpx"
+
+# 诊断在线瓦片/地形（扫描 6 个内置源可用性 + Terrarium 解码 + 后台下载落盘）
+cargo run -- probe-tiles
+
+# 诊断沿轨迹插值定位（时间轴/经纬度/高程/航向/速度 + NMEA 往返）
+cargo run -- probe-track path/to/track.gpx
+
+# 诊断地址索引（城市/街道/门牌 + 关键词搜索）
+cargo run -- probe-address "E:/Osmand/nav-desktop/build/navdesktop-win/map_data/China_tianjin_asia_2.obf" 天津
+
+# 诊断公交索引（站点/线路 + 名称搜索）
+cargo run -- probe-transport "E:/Osmand/nav-desktop/build/navdesktop-win/map_data/China_tianjin_asia_2.obf" 地铁
+```
+
+主菜单 →「定位来源」→ 加载地图目录 → 输入 .obf 路径也可加载。
+
+## 与 nav-desktop 的映射关系
+
+| nav-desktop (Java) | FerrisNav (Rust) |
+|---|---|
+| BinaryMapIndexReader（官方 jar） | `map/obf.rs`（自研解析器） |
+| Settings.java | `core/settings.rs`（同键名） |
+| ChromeLayout.java | `model/chrome.rs`（纯函数布局） |
+| Proj.java | `model/proj.rs`（31级墨卡托） |
+| MainMenuFx.java（15段） | `ui/menu.rs` |
+| *DialogFx.java | `ui/dialogs.rs` |
+| MapView/LegacyBasemap | `ui/panels.rs::map_canvas` + `map/render.rs` |
+| Tiles.java / Terrain*.java / TileLayer.java | `map/tiles.rs` + `map/terrain.rs` + `map/layers.rs` |
+| AddressIndexReader / TransportIndexReader / BinaryMapAddressReaderAdapter | `map/obf_address.rs` + `map/obf_transport.rs` |
+| LocationProvider/Nmea / 轨迹回放 | `gps/` + `gps/track.rs` |
+| 移动端 JNI / AppDelegate 桥接 | `src/mobile.rs` + `mobile/android-jni.c` + `mobile/mobile.h` |
 
 ## 关键决策（不要反悔）
 
-- **UI 框架选 egui/eframe**：暂不换 Slint/Tauri。理由：地图渲染的瓶颈不在框架，先画出来再说
-- **跨平台优先**：TCP 数据源用 std::net，不引入 tokio 阻塞核心路径
-- **蓝牙 SPP（bluer）延后**：Linux-only，等核心链路通了再单独模块 `#[cfg(target_os = "linux")]` 隔离
-- **不抄 skedaddle 的 C 渲染栈**：只参考它的"钉死结论"（路名候选缓冲量级、Wayland alpha 坑等），代码全 Rust 重写
+- **数据用 OBF，不用 PBF**：与 OsmAnd 生态兼容，用户可直接用下载好的 `.obf`
+- **不依赖 Java 引擎**：OBF 解析用纯 Rust 重写（GPL 引擎 jar 只作格式参考）
+- **核心库跨平台**：业务逻辑在 lib.rs，桌面/手机入口各自薄封装
+- **蓝牙 SPP**：Linux-only（`bluer` 目标依赖隔离），Windows 走串口/system 定位
+- **UI 框架 egui**：暂不换；地图渲染瓶颈不在框架
 
-## 已知问题
+## 已知问题 / 下一步
 
-- UI 当前是"开发期布局"（左侧信息栏占 260px），**不是**车载产品布局。后续要改成地图全屏 + bottom sheet 转向卡片
-- 中文显示依赖 egui 默认字体，可能方块，需要时塞 .ttf
-- `Cargo.toml` 里 `bluer`/`crossbeam-channel`/`egui_plot` 暂时没用到（预留），编译会有 warning
+1. OBF 已解析 mapIndex/poiIndex/routingIndex/addressIndex/transportIndex；addressIndex 的 nameIndex 后缀词典已实现并还原中文名；POI 的 nameIndex 未接（POI 名称仍走直接字段 + textValues 兜底，实测可用）
+2. encoding rules 的 minZoom/type 标志未完全利用，样式选择是简化版
+3. stringTable 名称回填对部分对象未生效（显示索引数字）
+4. fit-bounds 用全部要素（含异常点），个别地图 zoom 偏低
+5. 路由/语音/Navigator/收藏/GPX/在线瓦片地形/地址/公交/沿轨迹精确回放均已通；无 GPS 时沿路线模拟推进（便于验证分级播报），有 GPS 时用真实定位投影，有 GPX 轨迹时用「沿轨迹精确回放定位」（按 time 插值 + 真实方位角）；在线源实测仅 Esri 影像可用（Carto 需 API Key，OSM/topo/cycle 在本网络不可达），地形阴影在平原按设计保持透明
+6. POI 名称通过 name 字段 + textValues 兜底（POI 的 nameIndex 后缀词典未接，部分纯 nameIndex 名称的 POI 会无名）；subtypesTable 未解析，标签显示为 text_N
+7. nearest_node / POI 搜索已加空间索引（网格 + bigram/类别，含全扫描回退）；incompleteRoutes（跨分块公交线）已解析但仅单文件内展示（未跨多 OBF 合并）；手机端 C ABI + JNI 骨架已就绪，Android/iOS 真机编译需相应 SDK（本机未验证）
+8. ~~egui 默认字体不含中文字形~~ 已修复：使用 OsmAnd 官方 Roboto + DroidSansFallback（`res/fonts/`，随包分发）；少数特殊符号（◎➤☰）字体不含显示为 `?`，可后续换 ASCII/中文
 
 ## 构建
 
 ```
 cargo build
 cargo test
-cargo run
 ```
+
+### 移动端入口（Android / iOS）
+
+`src/mobile.rs` 提供无 GUI、无平台 TTS 的 C ABI 状态机（`mobile/mobile.h`）：`fnav_init` / `fnav_load_obf` / `fnav_plan` / `fnav_tick` / `fnav_state_json` / `fnav_poll_voice` / `fnav_free`。所有 `fnav_*` 返回的字符串必须由宿主调用 `fnav_free` 释放。播报不直接发声，而是进入文本队列，由宿主系统 TTS 播放。核心业务（OBF 索引、A*、Navigator、播报文案）与桌面端完全共用。
+
+Android（cargo-ndk）：
+
+```
+cargo install cargo-ndk
+rustup target add aarch64-linux-android armv7-linux-androideabi
+cargo ndk -t arm64-v8a -o mobile/android/jniLibs build --release
+```
+
+`mobile/android-jni.c` 是 JNI 桥接示例（Java 类 `com.ferrisnav.MobileEngine`，方法签名见文件），与 `libferrisnav.so` 一起打包到 `jniLibs/<abi>/`。
+
+iOS（Xcode）：
+
+```
+rustup target add aarch64-apple-ios
+cargo build --release --target aarch64-apple-ios
+```
+
+把 `target/aarch64-apple-ios/release/libferrisnav.a` 加入 Xcode 工程，在 Bridging Header 中 `#include "mobile/mobile.h"` 即可从 Swift 调用；用 0.2 秒定时器喂 `fnav_tick` 并读 `fnav_state_json` / `fnav_poll_voice`。
+
+当前环境未安装 Android NDK / iOS SDK，目标平台产物未做真机编译；C ABI 层已在本机 `cargo test` 下通过 6 个单元测试。

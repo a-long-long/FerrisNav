@@ -2,6 +2,9 @@
 // 参考 OsmAnd 的布局 + skedaddle 的设置菜单
 
 pub mod app;
+pub mod dialogs;
+pub mod fonts;
+pub mod menu;
 pub mod panels;
 
 pub use app::App;

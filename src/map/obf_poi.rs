@@ -1,0 +1,477 @@
+// OBF POI 索引解析器：对齐官方 BinaryMapPoiReaderAdapter.java
+// 读取 OsmAndPoiIndex（顶层 field 8）→ 分类表 + 空间 box 树 + POI 点（名称/类别/坐标）
+//
+// 关键坑：
+//   1. 长度编码混用：顶层 field 2/4/5/6/9、box 的 subBoxes/shiftToData 用 obf_len()；
+//      categoriesTable、Atom 内部字段用标准 varint 长度
+//   2. shiftToData 基准是 POI index 消息体起点，不是文件起点
+//   3. 类别 id = (subcatId << 7) | catId，均为 0 基
+//   4. Atom 坐标 = (sint32 delta + boxTile << (24 - zoom)) << 7（升到 31 级）
+
+use crate::map::obf::{Cursor, ObfFile, WT_FIXED32_LEN};
+use crate::model::proj::{lat_to_y31, lon_to_x31, x31_to_lon, y31_to_lat};
+use std::collections::{HashMap, HashSet};
+
+const BASE_POI_ZOOM: i32 = 24;
+const SHIFT_BITS_CATEGORY: u32 = 7;
+/// POI 空间网格边长：2^14 个 31 位单位 ≈ 305m（赤道）
+const POI_GRID_SHIFT: i32 = 14;
+
+/// 一个 POI 点
+#[derive(Clone, Debug)]
+pub struct Poi {
+    pub id: u64,
+    pub lat: f64,
+    pub lon: f64,
+    pub name: String,
+    pub name_en: String,
+    pub category: String,    // tag key，如 "amenity"
+    pub subcategory: String, // tag value，如 "fuel"
+    pub tags: Vec<(String, String)>,
+}
+
+impl Poi {
+    pub fn display_name(&self) -> &str {
+        if !self.name.is_empty() { &self.name }
+        else if !self.name_en.is_empty() { &self.name_en }
+        else { "" }
+    }
+    pub fn kind(&self) -> String {
+        if self.category.is_empty() { "其他".into() } else { self.subcategory.clone() }
+    }
+}
+
+/// 分类表项
+#[derive(Clone, Debug)]
+pub struct PoiCategory {
+    pub tag: String,
+    pub subcategories: Vec<String>,
+}
+
+/// POI 索引（一个 .obf 内可有多个 OsmAndPoiIndex region）
+#[derive(Clone, Debug, Default)]
+pub struct PoiIndex {
+    pub name: String,
+    pub categories: Vec<PoiCategory>,
+    pub pois: Vec<Poi>,
+    // 派生索引（由 build_indexes 构建，read_poi_index 自动调用）
+    name_bigrams: HashMap<String, Vec<usize>>,
+    subcat_index: HashMap<String, Vec<usize>>,
+    grid: HashMap<(i32, i32), Vec<usize>>,
+}
+
+impl PoiIndex {
+    /// 构建名称 bigram / 类别 / 空间网格索引（解析完成后调用一次）
+    pub fn build_indexes(&mut self) {
+        self.name_bigrams.clear();
+        self.subcat_index.clear();
+        self.grid.clear();
+        for (i, p) in self.pois.iter().enumerate() {
+            for t in bigrams(p.display_name()) {
+                self.name_bigrams.entry(t).or_default().push(i);
+            }
+            for t in bigrams(&p.name_en) {
+                self.name_bigrams.entry(t).or_default().push(i);
+            }
+            if !p.subcategory.is_empty() {
+                self.subcat_index.entry(p.subcategory.to_lowercase()).or_default().push(i);
+            }
+            if !p.category.is_empty() {
+                self.subcat_index.entry(p.category.to_lowercase()).or_default().push(i);
+            }
+            let x31 = lon_to_x31(p.lon) as i32;
+            let y31 = lat_to_y31(p.lat) as i32;
+            self.grid.entry((x31 >> POI_GRID_SHIFT, y31 >> POI_GRID_SHIFT)).or_default().push(i);
+        }
+    }
+
+    /// 按名称模糊搜索（对齐 nav-desktop MapPoi.pickName + 中文关键词）
+    pub fn search_by_name(&self, query: &str, limit: usize) -> Vec<&Poi> {
+        let q = query.trim().to_lowercase();
+        if q.is_empty() { return Vec::new(); }
+        let mut cand: HashSet<usize> = HashSet::new();
+        for t in bigrams(&q) {
+            if let Some(v) = self.name_bigrams.get(&t) { cand.extend(v.iter().copied()); }
+        }
+        // 索引未命中（未建索引 / 单字查询）时回退全扫描，保证不漏
+        let mut idxs: Vec<usize> = if cand.is_empty() {
+            (0..self.pois.len()).collect()
+        } else {
+            cand.into_iter().collect()
+        };
+        idxs.sort_unstable();
+        let mut out: Vec<&Poi> = idxs.into_iter().filter_map(|i| self.pois.get(i)).filter(|p| {
+            p.display_name().to_lowercase().contains(&q)
+                || p.name_en.to_lowercase().contains(&q)
+                || p.subcategory.to_lowercase().contains(&q)
+        }).collect();
+        // 精确前缀优先
+        out.sort_by_key(|p| {
+            let n = p.display_name().to_lowercase();
+            if n.starts_with(&q) { 0 } else if n.contains(&q) { 1 } else { 2 }
+        });
+        out.truncate(limit);
+        out
+    }
+
+    /// 按中文关键词→类别搜索（对齐 PoiCategories.java 的词表）
+    pub fn search_by_category(&self, keyword: &str, limit: usize) -> Vec<&Poi> {
+        let tags = category_tags(keyword);
+        if tags.is_empty() { return Vec::new(); }
+        let mut cand: HashSet<usize> = HashSet::new();
+        for (t, v) in &tags {
+            if !v.is_empty() {
+                if let Some(v2) = self.subcat_index.get(&v.to_lowercase()) { cand.extend(v2.iter().copied()); }
+            }
+            if !t.is_empty() {
+                if let Some(v2) = self.subcat_index.get(&t.to_lowercase()) { cand.extend(v2.iter().copied()); }
+            }
+        }
+        if cand.is_empty() {
+            return self.pois.iter().filter(|p| category_match(p, &tags)).take(limit).collect();
+        }
+        let mut idxs: Vec<usize> = cand.into_iter().collect();
+        idxs.sort_unstable();
+        idxs.into_iter().filter_map(|i| self.pois.get(i))
+            .filter(|p| category_match(p, &tags)).take(limit).collect()
+    }
+
+    /// 视口内搜索（空间网格加速）
+    pub fn search_in_view(&self, min_lat: f64, max_lat: f64, min_lon: f64, max_lon: f64, limit: usize) -> Vec<&Poi> {
+        let (x0, x1) = (lon_to_x31(min_lon) as i32, lon_to_x31(max_lon) as i32);
+        // y31 随纬度增大而减小
+        let (y0, y1) = (lat_to_y31(max_lat) as i32, lat_to_y31(min_lat) as i32);
+        let (gx0, gx1) = (x0 >> POI_GRID_SHIFT, x1 >> POI_GRID_SHIFT);
+        let (gy0, gy1) = (y0 >> POI_GRID_SHIFT, y1 >> POI_GRID_SHIFT);
+        let mut cand = Vec::new();
+        for gx in gx0..=gx1 {
+            for gy in gy0..=gy1 {
+                if let Some(v) = self.grid.get(&(gx, gy)) { cand.extend(v.iter().copied()); }
+            }
+        }
+        cand.sort_unstable();
+        cand.into_iter().filter_map(|i| self.pois.get(i))
+            .filter(|p| p.lat >= min_lat && p.lat <= max_lat && p.lon >= min_lon && p.lon <= max_lon)
+            .take(limit).collect()
+    }
+}
+
+/// 相邻字符二元组索引键（中文/英文通用；单字符退化为自身）
+fn bigrams(s: &str) -> Vec<String> {
+    let chars: Vec<char> = s.trim().to_lowercase().chars().collect();
+    if chars.is_empty() { return Vec::new(); }
+    if chars.len() == 1 { return vec![chars[0].to_string()]; }
+    (0..chars.len() - 1).map(|i| format!("{}{}", chars[i], chars[i + 1])).collect()
+}
+
+fn category_match(p: &Poi, tags: &[(&str, &str)]) -> bool {
+    tags.iter().any(|(t, v)| {
+        (t.is_empty() || p.category == *t) && (v.is_empty() || p.subcategory.contains(v))
+    })
+}
+
+/// 中文关键词 → (tag, subcategory 片段)，对齐 nav-desktop PoiCategories.java
+pub fn category_tags(kw: &str) -> Vec<(&'static str, &'static str)> {
+    match kw {
+        "加油" | "加油站" => vec![("amenity", "fuel")],
+        "停车" | "停车场" => vec![("amenity", "parking")],
+        "餐饮" | "餐厅" | "吃饭" => vec![("amenity", "restaurant"), ("amenity", "cafe"), ("amenity", "fast_food")],
+        "酒店" | "宾馆" => vec![("tourism", "hotel")],
+        "医院" => vec![("amenity", "hospital"), ("amenity", "doctors")],
+        "银行" | "ATM" => vec![("amenity", "bank"), ("amenity", "atm")],
+        "学校" => vec![("amenity", "school"), ("amenity", "kindergarten")],
+        "公园" => vec![("leisure", "park")],
+        "充电" => vec![("amenity", "charging_station")],
+        "厕所" | "公厕" => vec![("amenity", "toilets")],
+        "超市" => vec![("shop", "supermarket")],
+        "景点" | "旅游" => vec![("tourism", "")],
+        _ => vec![],
+    }
+}
+
+/// 解析整个文件的 POI 索引。bbox 为 31 级坐标 (left,right,top,bottom)，None 表示全部。
+pub fn read_poi_index(file: &ObfFile, bbox: Option<(i32, i32, i32, i32)>) -> Result<PoiIndex, String> {
+    let buf = file.raw();
+    let mut c = Cursor::new(buf);
+    let mut out = PoiIndex::default();
+    while let Some((field, wire)) = c.tag() {
+        if field == 0 { break; }
+        if field == 8 {
+            let len = c.obf_len().ok_or("poiIndex 长度错误")?;
+            let block = c.take(len).ok_or("poiIndex 越界")?;
+            parse_poi_region(block, bbox, &mut out)?;
+        } else {
+            c.skip(wire).ok_or("跳过 OBF 顶层字段失败")?;
+        }
+    }
+    out.build_indexes();
+    Ok(out)
+}
+
+fn parse_poi_region(buf: &[u8], bbox: Option<(i32, i32, i32, i32)>, out: &mut PoiIndex) -> Result<(), String> {
+    let mut c = Cursor::new(buf);
+    let mut categories: Vec<PoiCategory> = Vec::new();
+    while let Some((field, wire)) = c.tag() {
+        match field {
+            1 if wire == 2 => { out.name = c.str().unwrap_or_default(); }
+            2 if wire == WT_FIXED32_LEN => { // boundaries
+                let n = c.obf_len().ok_or("boundaries 长度错误")?;
+                c.take(n).ok_or("boundaries 越界")?;
+            }
+            3 if wire == 2 => {
+                // categoriesTable: repeated OsmAndCategoryTable，标准 varint 长度
+                let n = c.varint().ok_or("category 长度错误")? as usize;
+                let s = c.take(n).ok_or("category 越界")?;
+                if let Some(cat) = parse_category(s) { categories.push(cat); }
+            }
+            4 if wire == WT_FIXED32_LEN => { // nameIndex（按名搜索），首版跳过
+                let n = c.obf_len().ok_or("nameIndex 长度错误")?;
+                c.take(n).ok_or("nameIndex 越界")?;
+            }
+            5 if wire == WT_FIXED32_LEN => { // subtypesTable，首版跳过
+                let n = c.obf_len().ok_or("subtypesTable 长度错误")?;
+                c.take(n).ok_or("subtypesTable 越界")?;
+            }
+            6 if wire == WT_FIXED32_LEN => {
+                // boxes 空间树：offset 是相对 poiIndex 消息体起点
+                let n = c.obf_len().ok_or("box 长度错误")?;
+                let abs = c.pos;
+                let s = c.take(n).ok_or("box 越界")?;
+                parse_poi_box_tree(s, buf, abs, 0, 0, 0, bbox, &categories, out)?;
+            }
+            9 if wire == WT_FIXED32_LEN => {
+                // poiData 数据块（有些文件直接平铺在这里）
+                let n = c.obf_len().ok_or("poiData 长度错误")?;
+                let s = c.take(n).ok_or("poiData 越界")?;
+                parse_poi_box_data(s, &categories, out)?;
+            }
+            _ => { c.skip(wire).ok_or("poiIndex 字段错误")?; }
+        }
+    }
+    out.categories = categories;
+    Ok(())
+}
+
+fn parse_category(buf: &[u8]) -> Option<PoiCategory> {
+    let mut c = Cursor::new(buf);
+    let mut tag = String::new();
+    let mut subs = Vec::new();
+    while let Some((f, w)) = c.tag() {
+        match f {
+            1 if w == 2 => tag = c.str()?,
+            3 if w == 2 => subs.push(c.str()?),
+            _ => c.skip(w)?,
+        }
+    }
+    Some(PoiCategory { tag, subcategories: subs })
+}
+
+/// 递归遍历 PoiBox 树；shiftToData 相对 poiIndex 消息体起点
+#[allow(clippy::too_many_arguments)]
+fn parse_poi_box_tree(
+    buf: &[u8], full: &[u8], box_abs: usize,
+    pzoom: i32, px: i32, py: i32,
+    bbox: Option<(i32, i32, i32, i32)>,
+    categories: &[PoiCategory], out: &mut PoiIndex,
+) -> Result<(), String> {
+    let mut c = Cursor::new(buf);
+    let mut zoom = pzoom;
+    let mut x = px;
+    let mut y = py;
+    let mut shift: Option<usize> = None;
+    let mut children: Vec<(usize, usize)> = Vec::new();
+    while let Some((field, wire)) = c.tag() {
+        match field {
+            1 if wire == 0 => zoom = zoom.wrapping_add(c.int32().ok_or("zoom 错误")?),
+            2 if wire == 0 => {
+                let dx = c.sint32().ok_or("left 错误")?;
+                x = dx.wrapping_add(px << (zoom - pzoom).max(0).min(31));
+            }
+            3 if wire == 0 => {
+                let dy = c.sint32().ok_or("top 错误")?;
+                y = dy.wrapping_add(py << (zoom - pzoom).max(0).min(31));
+            }
+            4 if wire == WT_FIXED32_LEN => { // categories 剪枝，跳过
+                let n = c.obf_len().ok_or("box categories 长度错误")?;
+                c.take(n).ok_or("box categories 越界")?;
+            }
+            8 if wire == WT_FIXED32_LEN => { // tagGroups，跳过
+                let n = c.obf_len().ok_or("tagGroups 长度错误")?;
+                c.take(n).ok_or("tagGroups 越界")?;
+            }
+            10 if wire == WT_FIXED32_LEN => {
+                let n = c.obf_len().ok_or("subBox 长度错误")?;
+                let rel = c.pos;
+                c.take(n).ok_or("subBox 越界")?;
+                children.push((rel, n));
+            }
+            14 if wire == WT_FIXED32_LEN => shift = c.obf_len(),
+            _ => { c.skip(wire).ok_or("box 字段错误")?; }
+        }
+    }
+
+    // bbox 剪枝：box 是一个 tile @ zoom（31 级范围 [x<<(31-zoom), (x+1)<<(31-zoom)) ）
+    if let Some((ql, qr, qt, qb)) = bbox {
+        let sh = (31 - zoom).clamp(0, 31);
+        let l = x.wrapping_shl(sh as u32);
+        let r = (x + 1).wrapping_shl(sh as u32).wrapping_sub(1);
+        let t = y.wrapping_shl(sh as u32);
+        let b = (y + 1).wrapping_shl(sh as u32).wrapping_sub(1);
+        if r < ql || l > qr || b < qt || t > qb { return Ok(()); }
+    }
+
+    if let Some(s) = shift {
+        let off = box_abs + s; // Java: offset + indexOffset（poiIndex 消息体起点）
+        if off < full.len() {
+            let mut outer = Cursor::new(&full[off..]);
+            if let Some(block) = outer.varint().and_then(|n| outer.take(n as usize)) {
+                // 数据块自带 zoom/x/y（绝对 tile @ zoom）——以块内为准
+                parse_poi_box_data(block, categories, out)?;
+            }
+        }
+    }
+    for (rel, n) in children {
+        if rel + n <= buf.len() {
+            parse_poi_box_tree(&buf[rel..rel + n], full, box_abs + rel, zoom, x, y, bbox, categories, out)?;
+        }
+    }
+    Ok(())
+}
+
+fn parse_poi_box_data(
+    buf: &[u8], categories: &[PoiCategory], out: &mut PoiIndex,
+) -> Result<(), String> {
+    let mut c = Cursor::new(buf);
+    let mut box_x = 0i32; let mut box_y = 0i32; let mut box_zoom = 24i32;
+    while let Some((field, wire)) = c.tag() {
+        match field {
+            1 if wire == 0 => box_zoom = c.int32().ok_or("zoom 错误")?,
+            2 if wire == 0 => box_x = c.int32().ok_or("x 错误")?,
+            3 if wire == 0 => box_y = c.int32().ok_or("y 错误")?,
+            5 if wire == 2 => {
+                let n = c.varint().ok_or("atom 长度错误")? as usize;
+                let s = c.take(n).ok_or("atom 越界")?;
+                if let Some(poi) = parse_poi_atom(s, box_x, box_y, box_zoom, categories) {
+                    out.pois.push(poi);
+                }
+            }
+            _ => { c.skip(wire).ok_or("poiData 字段错误")?; }
+        }
+    }
+    Ok(())
+}
+
+fn parse_poi_atom(
+    buf: &[u8], box_x: i32, box_y: i32, box_zoom: i32,
+    categories: &[PoiCategory],
+) -> Option<Poi> {
+    let mut c = Cursor::new(buf);
+    let mut dx = 0i32; let mut dy = 0i32;
+    let mut cat_id = 0u32;
+    let mut name = String::new(); let mut name_en = String::new();
+    let mut id = 0u64;
+    let mut text_values: Vec<String> = Vec::new();
+    while let Some((field, wire)) = c.tag() {
+        match field {
+            2 if wire == 0 => dx = c.sint32()?,
+            3 if wire == 0 => dy = c.sint32()?,
+            4 if wire == 0 => cat_id = c.varint()? as u32,
+            6 => name = c.str()?,
+            7 => name_en = c.str()?,
+            8 if wire == 0 => id = c.varint()?,
+            15 if wire == 2 => text_values.push(c.str()?), // textValues：含中文名称/地址等
+            _ => { c.skip(wire)?; }
+        }
+    }
+    // 坐标解码：(delta + boxTile << (24 - zoom)) << 7
+    let shift = (BASE_POI_ZOOM - box_zoom).clamp(0, 31);
+    let x31 = dx.wrapping_add(box_x.wrapping_shl(shift as u32)).wrapping_shl(7);
+    let y31 = dy.wrapping_add(box_y.wrapping_shl(shift as u32)).wrapping_shl(7);
+    // 类别解码
+    let cat = (cat_id & ((1 << SHIFT_BITS_CATEGORY) - 1)) as usize;
+    let sub = (cat_id >> SHIFT_BITS_CATEGORY) as usize;
+    let category = categories.get(cat).map(|c| c.tag.clone()).unwrap_or_default();
+    let subcategory = categories.get(cat).and_then(|c| c.subcategories.get(sub)).cloned().unwrap_or_default();
+    // textValues 里第一条非空中文串常是 POI 名称（如"中国建设银行(支行)"），作为 name 兜底
+    if name.is_empty() {
+        if let Some(tv) = text_values.iter().find(|s| !s.is_empty() && s.chars().count() <= 40) {
+            name = tv.clone();
+        }
+    }
+    let tags = text_values.into_iter().enumerate()
+        .map(|(i, v)| (format!("text_{}", i), v)).collect();
+    Some(Poi {
+        id,
+        lat: y31_to_lat(y31 as f64),
+        lon: x31_to_lon(x31 as f64),
+        name, name_en, category, subcategory, tags,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn poi(id: u64, name: &str, cat: &str, sub: &str, lat: f64, lon: f64) -> Poi {
+        Poi {
+            id, lat, lon, name: name.into(), name_en: String::new(),
+            category: cat.into(), subcategory: sub.into(), tags: Vec::new(),
+        }
+    }
+
+    fn fixture() -> PoiIndex {
+        let mut idx = PoiIndex::default();
+        idx.pois = vec![
+            poi(1, "中国工商银行", "amenity", "bank", 39.00, 117.00),
+            poi(2, "工商银行支行", "amenity", "bank", 39.01, 117.01),
+            poi(3, "中国石油加油站", "amenity", "fuel", 39.10, 117.10),
+            poi(4, "麦当劳", "amenity", "restaurant", 39.20, 117.20),
+        ];
+        idx.build_indexes();
+        idx
+    }
+
+    #[test]
+    fn name_index_matches_bruteforce() {
+        let idx = fixture();
+        for q in ["工商", "银行", "加油", "麦当劳", "不存在的店", "工"] {
+            let mut expected: Vec<u64> = idx.pois.iter()
+                .filter(|p| p.display_name().to_lowercase().contains(&q.to_lowercase())
+                    || p.name_en.to_lowercase().contains(&q.to_lowercase())
+                    || p.subcategory.to_lowercase().contains(&q.to_lowercase()))
+                .map(|p| p.id).collect();
+            let mut actual: Vec<u64> = idx.search_by_name(q, 10).iter().map(|p| p.id).collect();
+            expected.sort_unstable();
+            actual.sort_unstable();
+            assert_eq!(actual, expected, "查询 {:?}", q);
+        }
+    }
+
+    #[test]
+    fn category_index_matches_bruteforce() {
+        let idx = fixture();
+        let a: Vec<u64> = idx.search_by_category("银行", 10).iter().map(|p| p.id).collect();
+        assert_eq!(a, vec![1, 2]);
+        let b: Vec<u64> = idx.search_by_category("加油", 10).iter().map(|p| p.id).collect();
+        assert_eq!(b, vec![3]);
+    }
+
+    #[test]
+    fn viewport_uses_grid_without_missing() {
+        let idx = fixture();
+        let a: Vec<u64> = idx.search_in_view(38.9, 39.05, 116.9, 117.05, 10)
+            .iter().map(|p| p.id).collect();
+        assert_eq!(a, vec![1, 2]);
+        let b = idx.search_in_view(39.0, 39.0, 117.0, 117.0, 10);
+        assert_eq!(b.len(), 1);
+        assert_eq!(b[0].id, 1);
+    }
+
+    #[test]
+    fn bigrams_edge_cases() {
+        assert!(bigrams("").is_empty());
+        assert_eq!(bigrams("A"), vec!["a"]);
+        assert_eq!(bigrams("AB"), vec!["ab"]);
+        assert_eq!(bigrams("ABC"), vec!["ab", "bc"]);
+    }
+}

@@ -1,0 +1,185 @@
+// 设置持久化：对齐 nav-desktop core/Settings.java
+// 落盘到 ~/.navdesktop/settings.properties（Java Properties 格式的子集：key=value）
+
+use std::collections::{HashMap, HashSet};
+use std::fs;
+use std::path::PathBuf;
+
+pub struct Settings {
+    p: HashMap<String, String>,
+    removed: HashSet<String>,
+    file: PathBuf,
+    dirty: bool,
+}
+
+impl Settings {
+    /// 对齐 Settings.load()：读取 ~/.navdesktop/settings.properties
+    pub fn load() -> Self {
+        let home = std::env::var("USERPROFILE")
+            .or_else(|_| std::env::var("HOME"))
+            .unwrap_or_else(|_| ".".to_string());
+        let dir = PathBuf::from(home).join(".navdesktop");
+        let _ = fs::create_dir_all(&dir);
+        let file = dir.join("settings.properties");
+        let mut p = HashMap::new();
+        if let Ok(text) = fs::read_to_string(&file) {
+            for line in text.lines() {
+                let line = line.trim();
+                if line.is_empty() || line.starts_with('#') || line.starts_with('!') {
+                    continue;
+                }
+                if let Some((k, v)) = line.split_once('=') {
+                    p.insert(k.trim().to_string(), unescape(v.trim()));
+                }
+            }
+        }
+        Self { p, removed: HashSet::new(), file, dirty: false }
+    }
+
+    /// 对齐 Settings.save()：合并写 + 原子替换
+    pub fn save(&self) {
+        let mut old: HashMap<String, String> = HashMap::new();
+        if let Ok(text) = fs::read_to_string(&self.file) {
+            for line in text.lines() {
+                let line = line.trim();
+                if line.is_empty() || line.starts_with('#') || line.starts_with('!') {
+                    continue;
+                }
+                if let Some((k, v)) = line.split_once('=') {
+                    old.insert(k.trim().to_string(), v.trim().to_string());
+                }
+            }
+        }
+        old.extend(self.p.iter().map(|(k, v)| (k.clone(), escape(v))));
+        for k in &self.removed {
+            old.remove(k);
+        }
+        let mut keys: Vec<_> = old.keys().collect();
+        keys.sort();
+        let mut text = String::from("# nav-desktop settings (FerrisNav Rust port)\n");
+        for k in keys {
+            text.push_str(&format!("{}={}\n", k, old[k]));
+        }
+        let tmp = self.file.with_extension("properties.tmp");
+        if fs::write(&tmp, text).is_ok() {
+            let _ = fs::remove_file(&self.file);
+            let _ = fs::rename(&tmp, &self.file);
+        }
+    }
+
+    pub fn touch(&mut self) { self.dirty = true; }
+    pub fn is_dirty(&self) -> bool { self.dirty }
+    pub fn clear_dirty(&mut self) { self.dirty = false; }
+
+    pub fn get(&self, k: &str, def: &str) -> String {
+        self.p.get(k).cloned().unwrap_or_else(|| def.to_string())
+    }
+    pub fn put(&mut self, k: &str, v: &str) {
+        if v.is_empty() {
+            self.p.remove(k);
+        } else {
+            self.p.insert(k.to_string(), v.to_string());
+        }
+        self.removed.remove(k);
+        self.touch();
+    }
+    pub fn get_bool(&self, k: &str, def: bool) -> bool {
+        match self.p.get(k).map(|s| s.as_str()) {
+            None => def,
+            Some("1") | Some("true") | Some("TRUE") | Some("True") => true,
+            Some("0") | Some("false") | Some("FALSE") | Some("False") => false,
+            Some(_) => def,
+        }
+    }
+    pub fn put_bool(&mut self, k: &str, b: bool) { self.put(k, if b { "1" } else { "0" }); }
+    pub fn get_int(&self, k: &str, def: i32) -> i32 {
+        self.p.get(k).and_then(|s| s.trim().parse().ok()).unwrap_or(def)
+    }
+    pub fn put_int(&mut self, k: &str, v: i32) { self.put(k, &v.to_string()); }
+    pub fn get_f64(&self, k: &str, def: f64) -> f64 {
+        self.p.get(k).and_then(|s| s.trim().parse().ok()).unwrap_or(def)
+    }
+    pub fn put_f64(&mut self, k: &str, v: f64) { self.put(k, &v.to_string()); }
+
+    /// 列出指定前缀的键（已去掉前缀）
+    pub fn keys(&self, prefix: &str) -> Vec<String> {
+        let mut out: Vec<String> = self.p.keys()
+            .filter_map(|k| k.strip_prefix(prefix).map(|s| s.to_string()))
+            .collect();
+        out.sort();
+        out
+    }
+    pub fn remove(&mut self, k: &str) {
+        self.p.remove(k);
+        self.removed.insert(k.to_string());
+        self.touch();
+    }
+}
+
+fn escape(s: &str) -> String { s.replace('\\', "\\\\").replace('\n', "\\n").replace('=', "\\=") }
+fn unescape(s: &str) -> String { s.replace("\\=", "=").replace("\\n", "\n").replace("\\\\", "\\") }
+
+// ------------------------------------------------------------ 键名（对齐 Settings.java:145-210）
+pub const K_VEHICLE: &str = "vehicle";
+pub const K_GRID: &str = "grid";
+pub const K_SHOW_POI: &str = "poi.show";
+pub const K_VOICE: &str = "voice";
+pub const K_AUTOSCALE: &str = "autoZoom";
+pub const K_MAPDIR: &str = "mapDir";
+pub const K_MAPLANG: &str = "map.lang";
+pub const K_WIN_X: &str = "win.x";
+pub const K_WIN_Y: &str = "win.y";
+pub const K_WIN_W: &str = "win.w";
+pub const K_WIN_H: &str = "win.h";
+pub const K_LAT: &str = "view.lat";
+pub const K_LON: &str = "view.lon";
+pub const K_ZOOM: &str = "view.zoom";
+pub const K_PARAM: &str = "routeParam.";
+pub const K_ALARM: &str = "alarm.";
+pub const K_TILE: &str = "tile.source";
+pub const K_TILE_CUSTOM: &str = "tile.custom.";
+pub const K_AVOID: &str = "avoid.";
+pub const K_GPXDIR: &str = "gpx.dir";
+pub const K_PNGDIR: &str = "png.dir";
+pub const K_STYLE: &str = "render.style";
+pub const K_STYLE_ADDONS: &str = "render.addons";
+pub const K_STYLE_OPT: &str = "render.opt.";
+pub const K_ICONS_DIR: &str = "icons.dir";
+pub const K_POI_ICONS: &str = "poi.icons";
+pub const K_UNITS: &str = "units";
+pub const K_UISEARCH: &str = "search.core";
+pub const K_ONLINESEARCH: &str = "search.online";
+pub const K_HILLSHADE: &str = "map.hillshade";
+pub const K_CONTOURS: &str = "map.contours";
+pub const K_HILL_STRENGTH: &str = "map.hillStrength";
+pub const K_HILL_Z: &str = "map.hillZ";
+pub const K_CONTOUR_LABELS: &str = "map.contourLabels";
+pub const K_DAYNIGHT: &str = "map.daynight";
+pub const K_FAV_SHOW: &str = "fav.show";
+pub const K_SHOW_SCALE: &str = "map.scalebar";
+pub const K_SHOW_COORD: &str = "map.coord";
+pub const K_LABEL_PLACE: &str = "map.labels.place";
+pub const K_LABEL_HOUSENUM: &str = "map.labels.housenum";
+pub const K_LABEL_BUILDING: &str = "map.labels.building";
+pub const K_LABEL_WATER: &str = "map.labels.water";
+pub const K_ONEWAY: &str = "map.oneway";
+pub const K_START_FULLSCREEN: &str = "win.full";
+pub const K_NET_PROXY: &str = "net.proxy";
+pub const K_GPX_SHOW: &str = "track.show";
+pub const K_MARKERS_SHOW: &str = "markers.show";
+pub const K_SHOW_BOUNDS: &str = "map.bounds";
+pub const K_COORD_FORMAT: &str = "coord.format";
+pub const K_ROUTE_COLOR: &str = "route.color";
+pub const K_OBF_TYPES: &str = "obf.types";
+pub const K_OBF_DIR: &str = "obf.dir";
+pub const K_OBF_MAP: &str = "obf.map";
+pub const K_OBF_POI: &str = "obf.poi";
+pub const K_OBF_ADDR: &str = "obf.address";
+pub const K_OBF_ROUTE: &str = "obf.routing";
+pub const K_OBF_TRANS: &str = "obf.transport";
+pub const K_3D: &str = "map.terrain3d";
+pub const K_3D_PITCH: &str = "map.pitch";
+pub const K_3D_EXAG: &str = "map.exag";
+pub const K_3D_WIRE: &str = "map.wireframe";
+pub const K_3D_TEXTURE: &str = "map.tex3d";
+pub const K_WEATHER: &str = "map.weather";

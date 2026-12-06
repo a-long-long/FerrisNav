@@ -1,13 +1,9 @@
-// PBF 地图解码器
-// 直接读取 .osm.pbf 文件，不做 nmbin 预编译
+// PBF 导入入口：保留 PBF→OBF 转换的钩子（对齐 nav-desktop 的 ObfBuilder）。
+// 主数据路径已切换为 OBF（见 obf.rs），本模块仅保留占位以便后续接入 OsmAnd-tools。
 
-pub struct PbfMap {
-    // TODO: PBF 数据结构
-}
+pub use crate::map::obf::ObfFile;
 
-impl PbfMap {
-    pub fn load(_path: &str) -> Result<Self, String> {
-        // TODO: 实现 PBF 解码
-        Ok(Self {})
-    }
+/// 从 PBF 路径导入：当前版本提示需用 OsmAnd Map Creator 生成 OBF。
+pub fn import_hint(pbf_path: &str) -> String {
+    format!("PBF 导入待接入 OsmAnd-tools: {}", pbf_path)
 }

@@ -1,0 +1,282 @@
+// 移动端入口：C ABI 薄封装（Android NDK .so / iOS staticlib 共用）
+// 业务逻辑全部在 lib.rs 核心模块；本层无 GUI、无平台 TTS，播报文案以文本队列交给宿主播放。
+// C 侧声明见 mobile/mobile.h；调用方负责用 fnav_free 释放所有返回的字符串。
+
+use crate::map::obf_address::read_address_index;
+use crate::map::obf_poi::read_poi_index;
+use crate::map::obf_routing::read_routing_index;
+use crate::map::obf_transport::read_transport_index;
+use crate::map::{AddressIndex, ObfFile, PoiIndex, TransitIndex};
+use crate::model::route::{NavState, Route};
+use crate::route::astar::RoadGraph;
+use std::collections::VecDeque;
+use std::ffi::{CStr, CString};
+use std::os::raw::{c_char, c_double, c_int};
+use std::sync::{Mutex, OnceLock};
+
+/// 移动端导航引擎
+pub struct MobileEngine {
+    pub obf_path: String,
+    pub poi: Option<PoiIndex>,
+    pub address: Option<AddressIndex>,
+    pub transit: Option<TransitIndex>,
+    pub graph: Option<RoadGraph>,
+    pub route: Option<Route>,
+    pub nav: NavState,
+    pub voice_stage: usize,
+    pub voice_queue: VecDeque<String>,
+}
+
+impl Default for MobileEngine {
+    fn default() -> Self { Self::new() }
+}
+
+impl MobileEngine {
+    pub fn new() -> Self {
+        Self {
+            obf_path: String::new(), poi: None, address: None, transit: None,
+            graph: None, route: None, nav: NavState::default(),
+            voice_stage: 0, voice_queue: VecDeque::new(),
+        }
+    }
+
+    /// 加载 OBF：解析 POI / 地址 / 公交索引并建路网图
+    pub fn load_obf(&mut self, path: &str) -> Result<String, String> {
+        let f = ObfFile::open(path)?;
+        let mut info = Vec::new();
+        self.poi = read_poi_index(&f, None).ok();
+        if let Some(p) = &self.poi { info.push(format!("poi={}", p.pois.len())); }
+        self.address = read_address_index(&f, None).ok();
+        if let Some(a) = &self.address { info.push(format!("addr={}", a.entries.len())); }
+        self.transit = read_transport_index(&f, None).ok();
+        if let Some(t) = &self.transit { info.push(format!(" transit={}/{}", t.stops.len(), t.routes.len())); }
+        let ri = read_routing_index(&f, None)?;
+        self.graph = Some(RoadGraph::build(&ri.roads));
+        info.push(format!(" roads={}", ri.roads.len()));
+        self.obf_path = path.to_string();
+        self.route = None;
+        self.nav = NavState::default();
+        self.voice_stage = 0;
+        self.voice_queue.clear();
+        Ok(info.join(" "))
+    }
+
+    /// 规划路线（经纬度）
+    pub fn plan(&mut self, from: (f64, f64), to: (f64, f64)) -> bool {
+        let g = match self.graph.as_ref() { Some(g) => g, None => return false };
+        let r = match g.plan(from, to) { Some(r) => r, None => return false };
+        self.voice_stage = 0;
+        self.voice_queue.clear();
+        self.nav = NavState::default();
+        self.route = Some(r);
+        true
+    }
+
+    /// 定位推进：投影到路线、更新 NavState、按分级生成播报文案
+    pub fn tick(&mut self, lat: f64, lon: f64, speed_mps: f64) -> bool {
+        let route = match self.route.as_mut() { Some(r) => r, None => return false };
+        crate::route::navigator::apply_nearest(route, lat, lon);
+        self.nav = crate::route::navigator::update(route, lat, lon, speed_mps);
+        const STAGES: [f64; 4] = [800.0, 350.0, 120.0, 70.0];
+        if let Some(m) = route.maneuvers.first() {
+            let d = self.nav.dist_to_next;
+            let mut reached = 0usize;
+            for (i, t) in STAGES.iter().enumerate() { if d <= *t { reached = i + 1; } }
+            if reached > self.voice_stage {
+                self.voice_stage = reached;
+                let action = crate::voice::router::action_cn(&m.turn_type, 0);
+                let text = if reached == STAGES.len() {
+                    format!("现在{}", action)
+                } else {
+                    format!("前方{}米{}", d.round() as i32, action)
+                };
+                self.voice_queue.push_back(text);
+            }
+        }
+        if let Some(a) = &self.nav.alarm {
+            let text = format!("注意：{}",
+                crate::voice::router::alarm_phrase(a, crate::core::units::Units::Metric));
+            if self.voice_queue.len() < 8 && !self.voice_queue.contains(&text) {
+                self.voice_queue.push_back(text);
+            }
+        }
+        true
+    }
+
+    /// 综合搜索结果 JSON（POI / 地址 / 站点 / 线路）
+    pub fn search_json(&self, query: &str, limit: usize) -> String {
+        let mut items: Vec<String> = Vec::new();
+        if let Some(idx) = &self.poi {
+            for p in idx.search_by_name(query, limit) {
+                items.push(item("poi", p.display_name(), p.lat, p.lon));
+            }
+        }
+        if let Some(idx) = &self.address {
+            for a in idx.search(query, limit) {
+                items.push(item("address", &a.name, a.lat, a.lon));
+            }
+        }
+        if let Some(idx) = &self.transit {
+            for s in idx.search_stops(query, limit) {
+                items.push(item("stop", &s.name, s.lat, s.lon));
+            }
+            for r in idx.search_routes(query, limit) {
+                items.push(item("route", &format!("{} {}", r.ref_no, r.name), 0.0, 0.0));
+            }
+        }
+        format!("[{}]", items.join(","))
+    }
+
+    /// 导航状态 JSON（宿主 UI 直接渲染）
+    pub fn state_json(&self) -> String {
+        let n = &self.nav;
+        let street = json_escape(&n.current_street);
+        let then = json_escape(&n.then_street);
+        format!(
+            "{{\"has_route\":{},\"along\":{:.1},\"to_next\":{:.1},\"remaining\":{:.1},\"eta\":{:.1},\
+             \"limit\":{:.1},\"over_speed\":{},\"off_route\":{},\"arrived\":{},\"speed\":{:.1},\
+             \"street\":\"{}\",\"then\":\"{}\"}}",
+            self.route.is_some(), n.along_dist, n.dist_to_next, n.dist_remaining, n.eta_sec,
+            n.speed_limit, n.over_speed, n.off_route, n.arrived, n.current_speed, street, then)
+    }
+}
+
+fn item(kind: &str, name: &str, lat: f64, lon: f64) -> String {
+    format!("{{\"type\":\"{}\",\"name\":\"{}\",\"lat\":{},\"lon\":{}}}",
+            kind, json_escape(name), lat, lon)
+}
+
+fn json_escape(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars() {
+        match c {
+            '\\' => out.push_str("\\\\"),
+            '"' => out.push_str("\\\""),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if c < ' ' => out.push_str(&format!("\\u{:04x}", c as u32)),
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+static ENGINE: OnceLock<Mutex<MobileEngine>> = OnceLock::new();
+
+fn engine() -> &'static Mutex<MobileEngine> {
+    ENGINE.get_or_init(|| Mutex::new(MobileEngine::new()))
+}
+
+fn cstr(p: *const c_char) -> Option<&'static str> {
+    if p.is_null() { return None; }
+    unsafe { CStr::from_ptr(p).to_str().ok() }
+}
+
+fn ret_string(s: String) -> *mut c_char {
+    CString::new(s).map(|c| c.into_raw()).unwrap_or(std::ptr::null_mut())
+}
+
+// ---------------------------------------------------------------------------
+// C ABI：所有返回字符串必须用 fnav_free 释放
+// ---------------------------------------------------------------------------
+
+/// 初始化引擎（幂等），返回 0
+#[no_mangle]
+pub extern "C" fn fnav_init() -> c_int { let _ = engine(); 0 }
+
+/// 释放引擎持有的资源（进程退出前调用）
+#[no_mangle]
+pub extern "C" fn fnav_shutdown() -> c_int {
+    match ENGINE.get() {
+        Some(m) => { *m.lock().unwrap() = MobileEngine::new(); 0 }
+        None => 0,
+    }
+}
+
+/// 加载 OBF：0=成功 1=路径为空/非法 2=打开或路由索引解析失败
+#[no_mangle]
+pub extern "C" fn fnav_load_obf(path: *const c_char) -> c_int {
+    let p = match cstr(path) { Some(p) if !p.is_empty() => p, _ => return 1 };
+    match engine().lock().unwrap().load_obf(p) { Ok(_) => 0, Err(_) => 2 }
+}
+
+/// POI/地址/公交综合搜索，返回 JSON 数组字符串
+#[no_mangle]
+pub extern "C" fn fnav_search(query: *const c_char, limit: c_int) -> *mut c_char {
+    let q = cstr(query).unwrap_or("");
+    let lim = (limit.max(1) as usize).min(100);
+    let json = engine().lock().unwrap().search_json(q, lim);
+    ret_string(json)
+}
+
+/// 规划路线：0=成功 1=未加载路网 2=规划失败
+#[no_mangle]
+pub extern "C" fn fnav_plan(from_lat: c_double, from_lon: c_double,
+                            to_lat: c_double, to_lon: c_double) -> c_int {
+    let ok = engine().lock().unwrap().plan((from_lat, from_lon), (to_lat, to_lon));
+    if ok { 0 } else { 1 }
+}
+
+/// 定位推进：0=已推进 1=无路线
+#[no_mangle]
+pub extern "C" fn fnav_tick(lat: c_double, lon: c_double, speed_mps: c_double) -> c_int {
+    if engine().lock().unwrap().tick(lat, lon, speed_mps) { 0 } else { 1 }
+}
+
+/// 导航状态 JSON
+#[no_mangle]
+pub extern "C" fn fnav_state_json() -> *mut c_char {
+    let json = engine().lock().unwrap().state_json();
+    ret_string(json)
+}
+
+/// 取下一条播报文案（宿主负责 TTS）；无播报返回 null
+#[no_mangle]
+pub extern "C" fn fnav_poll_voice() -> *mut c_char {
+    let text = engine().lock().unwrap().voice_queue.pop_front();
+    match text { Some(t) => ret_string(t), None => std::ptr::null_mut() }
+}
+
+/// 释放 fnav_* 返回的字符串
+#[no_mangle]
+pub unsafe extern "C" fn fnav_free(ptr: *mut c_char) {
+    if !ptr.is_null() { drop(CString::from_raw(ptr)); }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn json_escape_special_chars() {
+        assert_eq!(json_escape("a\"b\\c\n"), "a\\\"b\\\\c\\n");
+    }
+
+    #[test]
+    fn search_without_data_is_empty_array() {
+        let e = MobileEngine::new();
+        assert_eq!(e.search_json("test", 10), "[]");
+    }
+
+    #[test]
+    fn state_json_without_route() {
+        let e = MobileEngine::new();
+        let j = e.state_json();
+        assert!(j.contains("\"has_route\":false"));
+        assert!(j.contains("\"to_next\":0.0"));
+    }
+
+    #[test]
+    fn tick_without_route_returns_false() {
+        let mut e = MobileEngine::new();
+        assert!(!e.tick(39.0, 117.0, 10.0));
+    }
+
+    #[test]
+    fn c_abi_string_roundtrip() {
+        let p = ret_string("hello".into());
+        assert_eq!(cstr(p), Some("hello"));
+        unsafe { fnav_free(p); }
+    }
+}

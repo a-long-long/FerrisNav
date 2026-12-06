@@ -1,7 +1,23 @@
-// 地图模块: PBF 解码 + 矢量渲染
-// 参考 skedaddle 的自写 OSM PBF 解码思路，但直接使用原始 PBF
+// 地图模块：OBF 读取 + 矢量渲染
+// 数据格式与 nav-desktop 一致：OsmAnd .obf（不依赖 Java 引擎）
 
+pub mod obf;
+pub mod obf_address;
+pub mod obf_nameindex;
+pub mod obf_poi;
+pub mod layers;
+pub mod obf_routing;
+pub mod obf_transport;
 pub mod pbf;
 pub mod render;
+pub mod terrain;
+pub mod tiles;
 
-pub use pbf::PbfMap;
+pub use layers::LayerRenderer;
+
+pub use obf::{MapObject, ObfFile};
+pub use obf_address::{AddressEntry, AddressIndex, AddrKind};
+pub use obf_nameindex::{NameIndex, NameIndexEntry};
+pub use obf_poi::{Poi, PoiIndex};
+pub use obf_routing::{RouteDataObject, RoutingIndex};
+pub use obf_transport::{IncompleteRoute, TransitIndex, TransitRoute, TransitStop};

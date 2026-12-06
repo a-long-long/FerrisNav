@@ -1,0 +1,275 @@
+// 在线 XYZ 瓦片：对齐 nav-desktop data/Tiles.java + render/TileLayer.java
+// 内置 6 源（osm/topo/esri/carto_light/carto_dark/cycle）、{z}/{x}/{y}/{s} 模板、
+// 磁盘缓存 ~/.navdesktop/tiles/<id>/<z>/<x>_<y>.png、父瓦片兜底、失败会话内不重试。
+
+use std::collections::{HashMap, HashSet};
+use std::fs;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{mpsc, Arc};
+
+/// 瓦片源（对齐 Tiles.Source）
+#[derive(Clone, Debug)]
+pub struct Source {
+    pub id: String,
+    pub name: String,
+    pub url: String,
+    pub min_z: u8,
+    pub max_z: u8,
+    pub subs: Vec<String>, // {s} 子域
+    pub tms_y: bool,       // TMS Y 翻转
+}
+
+impl Source {
+    pub fn tile_url(&self, z: u32, x: u32, y: u32) -> String {
+        let sy = if self.tms_y { (1u64 << z) - 1 - y as u64 } else { y as u64 };
+        let sub = if self.subs.is_empty() { String::new() }
+                  else { self.subs[((x + y) as usize) % self.subs.len()].clone() };
+        self.url.replace("{z}", &z.to_string())
+            .replace("{x}", &x.to_string())
+            .replace("{y}", &sy.to_string())
+            .replace("{s}", &sub)
+    }
+}
+
+/// 内置瓦片源（对齐 Tiles.builtin()）
+pub fn builtin() -> Vec<Source> {
+    // 顺序即菜单顺序：probe-tiles 实测 esri 可用；carto 需 API Key，osm/topo/cycle 在部分网络不可达
+    vec![
+        Source { id: "esri".into(), name: "Esri 卫星影像".into(),
+                 url: "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}".into(),
+                 min_z: 0, max_z: 19, subs: vec![], tms_y: false },
+        Source { id: "osm".into(), name: "OpenStreetMap".into(),
+                 url: "https://tile.openstreetmap.org/{z}/{x}/{y}.png".into(),
+                 min_z: 0, max_z: 19, subs: vec![], tms_y: false },
+        Source { id: "topo".into(), name: "OpenTopoMap".into(),
+                 url: "https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png".into(),
+                 min_z: 0, max_z: 17, subs: vec!["a".into(), "b".into(), "c".into()], tms_y: false },
+        Source { id: "carto_light".into(), name: "Carto 浅色（需 API Key）".into(),
+                 url: "https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}.png".into(),
+                 min_z: 0, max_z: 19, subs: vec!["a".into(), "b".into(), "c".into(), "d".into()], tms_y: false },
+        Source { id: "carto_dark".into(), name: "Carto 深色（需 API Key）".into(),
+                 url: "https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}.png".into(),
+                 min_z: 0, max_z: 19, subs: vec!["a".into(), "b".into(), "c".into(), "d".into()], tms_y: false },
+        Source { id: "cycle".into(), name: "CycleOSM（需 API Key）".into(),
+                 url: "https://{s}.tile.thunderforest.com/cycle/{z}/{x}/{y}.png".into(),
+                 min_z: 0, max_z: 19, subs: vec!["a".into(), "b".into(), "c".into()], tms_y: false },
+    ]
+}
+
+/// 瓦片缓存与下载（对齐 Tiles）
+pub struct TileCache {
+    pub dir: PathBuf,
+    pub sources: Vec<Source>,
+    mem: HashMap<(String, u32, u32, u32), Vec<u8>>,
+    failed: HashSet<(String, u32, u32, u32)>,
+}
+
+impl TileCache {
+    pub fn new() -> Self {
+        let home = std::env::var("USERPROFILE").or_else(|_| std::env::var("HOME"))
+            .unwrap_or_else(|_| ".".to_string());
+        let dir = PathBuf::from(home).join(".navdesktop").join("tiles");
+        let _ = fs::create_dir_all(&dir);
+        Self { dir, sources: builtin(), mem: HashMap::new(), failed: HashSet::new() }
+    }
+
+    pub fn source(&self, id: &str) -> Option<&Source> { self.sources.iter().find(|s| s.id == id) }
+
+    fn cache_path(&self, src: &str, z: u32, x: u32, y: u32) -> PathBuf {
+        self.dir.join(src).join(z.to_string()).join(format!("{}_{}.png", x, y))
+    }
+
+    /// 取瓦片 PNG 字节：内存 → 磁盘 → 下载 → 父瓦片兜底
+    pub fn get(&mut self, src: &str, z: u32, x: u32, y: u32) -> Option<Vec<u8>> {
+        let key = (src.to_string(), z, x, y);
+        if let Some(d) = self.mem.get(&key) { return Some(d.clone()); }
+        if self.failed.contains(&key) { return None; }
+        let path = self.cache_path(src, z, x, y);
+        if let Ok(d) = fs::read(&path) {
+            self.mem.insert(key, d.clone());
+            return Some(d);
+        }
+        let source = self.source(src)?.clone();
+        if z < source.min_z as u32 || z > source.max_z as u32 {
+            self.failed.insert(key);
+            return None;
+        }
+        let url = source.tile_url(z, x, y);
+        match download(&url) {
+            Some(d) => {
+                if let Some(p) = path.parent() { let _ = fs::create_dir_all(p); }
+                let tmp = path.with_extension("png.tmp");
+                if fs::write(&tmp, &d).is_ok() {
+                    let _ = fs::remove_file(&path);
+                    let _ = fs::rename(&tmp, &path);
+                }
+                self.mem.insert(key, d.clone());
+                Some(d)
+            }
+            None => {
+                self.failed.insert(key);
+                // 父瓦片兜底（最多 4 级）
+                self.get_parent(src, z, x, y, 0)
+            }
+        }
+    }
+
+    fn get_parent(&mut self, src: &str, z: u32, x: u32, y: u32, depth: u32) -> Option<Vec<u8>> {
+        if depth >= 4 || z == 0 { return None; }
+        let px = x / 2; let py = y / 2;
+        let key = (src.to_string(), z - 1, px, py);
+        let path = self.cache_path(src, z - 1, px, py);
+        let data = if let Ok(d) = fs::read(&path) { Some(d) }
+                   else if let Some(d) = self.mem.get(&key) { Some(d.clone()) }
+                   else { None };
+        data
+    }
+
+    /// 只读缓存（UI 线程专用），绝不触发网络 IO
+    pub fn get_cached(&mut self, src: &str, z: u32, x: u32, y: u32) -> Option<Vec<u8>> {
+        let key = (src.to_string(), z, x, y);
+        if let Some(d) = self.mem.get(&key) { return Some(d.clone()); }
+        let d = fs::read(self.cache_path(src, z, x, y)).ok()?;
+        self.mem.insert(key, d.clone());
+        Some(d)
+    }
+
+    /// 父瓦片兜底：返回已缓存的上级瓦片及其坐标（最多上溯 4 级，对齐 Tiles.getParentTile）
+    pub fn parent_cached(&mut self, src: &str, z: u32, x: u32, y: u32) -> Option<(Vec<u8>, u32, u32, u32)> {
+        for d in 1..=4u32 {
+            if z < d { break; }
+            let (pz, px, py) = (z - d, x >> d, y >> d);
+            if let Some(b) = self.get_cached(src, pz, px, py) {
+                return Some((b, pz, px, py));
+            }
+        }
+        None
+    }
+
+    /// 把下载请求交给后台线程池（UI 线程专用）
+    pub fn queue(&self, dl: &mut Downloader, src: &str, z: u32, x: u32, y: u32) {
+        let source = match self.source(src) { Some(s) => s, None => return };
+        if z < source.min_z as u32 || z > source.max_z as u32 { return; }
+        dl.request(source.tile_url(z, x, y), self.cache_path(src, z, x, y));
+    }
+
+    pub fn peek(&self, src: &str, z: u32, x: u32, y: u32) -> Option<&[u8]> {
+        self.mem.get(&(src.to_string(), z, x, y)).map(|v| v.as_slice())
+    }
+
+    pub fn clear_disk(&self, src: &str) -> Result<(), String> {
+        let d = self.dir.join(src);
+        if d.exists() { fs::remove_dir_all(&d).map_err(|e| e.to_string())?; }
+        Ok(())
+    }
+}
+
+impl Default for TileCache { fn default() -> Self { Self::new() } }
+
+/// 后台下载任务：URL + 落盘路径（瓦片与地形共用）
+#[derive(Clone, Debug)]
+pub struct DownloadTask {
+    pub url: String,
+    pub path: PathBuf,
+}
+
+/// 后台下载器：4 个 worker 并行下载并原子落盘；UI 线程只入队，不阻塞。
+/// 同一路径只入队一次；下载失败的瓦片本次会话不再重试。
+pub struct Downloader {
+    tx: mpsc::Sender<DownloadTask>,
+    done: Arc<AtomicUsize>,
+    queued: HashSet<PathBuf>,
+}
+
+impl Downloader {
+    pub fn new() -> Self {
+        let (tx, rx) = mpsc::channel::<DownloadTask>();
+        let rx = Arc::new(std::sync::Mutex::new(rx));
+        let done = Arc::new(AtomicUsize::new(0));
+        for _ in 0..4 {
+            let rx = rx.clone();
+            let done = done.clone();
+            std::thread::spawn(move || loop {
+                let task = match rx.lock().unwrap().recv() { Ok(t) => t, Err(_) => break };
+                if let Some(bytes) = download(&task.url) {
+                    if let Some(p) = task.path.parent() { let _ = fs::create_dir_all(p); }
+                    let tmp = task.path.with_extension("png.tmp");
+                    if fs::write(&tmp, &bytes).is_ok() {
+                        let _ = fs::remove_file(&task.path);
+                        if fs::rename(&tmp, &task.path).is_ok() {
+                            done.fetch_add(1, Ordering::Relaxed);
+                        }
+                    }
+                }
+            });
+        }
+        Self { tx, done, queued: HashSet::new() }
+    }
+
+    pub fn request(&mut self, url: String, path: PathBuf) {
+        if self.queued.contains(&path) { return; }
+        self.queued.insert(path.clone());
+        let _ = self.tx.send(DownloadTask { url, path });
+    }
+
+    /// 已完成下载数（UI 据此触发 repaint）
+    pub fn done_count(&self) -> usize { self.done.load(Ordering::Relaxed) }
+
+    /// 清空去重表，允许重试失败瓦片
+    pub fn reset(&mut self) { self.queued.clear(); }
+}
+
+impl Default for Downloader { fn default() -> Self { Self::new() } }
+
+pub(crate) fn download(url: &str) -> Option<Vec<u8>> {
+    let resp = ureq::get(url)
+        .set("User-Agent", "FerrisNav/0.1 (Rust offline navigator)")
+        .timeout(std::time::Duration::from_secs(8))
+        .call().ok()?;
+    let mut buf = Vec::new();
+    use std::io::Read;
+    resp.into_reader().take(2_000_000).read_to_end(&mut buf).ok()?;
+    if buf.is_empty() { None } else { Some(buf) }
+}
+
+/// 屏幕像素 → XYZ 瓦片坐标（Web Mercator 01 空间）
+pub fn lon_to_tile_x(lon: f64, z: u32) -> f64 { (lon + 180.0) / 360.0 * (1u64 << z) as f64 }
+pub fn lat_to_tile_y(lat: f64, z: u32) -> f64 {
+    let lat = lat.max(-85.0511).min(85.0511).to_radians();
+    let t = (lat.tan() + 1.0 / lat.cos()).ln(); // ln(tan + sec)
+    (0.5 - t / (2.0 * std::f64::consts::PI)) * (1u64 << z) as f64
+}
+pub fn tile_x_to_lon(x: f64, z: u32) -> f64 { x / (1u64 << z) as f64 * 360.0 - 180.0 }
+pub fn tile_y_to_lat(y: f64, z: u32) -> f64 {
+    let n = std::f64::consts::PI * (1.0 - 2.0 * y / (1u64 << z) as f64);
+    n.sinh().atan() * 180.0 / std::f64::consts::PI
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn builtin_sources() {
+        let b = builtin();
+        assert_eq!(b.len(), 6);
+        assert!(b.iter().any(|s| s.id == "osm"));
+        assert!(b.iter().any(|s| s.id == "esri"));
+    }
+    #[test]
+    fn url_template() {
+        let mut s = builtin().into_iter().find(|s| s.id == "osm").unwrap();
+        assert!(s.tile_url(3, 1, 2).contains("/3/1/2.png"));
+        s.url = "https://{s}.example.com/{z}/{x}/{y}.png".into();
+        s.subs = vec!["a".into(), "b".into()];
+        assert!(s.tile_url(1, 0, 1).contains("//b.example.com/")); // (x+y)%2 = 1
+    }
+    #[test]
+    fn tile_coords_roundtrip() {
+        let z = 10;
+        let x = lon_to_tile_x(117.0, z);
+        let y = lat_to_tile_y(39.0, z);
+        assert!((tile_x_to_lon(x, z) - 117.0).abs() < 1e-6);
+        assert!((tile_y_to_lat(y, z) - 39.0).abs() < 1e-6);
+    }
+}
