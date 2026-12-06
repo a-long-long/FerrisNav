@@ -202,8 +202,11 @@ fn map_prefs(ui: &mut egui::Ui, s: &mut Settings, dirty: &mut bool) {
     ui.separator();
     ui.label("POI 显示类别:");
     ui.horizontal_wrapped(|ui| {
-        for (name, _) in [("公厕", 0), ("停车", 0), ("加油", 0), ("餐饮", 0), ("银行", 0), ("公园", 0)] {
-            ui.button(name);
+        for name in ["公厕", "停车", "加油", "餐饮", "银行", "公园", "酒店", "医院", "学校", "超市"] {
+            if ui.button(name).clicked() {
+                s.put("__poi_quick", name);
+                *dirty = true;
+            }
         }
     });
     bool_setting(ui, s, "统一搜索核心", settings::K_UISEARCH, true, dirty);

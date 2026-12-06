@@ -658,6 +658,16 @@ impl eframe::App for App {
         // 在线瓦片/地形后台下载完成 → 重绘以显示新纹理
         if self.layers.poll_downloads() { ctx.request_repaint(); }
 
+        // 设置面板的 POI 类别快搜
+        let poi_quick = self.settings.get("__poi_quick", "");
+        if !poi_quick.is_empty() {
+            self.settings.remove("__poi_quick");
+            self.dialog = None;
+            self.search_text = poi_quick.clone();
+            self.do_search(&poi_quick);
+            self.need_save = true;
+        }
+
         // 设置面板请求输入自定义 XYZ URL
         if self.settings.get("__xyz_prompt", "") == "1" {
             self.settings.remove("__xyz_prompt");
