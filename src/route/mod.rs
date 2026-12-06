@@ -4,6 +4,7 @@
 pub mod astar;
 pub mod navigator;
 pub mod osrm;
+pub mod transit_planner;
 
 /// 把一段路线追加到已有路线末尾（途经点分段规划拼接用）
 pub fn append_leg(target: &mut crate::model::route::Route, leg: crate::model::route::Route) {

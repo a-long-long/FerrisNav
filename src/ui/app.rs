@@ -79,6 +79,9 @@ pub struct App {
     // --- 路由状态 ---
     road_graph: Option<crate::route::astar::RoadGraph>,
     osrm: crate::route::osrm::OsrmPlanner,
+    geocoder: crate::map::geocoder::Geocoder,
+    online_places: Vec<crate::map::geocoder::GeoPlace>,
+    transit_plan: Option<crate::route::transit_planner::TransitPlan>,
     route: Option<crate::model::route::Route>,
     alt_routes: Vec<(crate::route::astar::PlanProfile, crate::model::route::Route)>,
     route_from: Option<(f64, f64)>,
@@ -168,6 +171,9 @@ impl Default for App {
             map_loaded: false,
             road_graph: None,
             osrm: crate::route::osrm::OsrmPlanner::new(),
+            geocoder: crate::map::geocoder::Geocoder::new(),
+            online_places: Vec::new(),
+            transit_plan: None,
             route: None,
             alt_routes: Vec::new(),
             route_from: None,
@@ -380,6 +386,11 @@ impl App {
             troutes = idx.search_routes(query, 10).into_iter().cloned().collect();
         }
         let total = pois.len() + addrs.len() + tstops.len() + troutes.len();
+        // 本地结果不足 8 条时请求 Photon 在线补齐（设置可关）
+        self.online_places.clear();
+        if !q.is_empty() && total < 8 && self.settings.get_bool(settings::K_ONLINESEARCH, true) {
+            self.geocoder.search(q, self.view_lat, self.view_lon);
+        }
         self.hint = if total == 0 {
             format!("搜索 {:?}: 无结果", query)
         } else {
@@ -412,6 +423,14 @@ impl App {
                 return;
             }
         };
+        // 避让点：settings avoid.points = "lat,lon;lat,lon"（主菜单「避让此处」添加）
+        let avoid: Vec<(f64, f64)> = self.settings.get(settings::K_AVOID, "")
+            .split(';').filter_map(|s| {
+                let mut it = s.split(',');
+                let lat = it.next()?.parse().ok()?;
+                let lon = it.next()?.parse().ok()?;
+                Some((lat, lon))
+            }).collect();
         // 途经点把路线拆成多段依次规划，再拼接为一条 Route
         let mut legs = vec![from];
         legs.extend(self.vias.iter().copied());
@@ -419,7 +438,12 @@ impl App {
         let mut merged: Option<crate::model::route::Route> = None;
         let mut ok = true;
         for pair in legs.windows(2) {
-            match graph.plan(pair[0], pair[1]) {
+            let leg_result = if avoid.is_empty() {
+                graph.plan(pair[0], pair[1])
+            } else {
+                graph.plan_with(pair[0], pair[1], crate::route::astar::PlanProfile::Fastest, &avoid)
+            };
+            match leg_result {
                 Some(r) => match merged.as_mut() {
                     Some(m) => crate::route::append_leg(m, r),
                     None => merged = Some(r),
@@ -608,6 +632,57 @@ impl App {
                 self.voice.say("前方300米右转，进入南京路");
                 self.hint = format!("测试播报已排队（后端: {}）", self.voice.backend_name());
             }
+            Action::TransitPlan => {
+                let (from, to) = match (self.route_from, self.route_to) {
+                    (Some(a), Some(b)) => (a, b),
+                    _ => { self.hint = "公交规划：请先在地图选起点和终点".into(); return; }
+                };
+                let idx = match self.transport_index.as_ref() {
+                    Some(i) => i,
+                    None => { self.hint = "当前地图没有公交索引".into(); return; }
+                };
+                match crate::route::transit_planner::plan(idx, from, to, 800.0) {
+                    Some(p) => {
+                        self.hint = format!("公交方案：{} 段，约 {:.0} 分钟",
+                            p.legs.len(), p.total_time_sec / 60.0);
+                        self.transit_plan = Some(p);
+                    }
+                    None => { self.hint = "未找到公交方案（800m 内无站点或不连通）".into(); }
+                }
+            }
+            Action::AvoidHere => {
+                let key = format!("{}{}", settings::K_AVOID, "points");
+                let mut list = self.settings.get(&key, "");
+                let entry = format!("{:.5},{:.5}", self.view_lat, self.view_lon);
+                if !list.split(';').any(|s| s == entry) {
+                    if !list.is_empty() { list.push(';'); }
+                    list.push_str(&entry);
+                    self.settings.put(&key, &list);
+                }
+                self.need_save = true;
+                self.hint = format!("已避让中心附近道路（{} 处），重新计算路线生效", list.split(';').count());
+            }
+            Action::ClearAvoid => {
+                self.settings.remove(&format!("{}{}", settings::K_AVOID, "points"));
+                self.need_save = true;
+                self.hint = "已清空避让点".into();
+            }
+            Action::AlongRoute(cat) => {
+                let route = match self.route.clone() {
+                    Some(r) => r,
+                    None => { self.hint = "请先计算路线，再沿路线搜索".into(); return; }
+                };
+                let pois: Vec<_> = match self.poi_index.as_ref() {
+                    Some(idx) => idx.pois.iter().filter(|p| {
+                        p.subcategory.eq_ignore_ascii_case(&cat) || p.category.eq_ignore_ascii_case(&cat)
+                    }).cloned().collect(),
+                    None => { self.hint = "未加载 POI 索引".into(); return; }
+                };
+                let hits = crate::map::along::search_along(&pois, &route, 300.0, 30);
+                self.poi_results = hits.iter().map(|h| h.poi.clone()).collect();
+                self.show_results = !hits.is_empty();
+                self.hint = format!("沿路线找到 {} 个{}（300m 内）", hits.len(), cat);
+            }
             Action::UseAltRoute(i) => {
                 if let Some((_, r)) = self.alt_routes.get(i) {
                     self.route = Some(r.clone());
@@ -775,6 +850,18 @@ impl eframe::App for App {
         // 在线瓦片/地形后台下载完成 → 重绘以显示新纹理
         if self.layers.poll_downloads() { ctx.request_repaint(); }
 
+        // 在线地名搜索结果（Photon）
+        if let Some(res) = self.geocoder.poll() {
+            if !res.reverse && res.query == self.search_text {
+                self.online_places = res.places.clone();
+                if !res.places.is_empty() {
+                    self.show_results = true;
+                    self.hint = format!("在线补充 {} 个地名", res.places.len());
+                } else if let Some(e) = res.error {
+                    self.hint = format!("在线搜索不可用: {}", e);
+                }
+            }
+        }
         // OSRM 在线路由结果（仅接受与当前终点一致的结果，避免过期）
         if let Some(res) = self.osrm.poll() {
             if self.route_to.is_some() && res.to == self.route_to.unwrap() {
@@ -1205,6 +1292,31 @@ impl eframe::App for App {
                             transit_section(ui, &self.transit_stop_results, &self.transit_route_results,
                                             &mut self.view_lat, &mut self.view_lon, &mut self.follow,
                                             &mut self.selected_poi, &mut self.hint);
+                            if let Some(plan) = &self.transit_plan {
+                                ui.separator();
+                                ui.label(egui::RichText::new(format!("公交行程 · 约 {:.0} 分钟",
+                                    plan.total_time_sec / 60.0)).strong());
+                                for (i, leg) in plan.legs.iter().enumerate() {
+                                    ui.label(format!("{}. {}：{} → {} · {:.0} 分钟{}",
+                                        i + 1, leg.route, leg.from_stop, leg.to_stop,
+                                        leg.time_sec / 60.0,
+                                        if leg.transfer { "（换乘）" } else { "" }));
+                                }
+                            }
+                            if !self.online_places.is_empty() {
+                                ui.separator();
+                                ui.label(egui::RichText::new("在线地名").weak());
+                                for p in &self.online_places {
+                                    let label = if p.description.is_empty() { p.name.clone() }
+                                                else { format!("{} · {}", p.name, p.description) };
+                                    if ui.button(label).clicked() {
+                                        self.view_lat = p.lat;
+                                        self.view_lon = p.lon;
+                                        self.follow = false;
+                                        self.hint = format!("在线定位: {}", p.name);
+                                    }
+                                }
+                            }
                         });
                     });
                 });

@@ -12,6 +12,8 @@ pub mod layers;
 pub mod obf_routing;
 pub mod obf_transport;
 pub mod pbf;
+pub mod along;
+pub mod geocoder;
 pub mod perspective;
 pub mod style_engine;
 pub mod svg_icons;

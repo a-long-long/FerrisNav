@@ -30,6 +30,10 @@ pub enum Action {
     ImportGpx,
     ReverseRoute,
     UseAltRoute(usize),
+    AlongRoute(String),
+    AvoidHere,
+    ClearAvoid,
+    TransitPlan,
     PickStart,
     PickVia,
     ClearVias,
@@ -167,12 +171,20 @@ pub fn show(
                         if ui.button("停止导航").clicked() { action = Action::StopNavigation; }
                         if ui.button("路线参数…").clicked() { action = Action::RoutePrefs; }
                         if ui.button("反向路线").clicked() { action = Action::ReverseRoute; }
+                        if ui.button("避让地图中心附近道路").clicked() { action = Action::AvoidHere; }
+                        if ui.button("清空避让").clicked() { action = Action::ClearAvoid; }
+                        if ui.button("公交/地铁行程规划").clicked() { action = Action::TransitPlan; }
                         if ui.button("添加途经点").clicked() { action = Action::PickVia; }
                         if ui.button("清空途经点").clicked() { action = Action::ClearVias; }
                         if ui.button("途经点列表…").clicked() { action = Action::ViaDialog; }
                         if ui.button("告警提示…").clicked() { action = Action::AlarmDialog; }
                         if ui.button("POI 分类…").clicked() { action = Action::MapPrefsDialog; }
-                        if ui.button("沿路线找（加油站/充电/餐饮/停车）").clicked() { action = Action::None; }
+                        for (cat, name) in [("fuel", "加油站"), ("charging_station", "充电站"),
+                                            ("restaurant", "餐饮"), ("parking", "停车场")] {
+                            if ui.button(format!("沿路线找{}", name)).clicked() {
+                                action = Action::AlongRoute(cat.into());
+                            }
+                        }
                         if ui.button("开始/停止记录轨迹").clicked() { action = Action::StartRecording; }
                         if ui.button("轨迹信息…").clicked() { action = Action::GpxInfo; }
                     });

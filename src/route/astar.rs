@@ -112,6 +112,21 @@ impl RoadGraph {
         self.route_with_cost(from, to, |e| e.dist / e.speed as f64)
     }
 
+    /// 带避让点的路线：避让点半径 150m 内的边惩罚 100×（对齐 nav-desktop NavAvoid）
+    pub fn route_avoiding(&self, from: Node, to: Node, avoid: &[(f64, f64)])
+        -> Option<(Vec<Node>, f64, f64)> {
+        let pts: Vec<Node> = avoid.iter().map(|&(lat, lon)| Node {
+            x: crate::model::proj::lon_to_x31(lon) as i32,
+            y: crate::model::proj::lat_to_y31(lat) as i32,
+        }).collect();
+        self.route_with_cost(from, to, |e| {
+            let base = e.dist / e.speed as f64;
+            if pts.iter().any(|p| dist_31(p, &e.to) < 150.0) {
+                base * 100.0
+            } else { base }
+        })
+    }
+
     /// 避开高速（motorway 惩罚为 8 m/s，相当于 28.8 km/h）
     pub fn route_no_highway(&self, from: Node, to: Node) -> Option<(Vec<Node>, f64, f64)> {
         self.route_with_cost(from, to, |e| {
@@ -180,7 +195,7 @@ impl RoadGraph {
 
     /// 规划：经纬度起终点 → Route 模型（时间最优）
     pub fn plan(&self, from: (f64, f64), to: (f64, f64)) -> Option<Route> {
-        self.plan_with(from, to, PlanProfile::Fastest)
+        self.plan_with(from, to, PlanProfile::Fastest, &[])
     }
 
     /// 三方案规划：推荐(时间最优) / 避开高速 / 最短距离
@@ -188,7 +203,7 @@ impl RoadGraph {
         let mut out = Vec::new();
         let mut seen: Vec<Vec<Node>> = Vec::new();
         for p in [PlanProfile::Fastest, PlanProfile::NoHighway, PlanProfile::Shortest] {
-            if let Some(r) = self.plan_with(from, to, p) {
+            if let Some(r) = self.plan_with(from, to, p, &[]) {
                 let a = self.nearest_node(from.0, from.1);
                 let b = self.nearest_node(to.0, to.1);
                 let nodes = match (a, b) {
@@ -211,14 +226,18 @@ impl RoadGraph {
         }.map(|(n, _, _)| n).unwrap_or_default()
     }
 
-    /// 按指定策略规划：经纬度起终点 → Route 模型
-    pub fn plan_with(&self, from: (f64, f64), to: (f64, f64), profile: PlanProfile) -> Option<Route> {
+    /// 按指定策略规划：经纬度起终点 → Route 模型（考虑避让点）
+    pub fn plan_with(&self, from: (f64, f64), to: (f64, f64), profile: PlanProfile, avoid: &[(f64, f64)]) -> Option<Route> {
         let a = self.nearest_node(from.0, from.1)?;
         let b = self.nearest_node(to.0, to.1)?;
-        let (nodes, dist, time) = match profile {
-            PlanProfile::Fastest => self.route(a, b)?,
-            PlanProfile::NoHighway => self.route_no_highway(a, b)?,
-            PlanProfile::Shortest => self.route_shortest(a, b)?,
+        let (nodes, dist, time) = if !avoid.is_empty() {
+            self.route_avoiding(a, b, avoid)?
+        } else {
+            match profile {
+                PlanProfile::Fastest => self.route(a, b)?,
+                PlanProfile::NoHighway => self.route_no_highway(a, b)?,
+                PlanProfile::Shortest => self.route_shortest(a, b)?,
+            }
         };
         let mut route = Route::new(nodes.len(), dist, time);
         route.points = nodes.iter().map(|&n| (y31_to_lat(n.y as f64), x31_to_lon(n.x as f64))).collect();
