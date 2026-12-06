@@ -65,11 +65,46 @@ pub struct TileCache {
     failed: HashSet<(String, u32, u32, u32)>,
 }
 
+/// 应用缓存根目录（跨平台：Windows 用 USERPROFILE，其它用 HOME）
+pub fn cache_root() -> PathBuf {
+    let home = std::env::var("USERPROFILE").or_else(|_| std::env::var("HOME"))
+        .unwrap_or_else(|_| ".".to_string());
+    PathBuf::from(home).join(".navdesktop")
+}
+
+/// 递归统计目录下的文件数
+pub fn count_cache_files(dir: &std::path::Path) -> usize {
+    let mut n = 0usize;
+    if let Ok(rd) = fs::read_dir(dir) {
+        for e in rd.flatten() {
+            if e.path().is_dir() { n += count_cache_files(&e.path()); }
+            else { n += 1; }
+        }
+    }
+    n
+}
+
+/// 清空目录内容（保留目录本身），返回删除的文件数
+pub fn clear_cache_dir(dir: &std::path::Path) -> usize {
+    let n = count_cache_files(dir);
+    if let Ok(rd) = fs::read_dir(dir) {
+        for e in rd.flatten() {
+            let p = e.path();
+            let _ = if p.is_dir() { fs::remove_dir_all(&p) } else { fs::remove_file(&p) };
+        }
+    }
+    n
+}
+
+/// 清除在线瓦片缓存，返回删除的文件数
+pub fn clear_tile_cache() -> usize { clear_cache_dir(&cache_root().join("tiles")) }
+
+/// 清除地形高程缓存，返回删除的文件数
+pub fn clear_terrain_cache() -> usize { clear_cache_dir(&cache_root().join("terrain")) }
+
 impl TileCache {
     pub fn new() -> Self {
-        let home = std::env::var("USERPROFILE").or_else(|_| std::env::var("HOME"))
-            .unwrap_or_else(|_| ".".to_string());
-        let dir = PathBuf::from(home).join(".navdesktop").join("tiles");
+        let dir = cache_root().join("tiles");
         let _ = fs::create_dir_all(&dir);
         Self { dir, sources: builtin(), mem: HashMap::new(), failed: HashSet::new() }
     }
@@ -256,6 +291,20 @@ mod tests {
         assert!(b.iter().any(|s| s.id == "osm"));
         assert!(b.iter().any(|s| s.id == "esri"));
     }
+    #[test]
+    fn cache_clear_keeps_root_directory() {
+        let dir = std::env::temp_dir().join("ferrisnav-cache-clear-test");
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("esri").join("12")).unwrap();
+        fs::write(dir.join("esri").join("12").join("1_2.png"), b"x").unwrap();
+        fs::write(dir.join("loose.png"), b"y").unwrap();
+        assert_eq!(count_cache_files(&dir), 2);
+        assert_eq!(clear_cache_dir(&dir), 2);
+        assert_eq!(count_cache_files(&dir), 0);
+        assert!(dir.exists(), "缓存根目录应保留");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn url_template() {
         let mut s = builtin().into_iter().find(|s| s.id == "osm").unwrap();

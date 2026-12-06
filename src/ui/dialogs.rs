@@ -137,8 +137,13 @@ fn settings_tab(ui: &mut egui::Ui, s: &mut Settings, dirty: &mut bool) {
             if ui.add(egui::Slider::new(&mut z, 0.1..=5.0).text("垂直放大")).changed() {
                 s.put_f64(settings::K_HILL_Z, z); *dirty = true;
             }
-            ui.label("高程缓存：~/.navdesktop/terrain");
-            if ui.button("清除高程缓存").clicked() { /* TODO: fs::remove_dir_all */ }
+            let terrain_dir = crate::map::tiles::cache_root().join("terrain");
+            let cached = crate::map::tiles::count_cache_files(&terrain_dir);
+            ui.label(format!("高程缓存：{} 个文件（~/.navdesktop/terrain）", cached));
+            if ui.button("清除高程缓存").clicked() {
+                let removed = crate::map::tiles::clear_terrain_cache();
+                ui.label(format!("已清除 {} 个文件", removed));
+            }
         });
         ui.collapsing("3D视图", |ui| {
             bool_setting(ui, s, "3D 地形视图", settings::K_3D, false, dirty);
@@ -183,10 +188,16 @@ fn map_prefs(ui: &mut egui::Ui, s: &mut Settings, dirty: &mut bool) {
     ui.label("当前地图源:");
     let cur = s.get(settings::K_TILE, "");
     if ui.selectable_label(cur.is_empty(), "矢量地图（内置）").clicked() { s.put(settings::K_TILE, ""); *dirty = true; }
+    let tile_dir = crate::map::tiles::cache_root().join("tiles");
+    let cached = crate::map::tiles::count_cache_files(&tile_dir);
+    ui.label(format!("瓦片缓存：{} 个文件（~/.navdesktop/tiles）", cached));
     ui.horizontal(|ui| {
-        if ui.button("添加 XYZ…").clicked() { /* TODO */ }
-        if ui.button("打开 MBTiles…").clicked() { /* TODO */ }
-        if ui.button("清除缓存").clicked() { /* TODO */ }
+        if ui.button("添加 XYZ…").clicked() { /* TODO: 自定义源对话框 */ }
+        if ui.button("打开 MBTiles…").clicked() { /* TODO: 需 SQLite 解码 */ }
+        if ui.button("清除缓存").clicked() {
+            let removed = crate::map::tiles::clear_tile_cache();
+            ui.label(format!("已清除 {}", removed));
+        }
     });
     ui.separator();
     ui.label("POI 显示类别:");
