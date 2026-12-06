@@ -1,6 +1,7 @@
 // 地图模块：OBF 读取 + 矢量渲染
 // 数据格式与 nav-desktop 一致：OsmAnd .obf（不依赖 Java 引擎）
 
+pub mod fit;
 pub mod obf;
 pub mod obf_address;
 pub mod obf_nameindex;

@@ -245,23 +245,16 @@ impl App {
                             .map(|(i, _)| i).unwrap_or(0)
                     }).unwrap_or(0);
                 let objects = f.read_objects(0, idx).unwrap_or_default();
-                // 加载后按实际要素范围 fit bounds（对齐 nav-desktop 的 fitMapToData）
-                if !objects.is_empty() {
-                    let mut min_lat = f64::MAX; let mut max_lat = f64::MIN;
-                    let mut min_lon = f64::MAX; let mut max_lon = f64::MIN;
-                    for o in &objects {
-                        for &(lat, lon) in &o.points {
-                            min_lat = min_lat.min(lat); max_lat = max_lat.max(lat);
-                            min_lon = min_lon.min(lon); max_lon = max_lon.max(lon);
-                        }
-                    }
+                // 加载后按实际要素范围 fit bounds（中位数+MAD 剔除异常点）
+                let all_points: Vec<(f64, f64)> = objects.iter()
+                    .flat_map(|o| o.points.iter().copied()).collect();
+                if let Some((min_lat, max_lat, min_lon, max_lon)) =
+                    crate::map::fit::robust_bounds(&all_points)
+                {
                     self.view_lat = (min_lat + max_lat) / 2.0;
                     self.view_lon = (min_lon + max_lon) / 2.0;
                     let span = (max_lon - min_lon).max(max_lat - min_lat);
-                    if span > 0.0 {
-                        // 让 span 填满约 600px：2^z = 360*600/(256*span)
-                        self.zoom = (360.0_f64 * 600.0 / (256.0 * span)).log2().clamp(2.0, 18.0);
-                    }
+                    self.zoom = crate::map::fit::zoom_for_span(span, 600.0);
                     self.follow = false;
                 } else if let Some((lat, lon)) = f.center(idx) {
                     self.view_lat = lat;
