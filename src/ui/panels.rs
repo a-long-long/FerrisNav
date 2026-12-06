@@ -50,6 +50,7 @@ pub fn map_canvas(
     show_fav: bool,
     show_gpx: bool,
     show_grid: bool,
+    grid_mode: &str,
     night: bool,
     layers: &mut crate::map::LayerRenderer,
     layer_style: &LayerStyle,
@@ -296,11 +297,13 @@ pub fn map_canvas(
                      egui::FontId::proportional(14.0), style::ACCENT);
     }
 
-    // 状态栏
+    // 状态栏（坐标按当前网格模式显示）
+    let coord = crate::core::grid::format_label(view_lat, view_lon,
+        crate::core::grid::GridMode::from_str(grid_mode));
     let status = if !obf_objects.is_empty() {
-        format!("OBF · {} 要素 · {:.5}°N {:.5}°E · z{:.1}", obf_objects.len(), view_lat, view_lon, zoom)
+        format!("OBF · {} 要素 · {} · z{:.1}", obf_objects.len(), coord, zoom)
     } else {
-        format!("未加载地图 · {:.5}°N {:.5}°E · z{:.1} — 从菜单「加载 OBF 地图」", view_lat, view_lon, zoom)
+        format!("未加载地图 · {} · z{:.1} — 从菜单「加载 OBF 地图」", coord, zoom)
     };
     painter.text(
         pos2(rect.center().x, rect.bottom() - 20.0), egui::Align2::CENTER_CENTER,

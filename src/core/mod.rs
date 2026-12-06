@@ -3,6 +3,7 @@
 
 pub mod daynight;
 pub mod export;
+pub mod grid;
 pub mod magnetic;
 pub mod settings;
 pub mod style;

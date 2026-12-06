@@ -90,6 +90,8 @@ pub struct App {
     download_items: Vec<crate::data::downloader::DownloadItem>,
     download_filter: String,
     download_progress: Option<(String, u64, u64)>,
+    context_menu: Option<(f32, f32, f64, f64)>, // x,y,lat,lon
+    feature_info: Option<(f64, f64, String)>,   // lat,lon,描述
     route: Option<crate::model::route::Route>,
     alt_routes: Vec<(crate::route::astar::PlanProfile, crate::model::route::Route)>,
     route_from: Option<(f64, f64)>,
@@ -190,6 +192,8 @@ impl Default for App {
             download_items: Vec::new(),
             download_filter: String::new(),
             download_progress: None,
+            context_menu: None,
+            feature_info: None,
             route: None,
             alt_routes: Vec::new(),
             route_from: None,
@@ -996,7 +1000,9 @@ impl eframe::App for App {
             let name = self.settings.get("__fav_name", "");
             let desc = self.settings.get("__fav_desc", "");
             let group = self.settings.get("__fav_group", "默认");
-            let mut e = crate::data::favorites::FavoriteEntry::new(&name, self.view_lat, self.view_lon);
+            let fav_lat = self.settings.get("__fav_lat", "").parse::<f64>().unwrap_or(self.view_lat);
+            let fav_lon = self.settings.get("__fav_lon", "").parse::<f64>().unwrap_or(self.view_lon);
+            let mut e = crate::data::favorites::FavoriteEntry::new(&name, fav_lat, fav_lon);
             e.desc = desc;
             if !group.trim().is_empty() { e.group = group.trim().to_string(); }
             if self.favorites.add(e) {
@@ -1005,12 +1011,12 @@ impl eframe::App for App {
             } else {
                 self.hint = "该位置已有同名收藏".into();
             }
-            for k in ["__fav_name", "__fav_desc", "__fav_group"] { self.settings.remove(k); }
+            for k in ["__fav_name", "__fav_desc", "__fav_group", "__fav_lat", "__fav_lon"] { self.settings.remove(k); }
             self.dialog = None;
             self.need_save = true;
         } else if self.settings.get("__fav_cancel", "") == "1" {
             self.settings.remove("__fav_cancel");
-            for k in ["__fav_name", "__fav_desc", "__fav_group"] { self.settings.remove(k); }
+            for k in ["__fav_name", "__fav_desc", "__fav_group", "__fav_lat", "__fav_lon"] { self.settings.remove(k); }
             self.dialog = None;
         }
 
@@ -1255,6 +1261,7 @@ impl eframe::App for App {
                     texture_3d: self.settings.get_bool(settings::K_3D_TEXTURE, true),
                 };
                 crate::ui::panels::map_canvas(ui, &self.gps, self.view_lat, self.view_lon, self.zoom, self.follow, &self.measure, &self.measure_points, &self.obf_loaded, &self.obf_rules, &self.route_from, &self.route_to, &self.vias, &self.route, &self.poi_results, &self.selected_poi, &self.favorites, &self.gpx_points, &self.track_rec, self.settings.get_bool(settings::K_FAV_SHOW, false), self.settings.get_bool(settings::K_GPX_SHOW, false), self.show_grid,
+                    &self.settings.get(settings::K_GRID_MODE, "wgs84"),
                     crate::core::daynight::is_night(
                         &self.settings.get(settings::K_DAYNIGHT, "auto"),
                         self.settings.get_int("map.timezone", 8)),
@@ -1276,6 +1283,26 @@ impl eframe::App for App {
                         self.follow = false;
                     }
                 }
+                // 右键上下文菜单：记录位置 + 反算经纬度
+                if resp.secondary_clicked() {
+                    if let Some(pos) = resp.interact_pointer_pos() {
+                        let proj = crate::model::proj::Proj::new(self.view_lat, self.view_lon, self.zoom, 0.0, w as f32, h as f32);
+                        let (lat, lon) = if self.settings.get_bool(settings::K_3D, false) {
+                            let cam = crate::map::perspective::Perspective::new(
+                                screen.center().x as f64, screen.center().y as f64, h as f64,
+                                self.settings.get_int(settings::K_3D_PITCH, 45) as f64,
+                                self.settings.get_f64(settings::K_3D_EXAG, 1.0),
+                                self.zoom, self.view_lat);
+                            let (dx, dy) = cam.unproject(pos.x as f64, pos.y as f64);
+                            (proj.lat_of(dx + screen.center().x as f64, dy + screen.center().y as f64),
+                             proj.lon_of(dx + screen.center().x as f64, dy + screen.center().y as f64))
+                        } else {
+                            (proj.lat_of(pos.x as f64, pos.y as f64),
+                             proj.lon_of(pos.x as f64, pos.y as f64))
+                        };
+                        self.context_menu = Some((pos.x, pos.y, lat, lon));
+                    }
+                }
                 // 地图点击：测量落点优先，否则拾取起终点
                 if resp.clicked() {
                     if let Some(pos) = resp.interact_pointer_pos() {
@@ -1293,6 +1320,17 @@ impl eframe::App for App {
                             (proj.lat_of(pos.x as f64, pos.y as f64),
                              proj.lon_of(pos.x as f64, pos.y as f64))
                         };
+                        // 要素信息：点击处最近 POI（150m 内）
+                        if let Some(idx) = &self.poi_index {
+                            let mut best: Option<(&crate::map::obf_poi::Poi, f64)> = None;
+                            for p in &idx.pois {
+                                let d = crate::map::measure::haversine((lat, lon), (p.lat, p.lon));
+                                if d < 150.0 && best.map(|(_, bd)| d < bd).unwrap_or(true) { best = Some((p, d)); }
+                            }
+                            if let Some((p, _)) = best {
+                                self.feature_info = Some((p.lat, p.lon, format!("{} · {} · {}", p.display_name(), p.kind(), p.category)));
+                            } else { self.feature_info = None; }
+                        }
                         if self.measure.is_some() {
                             self.measure_points.push((lat, lon));
                         } else {
@@ -1316,6 +1354,65 @@ impl eframe::App for App {
                     }
                 }
             });
+
+        // 地图右键上下文菜单
+        if let Some((mx, my, lat, lon)) = self.context_menu {
+            let mut close = false;
+            let menu_pos = egui::pos2(mx.min(ctx.screen_rect().right() - 170.0), my.min(ctx.screen_rect().bottom() - 230.0));
+            let resp = egui::Window::new("map_context")
+                .id(egui::Id::new("map_context_menu"))
+                .fixed_pos(menu_pos).resizable(false).collapsible(false)
+                .title_bar(false)
+                .show(ctx, |ui| {
+                    ui.set_width(160.0);
+                    if ui.button("设为起点").clicked() { self.route_from = Some((lat, lon)); close = true; }
+                    if ui.button("设为终点").clicked() { self.route_to = Some((lat, lon)); self.compute_route(); close = true; }
+                    if ui.button("添加途经点").clicked() { self.vias.push((lat, lon)); close = true; }
+                    if ui.button("加入收藏").clicked() {
+                        self.settings.put("__fav_lat", &format!("{}", lat));
+                        self.settings.put("__fav_lon", &format!("{}", lon));
+                        self.dialog = Some(Dialog::FavAdd); close = true;
+                    }
+                    if ui.button("以此为中心").clicked() { self.view_lat = lat; self.view_lon = lon; close = true; }
+                    if ui.button("复制坐标").clicked() {
+                        let s = crate::core::grid::format_label(lat, lon,
+                            crate::core::grid::GridMode::from_str(&self.settings.get(settings::K_GRID_MODE, "wgs84")));
+                        ctx.output_mut(|o| o.copied_text = s); close = true;
+                    }
+                    if ui.button("要素信息").clicked() {
+                        self.feature_info = Some((lat, lon, format!("{:.5}°N {:.5}°E", lat, lon)));
+                        close = true;
+                    }
+                    if ui.button("从此搜索").clicked() { self.search_text = format!("{:.5},{:.5}", lat, lon); close = true; }
+                });
+            let clicked_outside = ctx.input(|i| i.pointer.button_clicked(egui::PointerButton::Primary))
+                && resp.map(|r| !r.response.hovered()).unwrap_or(true);
+            if close || clicked_outside { self.context_menu = None; }
+        }
+
+        // 要素信息卡（点击 POI 后显示）
+        if let Some((lat, lon, desc)) = self.feature_info.clone() {
+            let resp = egui::Window::new("feature_info")
+                .id(egui::Id::new("feature_info_card"))
+                .fixed_pos(egui::pos2(20.0, 70.0)).resizable(false).collapsible(false)
+                .title_bar(false)
+                .show(ctx, |ui| {
+                    ui.set_width(260.0);
+                    ui.label(egui::RichText::new("要素信息").strong());
+                    ui.label(&desc);
+                    ui.label(format!("{:.5}°N {:.5}°E", lat, lon));
+                    ui.horizontal(|ui| {
+                        if ui.button("设为终点").clicked() {
+                            self.route_to = Some((lat, lon)); self.compute_route();
+                        }
+                        if ui.button("关闭").clicked() { self.feature_info = None; }
+                    });
+                });
+            if resp.map(|r| r.response.hovered()).unwrap_or(false)
+                && ctx.input(|i| i.pointer.button_clicked(egui::PointerButton::Secondary)) {
+                self.feature_info = None;
+            }
+        }
 
         // 2. 顶部搜索栏 / 类别条 / 打开搜索钮
         if rects.top_bar.visible {
@@ -1513,7 +1610,15 @@ impl eframe::App for App {
                     if btn(ui, "-", "缩小") { self.zoom = (self.zoom - 1.0).max(2.0); }
                     if btn(ui, "N", "指北 / 地图朝向循环") { self.handle_action(Action::OrientationCycle); }
                     if btn(ui, "路", "路线规划") { self.route_exists = true; }
-                    if btn(ui, "格", "切换坐标网格") { self.show_grid = !self.show_grid; }
+                    let grid_resp = ui.button("格").on_hover_text("左键：切换网格 / 右键：WGS84→UTM→高斯3°→高斯6°");
+                    if grid_resp.clicked() { self.show_grid = !self.show_grid; }
+                    if grid_resp.secondary_clicked() {
+                        let cur = self.settings.get(settings::K_GRID_MODE, "wgs84");
+                        let next = match cur.as_str() { "wgs84" => "utm", "utm" => "gk3", "gk3" => "gk6", _ => "wgs84" };
+                        self.settings.put(settings::K_GRID_MODE, next);
+                        self.hint = format!("坐标网格：{}", next);
+                        self.need_save = true;
+                    }
                     let dn = self.settings.get(settings::K_DAYNIGHT, "auto");
                     let dn_icon = if dn == "night" { "夜" } else if dn == "day" { "昼" } else { "自" };
                     if btn(ui, dn_icon, "昼夜模式") {

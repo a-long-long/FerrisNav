@@ -27,7 +27,7 @@ pub fn polygon_area(pts: &[(f64, f64)]) -> f64 {
     (sum * EARTH_R * EARTH_R / 2.0).abs()
 }
 
-fn haversine(a: (f64, f64), b: (f64, f64)) -> f64 {
+pub fn haversine(a: (f64, f64), b: (f64, f64)) -> f64 {
     let (la1, lo1) = (a.0.to_radians(), a.1.to_radians());
     let (la2, lo2) = (b.0.to_radians(), b.1.to_radians());
     let dla = la2 - la1;
