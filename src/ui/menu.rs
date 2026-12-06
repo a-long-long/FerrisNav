@@ -8,6 +8,7 @@ use crate::core::style;
 /// 菜单动作（对齐 MainMenuFx 各项）
 #[derive(Clone, Debug, PartialEq)]
 pub enum Action {
+    CloseMenu,
     LoadMapDir,
     Simulate,
     SystemGps,
@@ -88,11 +89,15 @@ pub fn show(
     s: &MenuState,
     sources: &[crate::map::tiles::Source],
     alt_routes: &[(crate::route::astar::PlanProfile, crate::model::route::Route)],
+    drawer: bool,
 ) -> Action {
     let mut action = Action::None;
-    let width = 268.0;
-    let x = anchor.left() - width - 4.0;
-    let y = (anchor.top() - 380.0).max(4.0);
+    let width = if drawer { 300.0 } else { 268.0 };
+    let (x, y) = if drawer {
+        (0.0, 0.0)
+    } else {
+        (anchor.left() - width - 4.0, (anchor.top() - 380.0).max(4.0))
+    };
     egui::Area::new(egui::Id::new("main_menu"))
         .order(egui::Order::Foreground)
         .fixed_pos(egui::pos2(x, y))
@@ -100,6 +105,29 @@ pub fn show(
             style::card_frame(ui).show(ui, |ui| {
                 ui.set_width(width - 16.0);
                 ui.set_max_height(ctx.screen_rect().height() - 16.0);
+                if drawer {
+                    ui.horizontal(|ui| {
+                        ui.heading("FerrisNav");
+                        if ui.button("×").clicked() { action = Action::CloseMenu; }
+                    });
+                    // 配置文件头部（对齐 OsmAnd 抽屉顶部 appMode 切换行）
+                    let cur = settings.get(settings::K_VEHICLE, "car");
+                    ui.label(egui::RichText::new("配置文件").small().weak());
+                    ui.horizontal_wrapped(|ui| {
+                        for (v, name) in [
+                            ("car", "汽车"), ("bicycle", "自行车"), ("pedestrian", "步行"),
+                            ("truck", "卡车"), ("boat", "船"), ("public_transport", "公交"),
+                        ] {
+                            let accent = crate::ui::theme::Accent::from_vehicle(v);
+                            let selected = cur == v;
+                            let color = if selected { accent.light() } else { egui::Color32::GRAY };
+                            let b = ui.add(egui::Button::new(egui::RichText::new(name).color(color))
+                                .small().min_size(egui::vec2(72.0, 26.0)));
+                            if b.clicked() { action = Action::Vehicle(v.into()); }
+                        }
+                    });
+                    ui.separator();
+                }
                 egui::ScrollArea::vertical().show(ui, |ui| {
                     // 1. 定位来源
                     menu_section(ui, "定位来源", |ui| {

@@ -662,6 +662,7 @@ impl App {
                 self.navigating = false;
                 self.hint = "导航已停止".into();
             }
+            Action::CloseMenu => { self.menu_open = false; }
             Action::CycleGridMode => {
                 let cur = self.settings.get(settings::K_GRID_MODE, "wgs84").clone();
                 let next = match cur.as_str() {
@@ -1770,7 +1771,7 @@ impl eframe::App for App {
                 egui::pos2(rects.right_col.x as f32, rects.right_col.y as f32 + 7.0 * 56.0),
                 egui::vec2(58.0, 46.0),
             );
-            let action = menu::show(ctx, anchor, &self.settings, &self.menu_state, &self.layers.tiles.sources, &self.alt_routes);
+            let action = menu::show(ctx, anchor, &self.settings, &self.menu_state, &self.layers.tiles.sources, &self.alt_routes, hud_phone);
             if action != Action::None {
                 // 滑块连续调整时保持菜单打开
                 if !matches!(action, Action::HillStrength(_) | Action::HillZ(_)) {
