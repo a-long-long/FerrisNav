@@ -39,6 +39,9 @@ serde_json = "1"
 # MBTiles 瓦片容器（bundled SQLite，免系统依赖）
 rusqlite = { version = "0.31", features = ["bundled"] }
 
+# OsmAnd 官方 SVG POI 图标渲染
+resvg = "0.41"
+
 # 坐标转换（复用 nmea_reader）
 # 已内嵌于 coords/mod.rs
 

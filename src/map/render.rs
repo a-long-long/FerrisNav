@@ -72,13 +72,14 @@ pub fn style_for(rule: &EncodingRule) -> Style {
 pub fn style_from_xml(rule: &EncodingRule, rs: &super::style_engine::RenderStyle, zoom: f64) -> Option<Style> {
     let z = (zoom as u8).min(22);
     let r = rs.lookup(&rule.tag, &rule.value, z)?;
-    let width = r.stroke_width.unwrap_or(1.0);
+    let fallback = style_for(rule); // 用内置规则兜底线宽/填充（render.xml 的 <apply> 子块尚未展开）
+    let width = r.stroke_width.unwrap_or(fallback.width);
     Some(Style {
-        color: r.color.unwrap_or(rs.default_color),
+        color: r.color.unwrap_or(fallback.color),
         width: if r.kind == super::style_engine::RuleKind::Polygon { 0.0 } else { width },
-        fill: r.fill_color,
-        zorder: r.z_order + 10,
-        label: r.kind == super::style_engine::RuleKind::Text,
+        fill: r.fill_color.or(fallback.fill),
+        zorder: if r.z_order != 0 { r.z_order + 10 } else { fallback.zorder },
+        label: r.kind == super::style_engine::RuleKind::Text || fallback.label,
     })
 }
 

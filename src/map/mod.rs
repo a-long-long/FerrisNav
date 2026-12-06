@@ -14,6 +14,7 @@ pub mod obf_transport;
 pub mod pbf;
 pub mod perspective;
 pub mod style_engine;
+pub mod svg_icons;
 pub mod render;
 pub mod terrain;
 pub mod tiles;

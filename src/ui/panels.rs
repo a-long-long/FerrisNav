@@ -172,8 +172,25 @@ pub fn map_canvas(
         if x < rect.left() || x > rect.right() || y < rect.top() || y > rect.bottom() { continue; }
         let is_sel = selected_poi.as_ref().map(|s| s.id == poi.id).unwrap_or(false);
         let color = if is_sel { style::ACCENT } else { Color32::from_rgb(0x8B, 0x4A, 0x8B) };
-        painter.circle_filled(pos2(x, y), if is_sel { 8.0 } else { 5.0 }, color);
-        painter.circle_stroke(pos2(x, y), if is_sel { 11.0 } else { 7.0 }, Stroke::new(1.5, Color32::WHITE));
+        // 官方 SVG 图标：按 POI 类别名解析，缓存纹理；失败回退圆点
+        let mut icon_drawn = false;
+        for cat in [poi.subcategory.as_str(), poi.category.as_str()] {
+            if cat.is_empty() { continue; }
+            if let Ok(mut cache) = crate::map::svg_icons::icons().lock() {
+                if let Some(tex) = cache.texture(ui.ctx(), cat, if is_sel { 28 } else { 22 }) {
+                    let s = if is_sel { 28.0 } else { 22.0 };
+                    painter.image(tex, egui::Rect::from_center_size(pos2(x, y), egui::vec2(s, s)),
+                                  egui::Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)),
+                                  Color32::WHITE);
+                    icon_drawn = true;
+                    break;
+                }
+            }
+        }
+        if !icon_drawn {
+            painter.circle_filled(pos2(x, y), if is_sel { 8.0 } else { 5.0 }, color);
+            painter.circle_stroke(pos2(x, y), if is_sel { 11.0 } else { 7.0 }, Stroke::new(1.5, Color32::WHITE));
+        }
         if is_sel && !poi.display_name().is_empty() {
             painter.text(pos2(x, y - 14.0), egui::Align2::CENTER_BOTTOM,
                          poi.display_name(), egui::FontId::proportional(12.0), style::NAV);

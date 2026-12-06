@@ -90,8 +90,10 @@ impl RenderStyle {
                         "point" => section = Some(RuleKind::Point),
                         "case" if attr_name.is_some() && merged.contains_key("attrColorValue") => {
                             let n = attr_name.clone().unwrap();
-                            if !constants.contains_key(&n) {
-                                constants.insert(n, merged.get("attrColorValue").cloned().unwrap());
+                            let v = merged.get("attrColorValue").cloned().unwrap();
+                            // 具体色值覆盖 $变量引用，避免 motorwayRoadLowZoomColor → motorwayRoadColor 循环
+                            if !v.starts_with('$') || !constants.contains_key(&n) {
+                                constants.insert(n, v);
                             }
                         }
                         "case" if section.is_some() => {
@@ -174,10 +176,22 @@ impl RenderStyle {
                         else if r.tag == tag && r.value == "*" { 1 }
                         else if r.tag == tag { 0 } // tag 命中即可兜底（OBF value 常为编码数字）
                         else { continue };
-            if score > best_score || (score == best_score && best.map(|b| r.z_order > b.z_order).unwrap_or(false)) {
-                best = Some(r);
-                best_score = score;
-            }
+            let better = if score > best_score {
+                true
+            } else if score == best_score {
+                match best {
+                    None => true,
+                    Some(b) => {
+                        let fill = |x: &StyleRule| x.color.is_some() || x.stroke_width.is_some() || x.fill_color.is_some();
+                        let prio = |k: RuleKind| match k {
+                            RuleKind::Line => 3, RuleKind::Polygon => 2,
+                            RuleKind::Text => 1, RuleKind::Point => 0,
+                        };
+                        (fill(r) && !fill(b)) || (fill(r) == fill(b) && prio(r.kind) > prio(b.kind))
+                    }
+                }
+            } else { false };
+            if better { best = Some(r); best_score = score; }
         }
         best
     }
@@ -282,7 +296,9 @@ mod tests {
         let path = RenderStyle::builtin_dir().join("default.render.xml");
         let st = RenderStyle::open(&path).expect("默认样式应可解析");
         assert!(st.rules.len() > 100, "规则数={}", st.rules.len());
-        assert!(st.lookup("highway", "motorway", 10).is_some());
+        let motor = st.lookup("highway", "motorway", 10).expect("motorway 规则");
+        assert_eq!(motor.kind, RuleKind::Line);
+        assert!(motor.color.is_some(), "motorway 颜色应解析成功，实际={:?}", motor.color);
         assert!(st.lookup("highway", "residential", 15).is_some());
         assert!(st.lookup("building", "yes", 15).is_some() || st.lookup("building", "*", 15).is_some());
     }
