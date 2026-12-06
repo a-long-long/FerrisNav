@@ -2,6 +2,7 @@
 // 对齐 nav-desktop: src/main/osmand/nav/core/
 
 pub mod daynight;
+pub mod export;
 pub mod settings;
 pub mod style;
 pub mod units;

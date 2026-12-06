@@ -33,7 +33,8 @@ quick-xml = "0.31"
 ureq = "2.9"
 image = "0.24"
 
-# 在线路由兜底（OSRM GeoJSON）
+# JSON / 数据持久化
+serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 
 # MBTiles 瓦片容器（bundled SQLite，免系统依赖）

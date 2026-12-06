@@ -1395,6 +1395,7 @@ dependencies = [
  "quick-xml 0.31.0",
  "resvg",
  "rusqlite",
+ "serde",
  "serde_json",
  "tokio",
  "ureq",

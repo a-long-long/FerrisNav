@@ -34,6 +34,12 @@ pub enum Action {
     AvoidHere,
     ClearAvoid,
     TransitPlan,
+    AddMarker,
+    ClearMarkers,
+    RecordParking,
+    ClearParking,
+    GotoCoordinate,
+    CopyCoordinate,
     PickStart,
     PickVia,
     ClearVias,
@@ -138,6 +144,10 @@ pub fn show(
                         if ui.button("POI 显示类别…").clicked() { action = Action::MapPrefsDialog; }
                         if ui.button("地图源…").clicked() { action = Action::MapPrefsDialog; }
                         if ui.button("清除路线").clicked() { action = Action::ClearRoute; }
+                        if ui.button("把中心加入地图标记").clicked() { action = Action::AddMarker; }
+                        if ui.button("清空地图标记").clicked() { action = Action::ClearMarkers; }
+                        if ui.button("记录停车点（中心）").clicked() { action = Action::RecordParking; }
+                        if ui.button("清除停车点").clicked() { action = Action::ClearParking; }
                     });
                     // 5. 收藏
                     menu_section(ui, "收藏", |ui| {
@@ -217,8 +227,9 @@ pub fn show(
                     });
                     // 11. 坐标/测量
                     menu_section(ui, "坐标 / 测量", |ui| {
-                        if ui.button("按坐标定位…").clicked() { action = Action::None; }
-                        if ui.button("复制当前中心坐标").clicked() { action = Action::None; }
+                        if ui.button("按坐标定位…").clicked() { action = Action::GotoCoordinate; }
+                
+                        if ui.button("复制当前中心坐标").clicked() { action = Action::CopyCoordinate; }
                         if ui.button("测量距离").clicked() { action = Action::MeasureMode("distance".into()); }
                         if ui.button("测量面积").clicked() { action = Action::MeasureMode("area".into()); }
                         if ui.button("结束测量").clicked() { action = Action::MeasureMode("off".into()); }

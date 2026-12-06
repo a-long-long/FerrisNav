@@ -82,6 +82,8 @@ pub struct App {
     geocoder: crate::map::geocoder::Geocoder,
     online_places: Vec<crate::map::geocoder::GeoPlace>,
     transit_plan: Option<crate::route::transit_planner::TransitPlan>,
+    markers: crate::data::markers::MapMarkers,
+    parking: crate::data::parking::Parking,
     route: Option<crate::model::route::Route>,
     alt_routes: Vec<(crate::route::astar::PlanProfile, crate::model::route::Route)>,
     route_from: Option<(f64, f64)>,
@@ -174,6 +176,8 @@ impl Default for App {
             geocoder: crate::map::geocoder::Geocoder::new(),
             online_places: Vec::new(),
             transit_plan: None,
+            markers: crate::data::markers::MapMarkers::load(),
+            parking: crate::data::parking::Parking::load(),
             route: None,
             alt_routes: Vec::new(),
             route_from: None,
@@ -632,6 +636,49 @@ impl App {
                 self.voice.say("前方300米右转，进入南京路");
                 self.hint = format!("测试播报已排队（后端: {}）", self.voice.backend_name());
             }
+            Action::ExportPng => {
+                self.dialog = Some(Dialog::Input {
+                    title: "导出地图 PNG".into(),
+                    prompt: "输入保存路径（如 D:\\map.png）：".into(),
+                    key: "__export_png".into(),
+                });
+            }
+            Action::GotoCoordinate => {
+                self.dialog = Some(Dialog::Input {
+                    title: "按坐标定位".into(),
+                    prompt: "输入纬度,经度（十进制度，如 31.2304,121.4737）：".into(),
+                    key: "__goto_coord".into(),
+                });
+            }
+            Action::CopyCoordinate => {
+                let text = format!("{:.6},{:.6}", self.view_lat, self.view_lon);
+                self.settings.put("__clipboard", &text);
+                self.hint = format!("已复制中心坐标: {}", text);
+            }
+            Action::AddMarker => {
+                let name = format!("标记 {}", self.markers.markers.len() + 1);
+                if self.markers.add(name.clone(), self.view_lat, self.view_lon) {
+                    let _ = self.markers.save();
+                    self.hint = format!("已添加地图标记：{}", name);
+                } else {
+                    self.hint = "此处 30m 内已有标记".into();
+                }
+            }
+            Action::ClearMarkers => {
+                self.markers.markers.clear();
+                let _ = self.markers.save();
+                self.hint = "已清空地图标记".into();
+            }
+            Action::RecordParking => {
+                self.parking.record(self.view_lat, self.view_lon, "停车点".into());
+                let _ = self.parking.save();
+                self.hint = "已记录停车点（中心位置）".into();
+            }
+            Action::ClearParking => {
+                self.parking.clear();
+                let _ = self.parking.save();
+                self.hint = "已清除停车点".into();
+            }
             Action::TransitPlan => {
                 let (from, to) = match (self.route_from, self.route_to) {
                     (Some(a), Some(b)) => (a, b),
@@ -1054,6 +1101,37 @@ impl eframe::App for App {
             }
         }
 
+        // 剪贴板输出（egui 只能通过 ctx.output 写）
+        let clip = self.settings.get("__clipboard", "");
+        if !clip.is_empty() {
+            self.settings.remove("__clipboard");
+            ctx.output_mut(|o| o.copied_text = clip);
+        }
+        // 导出地图 PNG 路径提交
+        let png_path = self.settings.get("__export_png", "");
+        if !png_path.is_empty() {
+            self.settings.remove("__export_png");
+            match crate::core::export::export_png(&png_path) {
+                Ok(_) => self.hint = format!("已导出 PNG: {}", png_path),
+                Err(e) => self.hint = format!("导出失败: {}", e),
+            }
+        }
+        // 按坐标定位输入提交
+        let coord = self.settings.get("__goto_coord", "");
+        if !coord.is_empty() {
+            self.settings.remove("__goto_coord");
+            let parts: Vec<&str> = coord.split(',').map(str::trim).collect();
+            if parts.len() == 2 {
+                if let (Ok(lat), Ok(lon)) = (parts[0].parse::<f64>(), parts[1].parse::<f64>()) {
+                    if (-90.0..=90.0).contains(&lat) && (-180.0..=180.0).contains(&lon) {
+                        self.view_lat = lat;
+                        self.view_lon = lon;
+                        self.follow = false;
+                        self.hint = format!("已定位到 {:.5},{:.5}", lat, lon);
+                    } else { self.hint = "纬度范围 -90..90，经度 -180..180".into(); }
+                } else { self.hint = "坐标格式无效，应为 纬度,经度".into(); }
+            } else { self.hint = "请输入 纬度,经度（逗号分隔）".into(); }
+        }
         // GPS 定位源输入对话框提交后真正连接
         let serial = self.settings.get("gps.serial", "");
         if !serial.is_empty() && self.settings.get("__gps_applied", "") != serial {
@@ -1135,7 +1213,7 @@ impl eframe::App for App {
                     crate::core::daynight::is_night(
                         &self.settings.get(settings::K_DAYNIGHT, "auto"),
                         self.settings.get_int("map.timezone", 8)),
-                    &mut self.layers, &layer_style);
+                    &mut self.layers, &layer_style, &self.markers.markers, &self.parking.spots);
 
                 // 地图拖拽：3D 下 Shift+拖动调俯仰角，否则平移
                 if resp.dragged() {

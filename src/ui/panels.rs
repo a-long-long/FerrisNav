@@ -53,6 +53,8 @@ pub fn map_canvas(
     night: bool,
     layers: &mut crate::map::LayerRenderer,
     layer_style: &LayerStyle,
+    markers: &[crate::data::markers::MapMarker],
+    parking: &[crate::data::parking::ParkingSpot],
 ) {
     let rect = ui.max_rect();
     let painter = ui.painter();
@@ -195,6 +197,32 @@ pub fn map_canvas(
             painter.text(pos2(x, y - 14.0), egui::Align2::CENTER_BOTTOM,
                          poi.display_name(), egui::FontId::proportional(12.0), style::NAV);
         }
+    }
+
+    // 地图标记（橙色菱形 + 名称）
+    for m in markers {
+        let p = map_point(m.lat, m.lon);
+        if !rect.contains(p) { continue; }
+        let size = 7.0;
+        painter.add(egui::Shape::convex_polygon(vec![
+            pos2(p.x, p.y - size), pos2(p.x + size, p.y),
+            pos2(p.x, p.y + size), pos2(p.x - size, p.y),
+        ], Color32::from_rgb(0xE6, 0x7E, 0x22), Stroke::new(1.0, Color32::WHITE)));
+        painter.text(pos2(p.x, p.y - 11.0), egui::Align2::CENTER_BOTTOM,
+                     &m.name, egui::FontId::proportional(11.0), style::NAV);
+    }
+
+    // 停车点（蓝底 P 泪滴 + 已停时长）
+    for spot in parking {
+        let p = map_point(spot.lat, spot.lon);
+        if !rect.contains(p) { continue; }
+        painter.circle_filled(pos2(p.x, p.y), 9.0, Color32::from_rgb(0x2E, 0x6D, 0xB4));
+        painter.circle_stroke(pos2(p.x, p.y), 9.0, Stroke::new(1.5, Color32::WHITE));
+        painter.text(pos2(p.x, p.y), egui::Align2::CENTER_CENTER, "P",
+                     egui::FontId::proportional(11.0), Color32::WHITE);
+        let mins = crate::data::parking::Parking::minutes(spot);
+        painter.text(pos2(p.x, p.y + 14.0), egui::Align2::CENTER_TOP,
+                     format!("停 {} 分钟", mins), egui::FontId::proportional(10.0), style::NAV);
     }
 
     // 途经点标记
