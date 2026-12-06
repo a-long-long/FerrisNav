@@ -212,7 +212,7 @@ fn grid_step(zoom: f64) -> f64 {
 /// 导航顶栏：转向图标 / 距下一转向 / 路名 / 限速牌（对齐 nav-desktop nav_top）
 pub fn nav_top(ui: &mut egui::Ui, gps: &GpsInfo, settings: &crate::core::settings::Settings, ns: &crate::model::route::NavState) {
     let units = Units::from_str(&settings.get(crate::core::settings::K_UNITS, "METRIC"));
-    let icon = if ns.index >= 0 { "→" } else { "◎" };
+    let icon = if ns.index >= 0 { "转" } else { "定" };
     let dist = crate::core::units::format_distance(ns.dist_to_next, units);
     style::card_frame(ui).show(ui, |ui| {
         ui.horizontal(|ui| {

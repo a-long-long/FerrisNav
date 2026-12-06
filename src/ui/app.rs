@@ -900,21 +900,22 @@ impl eframe::App for App {
                         ui.add(egui::Button::new(icon).min_size(egui::vec2(46.0, 46.0)))
                             .on_hover_text(tip).clicked()
                     };
-                    if btn(ui, "◎", "定位到当前位置") { self.follow = true; }
+                    // 使用 Roboto/DroidSansFallback 确实覆盖的 ASCII 与汉字，避免 ◎➤☰ 等显示为方框
+                    if btn(ui, "定", "定位到当前位置") { self.follow = true; }
                     if btn(ui, "+", "放大") { self.zoom = (self.zoom + 1.0).min(20.0); }
-                    if btn(ui, "−", "缩小") { self.zoom = (self.zoom - 1.0).max(2.0); }
+                    if btn(ui, "-", "缩小") { self.zoom = (self.zoom - 1.0).max(2.0); }
                     if btn(ui, "N", "指北 / 地图朝向循环") { self.handle_action(Action::OrientationCycle); }
-                    if btn(ui, "➤", "路线规划") { self.route_exists = true; }
-                    if btn(ui, "⊞", "切换坐标网格") { /* TODO */ }
+                    if btn(ui, "路", "路线规划") { self.route_exists = true; }
+                    if btn(ui, "格", "切换坐标网格") { /* TODO */ }
                     let dn = self.settings.get(settings::K_DAYNIGHT, "auto");
-                    let dn_icon = if dn == "night" { "☾" } else if dn == "day" { "☀" } else { "◐" };
+                    let dn_icon = if dn == "night" { "夜" } else if dn == "day" { "昼" } else { "自" };
                     if btn(ui, dn_icon, "昼夜模式") {
                         let next = if dn == "auto" { "day" } else if dn == "day" { "night" } else { "auto" };
                         self.settings.put(settings::K_DAYNIGHT, next); self.need_save = true;
                     }
-                    let vol_icon = if self.voice.is_enabled() { "♪" } else { "×" };
+                    let vol_icon = if self.voice.is_enabled() { "音" } else { "静" };
                     if btn(ui, vol_icon, "语音播报开关") { self.handle_action(Action::ToggleVoice); }
-                    if btn(ui, "☰", "主菜单（地图/昼夜/POI/收藏/退出…）") { self.menu_open = !self.menu_open; }
+                    if btn(ui, "单", "主菜单（地图/昼夜/POI/收藏/退出…）") { self.menu_open = !self.menu_open; }
                 });
             });
 
