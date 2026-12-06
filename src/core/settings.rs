@@ -139,6 +139,7 @@ pub const K_ALARM: &str = "alarm.";
 pub const K_TILE: &str = "tile.source";
 pub const K_TILE_CUSTOM: &str = "tile.custom.";
 pub const K_MBTILES: &str = "mbtiles.sources"; // 分号分隔的本地 MBTiles 路径
+pub const K_HUD_LAYOUT: &str = "ui.hudLayout"; // "phone"（四角）或 "desktop"（右侧竖排）
 pub const K_GRID_MODE: &str = "map.gridMode"; // wgs84/utm/gk3/gk6
 pub const K_AVOID: &str = "avoid.";
 pub const K_GPXDIR: &str = "gpx.dir";

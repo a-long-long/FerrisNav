@@ -48,6 +48,7 @@ pub enum Action {
     StartNavigation,
     StopNavigation,
     ToggleVoice,
+    CycleGridMode,
     TestVoice,
     FavAddHere,
     FavList,
@@ -245,6 +246,12 @@ pub fn show(
                         if ui.button("关于").clicked() { action = Action::About; }
                     });
                     // 13. 语音
+                    menu_section(ui, "坐标网格", |ui| {
+                        if ui.button("切换坐标网格模式").clicked() {
+                            action = Action::CycleGridMode;
+                        }
+                        ui.label(format!("当前: {}", settings.get("grid.mode", "wgs84")));
+                    });
                     menu_section(ui, "语音播报", |ui| {
                         toggle(ui, "语音播报", settings, "voice", true, &mut action, Action::ToggleVoice);
                         if ui.button("测试播报（前方道路）").clicked() { action = Action::TestVoice; }
