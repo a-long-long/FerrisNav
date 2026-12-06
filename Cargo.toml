@@ -43,6 +43,9 @@ rusqlite = { version = "0.31", features = ["bundled"] }
 # OsmAnd 官方 SVG POI 图标渲染
 resvg = "0.41"
 
+# OBF 地图包下载（zip 解压）
+zip = "2"
+
 # 坐标转换（复用 nmea_reader）
 # 已内嵌于 coords/mod.rs
 

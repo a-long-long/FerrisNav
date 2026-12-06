@@ -1,5 +1,6 @@
 // 数据层：对齐 nav-desktop data/（收藏、GPX 轨迹）
 pub mod favorites;
+pub mod downloader;
 pub mod gpx;
 pub mod markers;
 pub mod parking;

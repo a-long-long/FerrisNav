@@ -84,6 +84,10 @@ pub struct App {
     transit_plan: Option<crate::route::transit_planner::TransitPlan>,
     markers: crate::data::markers::MapMarkers,
     parking: crate::data::parking::Parking,
+    downloader: crate::data::downloader::DownloadManager,
+    download_items: Vec<crate::data::downloader::DownloadItem>,
+    download_filter: String,
+    download_progress: Option<(String, u64, u64)>,
     route: Option<crate::model::route::Route>,
     alt_routes: Vec<(crate::route::astar::PlanProfile, crate::model::route::Route)>,
     route_from: Option<(f64, f64)>,
@@ -178,6 +182,11 @@ impl Default for App {
             transit_plan: None,
             markers: crate::data::markers::MapMarkers::load(),
             parking: crate::data::parking::Parking::load(),
+            downloader: crate::data::downloader::DownloadManager::new(
+                crate::data::downloader::DownloadManager::default_dir()),
+            download_items: Vec::new(),
+            download_filter: String::new(),
+            download_progress: None,
             route: None,
             alt_routes: Vec::new(),
             route_from: None,
@@ -636,6 +645,26 @@ impl App {
                 self.voice.say("前方300米右转，进入南京路");
                 self.hint = format!("测试播报已排队（后端: {}）", self.voice.backend_name());
             }
+            Action::DownloadMap => {
+                let url = crate::data::downloader::INDEX_URL.to_string();
+                let (tx, rx) = std::sync::mpsc::channel();
+                std::thread::spawn(move || {
+                    let result = ureq::get(&url).call()
+                        .map_err(|e| format!("请求索引失败: {}", e))
+                        .and_then(|r| r.into_string().map_err(|e| e.to_string()))
+                        .and_then(|s| crate::data::downloader::parse_index_xml(&s));
+                    let _ = tx.send(result);
+                });
+                match rx.recv_timeout(std::time::Duration::from_secs(15)) {
+                    Ok(Ok(items)) => {
+                        self.hint = format!("在线地图索引 {} 项", items.len());
+                        self.download_items = items;
+                        self.show_results = true;
+                    }
+                    Ok(Err(e)) => self.hint = format!("获取索引失败: {}", e),
+                    Err(_) => self.hint = "获取索引超时".into(),
+                }
+            }
             Action::ExportPng => {
                 self.dialog = Some(Dialog::Input {
                     title: "导出地图 PNG".into(),
@@ -789,7 +818,6 @@ impl App {
                 self.measure = if m == "off" { None } else { Some(m) };
                 self.measure_points.clear();
             }
-            Action::ExportPng => { self.hint = "导出 PNG：待接入".into(); }
             Action::Fullscreen => { /* 由 eframe 处理 */ }
             Action::Help => self.dialog = Some(Dialog::Help),
             Action::About => self.dialog = Some(Dialog::About),
@@ -897,6 +925,22 @@ impl eframe::App for App {
         // 在线瓦片/地形后台下载完成 → 重绘以显示新纹理
         if self.layers.poll_downloads() { ctx.request_repaint(); }
 
+        // 地图下载进度
+        if let Some(ev) = self.downloader.poll() {
+            match ev {
+                crate::data::downloader::DownloadEvent::Progress { name, done, total } => {
+                    self.download_progress = Some((name, done, total));
+                }
+                crate::data::downloader::DownloadEvent::Done { name, .. } => {
+                    self.hint = format!("已安装地图: {}", name);
+                    self.download_progress = None;
+                }
+                crate::data::downloader::DownloadEvent::Failed { name, error } => {
+                    self.hint = format!("下载 {} 失败: {}", name, error);
+                    self.download_progress = None;
+                }
+            }
+        }
         // 在线地名搜索结果（Photon）
         if let Some(res) = self.geocoder.poll() {
             if !res.reverse && res.query == self.search_text {
@@ -1370,6 +1414,28 @@ impl eframe::App for App {
                             transit_section(ui, &self.transit_stop_results, &self.transit_route_results,
                                             &mut self.view_lat, &mut self.view_lon, &mut self.follow,
                                             &mut self.selected_poi, &mut self.hint);
+                            if !self.download_items.is_empty() {
+                                ui.separator();
+                                ui.label(egui::RichText::new("在线地图下载").strong());
+                                ui.text_edit_singleline(&mut self.download_filter);
+                                let filter = self.download_filter.to_ascii_lowercase();
+                                let shown: Vec<_> = self.download_items.iter()
+                                    .filter(|it| filter.is_empty() || it.name.to_ascii_lowercase().contains(&filter)
+                                        || it.description.to_ascii_lowercase().contains(&filter))
+                                    .take(40).collect();
+                                for it in shown {
+                                    if ui.button(format!("{} · {:.1} MB · {}",
+                                        it.display_name(), it.size_mb, it.date)).clicked() {
+                                        self.downloader.download(it.clone());
+                                        self.hint = format!("开始下载 {}", it.name);
+                                    }
+                                }
+                                if let Some((name, done, total)) = &self.download_progress {
+                                    let pct = if *total > 0 { *done as f32 / *total as f32 } else { 0.0 };
+                                    ui.label(format!("下载 {}: {:.0}%", name, pct * 100.0));
+                                    ui.add(egui::ProgressBar::new(pct));
+                                }
+                            }
                             if let Some(plan) = &self.transit_plan {
                                 ui.separator();
                                 ui.label(egui::RichText::new(format!("公交行程 · 约 {:.0} 分钟",
