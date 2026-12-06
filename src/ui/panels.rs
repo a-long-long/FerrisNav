@@ -105,7 +105,7 @@ pub fn map_canvas(
             let p = proj.from_latlon(lat, view_lon);
             let y = p.1;
             if y >= rect.top() && y <= rect.bottom() {
-                painter.line_segment([pos2(rect.left(), y), pos2(rect.right(), y)], Stroke::new(0.5, grid_color));
+                painter.line_segment([pos2(rect.left(), y), pos2(rect.right(), y)], Stroke::new(0.5_f32, grid_color));
             }
             lat += step;
         }
@@ -114,7 +114,7 @@ pub fn map_canvas(
             let p = proj.from_latlon(view_lat, lon);
             let x = p.0;
             if x >= rect.left() && x <= rect.right() {
-                painter.line_segment([pos2(x, rect.top()), pos2(x, rect.bottom())], Stroke::new(0.5, grid_color));
+                painter.line_segment([pos2(x, rect.top()), pos2(x, rect.bottom())], Stroke::new(0.5_f32, grid_color));
             }
             lon += step;
         }
@@ -130,8 +130,8 @@ pub fn map_canvas(
         if r.points.len() >= 2 {
             let pts: Vec<Pos2> = r.points.iter()
                 .map(|&(lat, lon)| map_point(lat, lon)).collect();
-            painter.add(egui::Shape::line(pts.clone(), Stroke::new(9.0, Color32::from_rgba_unmultiplied(20, 58, 92, 160))));
-            painter.add(egui::Shape::line(pts, Stroke::new(5.0, style::BLUE)));
+            painter.add(egui::Shape::line(pts.clone(), Stroke::new(9.0_f32, Color32::from_rgba_unmultiplied(20, 58, 92, 160))));
+            painter.add(egui::Shape::line(pts, Stroke::new(5.0_f32, style::BLUE)));
         }
     }
 
@@ -139,13 +139,13 @@ pub fn map_canvas(
     if show_gpx && gpx_points.len() >= 2 {
         let pts: Vec<Pos2> = gpx_points.iter()
             .map(|p| map_point(p.lat, p.lon)).collect();
-        painter.add(egui::Shape::line(pts, Stroke::new(3.0, Color32::from_rgb(0xD3, 0x2F, 0x2F))));
+        painter.add(egui::Shape::line(pts, Stroke::new(3.0_f32, Color32::from_rgb(0xD3, 0x2F, 0x2F))));
     }
     // 实时记录轨迹（红色粗线）
     if track_rec.is_on() && track_rec.points.len() >= 2 {
         let pts: Vec<Pos2> = track_rec.points.iter()
             .map(|p| map_point(p.lat, p.lon)).collect();
-        painter.add(egui::Shape::line(pts, Stroke::new(4.0, Color32::from_rgb(0xE4, 0x57, 0x2E))));
+        painter.add(egui::Shape::line(pts, Stroke::new(4.0_f32, Color32::from_rgb(0xE4, 0x57, 0x2E))));
     }
 
     // 收藏标记（五角星，对齐 nav-desktop FeatureDeco）
@@ -191,7 +191,7 @@ pub fn map_canvas(
         }
         if !icon_drawn {
             painter.circle_filled(pos2(x, y), if is_sel { 8.0 } else { 5.0 }, color);
-            painter.circle_stroke(pos2(x, y), if is_sel { 11.0 } else { 7.0 }, Stroke::new(1.5, Color32::WHITE));
+            painter.circle_stroke(pos2(x, y), if is_sel { 11.0 } else { 7.0 }, Stroke::new(1.5_f32, Color32::WHITE));
         }
         if is_sel && !poi.display_name().is_empty() {
             painter.text(pos2(x, y - 14.0), egui::Align2::CENTER_BOTTOM,
@@ -207,7 +207,7 @@ pub fn map_canvas(
         painter.add(egui::Shape::convex_polygon(vec![
             pos2(p.x, p.y - size), pos2(p.x + size, p.y),
             pos2(p.x, p.y + size), pos2(p.x - size, p.y),
-        ], Color32::from_rgb(0xE6, 0x7E, 0x22), Stroke::new(1.0, Color32::WHITE)));
+        ], Color32::from_rgb(0xE6, 0x7E, 0x22), Stroke::new(1.0_f32, Color32::WHITE)));
         painter.text(pos2(p.x, p.y - 11.0), egui::Align2::CENTER_BOTTOM,
                      &m.name, egui::FontId::proportional(11.0), style::NAV);
     }
@@ -217,7 +217,7 @@ pub fn map_canvas(
         let p = map_point(spot.lat, spot.lon);
         if !rect.contains(p) { continue; }
         painter.circle_filled(pos2(p.x, p.y), 9.0, Color32::from_rgb(0x2E, 0x6D, 0xB4));
-        painter.circle_stroke(pos2(p.x, p.y), 9.0, Stroke::new(1.5, Color32::WHITE));
+        painter.circle_stroke(pos2(p.x, p.y), 9.0, Stroke::new(1.5_f32, Color32::WHITE));
         painter.text(pos2(p.x, p.y), egui::Align2::CENTER_CENTER, "P",
                      egui::FontId::proportional(11.0), Color32::WHITE);
         let mins = crate::data::parking::Parking::minutes(spot);
@@ -251,18 +251,18 @@ pub fn map_canvas(
     if gps.fix_valid && gps.latitude != 0.0 {
         let c = map_point(gps.latitude, gps.longitude);
         painter.circle_filled(c, 7.0, style::BLUE);
-        painter.circle_stroke(c, 12.0, Stroke::new(2.0, Color32::WHITE));
+        painter.circle_stroke(c, 12.0, Stroke::new(2.0_f32, Color32::WHITE));
         // 航向箭头
         let heading = gps.track_deg.to_radians();
         let tip = Pos2::new(c.x + 18.0 * heading.sin() as f32, c.y - 18.0 * heading.cos() as f32);
-        painter.line_segment([c, tip], Stroke::new(2.5, style::ACCENT));
+        painter.line_segment([c, tip], Stroke::new(2.5_f32, style::ACCENT));
     }
 
     // 中心十字（未跟随时）
     if !follow {
         let c = rect.center();
-        painter.line_segment([pos2(c.x - 8.0, c.y), pos2(c.x + 8.0, c.y)], Stroke::new(1.0, Color32::GRAY));
-        painter.line_segment([pos2(c.x, c.y - 8.0), pos2(c.x, c.y + 8.0)], Stroke::new(1.0, Color32::GRAY));
+        painter.line_segment([pos2(c.x - 8.0, c.y), pos2(c.x + 8.0, c.y)], Stroke::new(1.0_f32, Color32::GRAY));
+        painter.line_segment([pos2(c.x, c.y - 8.0), pos2(c.x, c.y + 8.0)], Stroke::new(1.0_f32, Color32::GRAY));
     }
 
     // 测量模式提示
@@ -272,7 +272,7 @@ pub fn map_canvas(
                 .map(|&(lat, lon)| map_point(lat, lon))
                 .collect();
             if m == "area" && pts.len() >= 3 { pts.push(pts[0]); }
-            painter.add(egui::Shape::line(pts.clone(), Stroke::new(2.0, style::ACCENT)));
+            painter.add(egui::Shape::line(pts.clone(), Stroke::new(2.0_f32, style::ACCENT)));
             for &p in &pts { painter.circle_filled(p, 4.0, style::ACCENT); }
             let result = if m == "area" && measure_points.len() >= 3 {
                 format!("面积 {:.3} km²", crate::map::measure::polygon_area(measure_points) / 1e6)
@@ -310,7 +310,7 @@ fn grid_step(zoom: f64) -> f64 {
 }
 
 /// 导航顶栏：转向图标 / 距下一转向 / 路名 / 限速牌（对齐 nav-desktop nav_top）
-pub fn nav_top(ui: &mut egui::Ui, gps: &GpsInfo, settings: &crate::core::settings::Settings, ns: &crate::model::route::NavState) {
+pub fn nav_top(ui: &mut egui::Ui, _gps: &GpsInfo, settings: &crate::core::settings::Settings, ns: &crate::model::route::NavState) {
     let units = Units::from_str(&settings.get(crate::core::settings::K_UNITS, "METRIC"));
     let icon = if ns.index >= 0 { "转" } else { "定" };
     let dist = crate::core::units::format_distance(ns.dist_to_next, units);
@@ -402,10 +402,10 @@ pub fn skyplot_panel(ui: &mut egui::Ui, gps: &GpsInfo) {
         let rect = resp.rect;
         let center = rect.center();
         let radius = rect.width().min(rect.height()) / 2.0 - 8.0;
-        painter.circle_stroke(center, radius, Stroke::new(1.0, Color32::GRAY));
-        painter.circle_stroke(center, radius * 0.5, Stroke::new(0.5, Color32::DARK_GRAY));
-        painter.line_segment([pos2(center.x - radius, center.y), pos2(center.x + radius, center.y)], Stroke::new(0.5, Color32::DARK_GRAY));
-        painter.line_segment([pos2(center.x, center.y - radius), pos2(center.x, center.y + radius)], Stroke::new(0.5, Color32::DARK_GRAY));
+        painter.circle_stroke(center, radius, Stroke::new(1.0_f32, Color32::GRAY));
+        painter.circle_stroke(center, radius * 0.5, Stroke::new(0.5_f32, Color32::DARK_GRAY));
+        painter.line_segment([pos2(center.x - radius, center.y), pos2(center.x + radius, center.y)], Stroke::new(0.5_f32, Color32::DARK_GRAY));
+        painter.line_segment([pos2(center.x, center.y - radius), pos2(center.x, center.y + radius)], Stroke::new(0.5_f32, Color32::DARK_GRAY));
         painter.text(pos2(center.x, center.y - radius - 4.0), egui::Align2::CENTER_BOTTOM, "N",
                      egui::FontId::proportional(11.0), Color32::LIGHT_GRAY);
         for sat in &gps.sats {

@@ -1,7 +1,7 @@
 // 收藏系统：对齐 nav-desktop data/Favorites.java
 // 持久化格式：OsmAnd 官方 GPX（~/.navdesktop/favorites.gpx），wpt + extensions(points_groups)
 
-use crate::model::proj::{lat_to_y31, lon_to_x31, x31_to_lon, y31_to_lat};
+use crate::model::proj::{lat_to_y31, lon_to_x31};
 use std::fs;
 use std::path::PathBuf;
 

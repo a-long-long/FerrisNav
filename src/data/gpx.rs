@@ -1,7 +1,9 @@
 // GPX 轨迹：对齐 nav-desktop data/Gpx.java + GpxTrack.java + TrackRecorder.java
 // 解析 trk/trkseg/trkpt（兜底 rte/wpt）、统计、轨迹记录、路线三段式导出
 
-use crate::model::route::{Maneuver, Route};
+use crate::model::route::Route;
+#[cfg(test)]
+use crate::model::route::Maneuver;
 use std::fs;
 
 /// 轨迹点（对齐 Gpx.Pt）

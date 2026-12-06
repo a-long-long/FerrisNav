@@ -45,10 +45,10 @@ impl Proj {
         }
     }
 
-    pub fn from_latlon(&self, lat: f64, lon: f64) -> egui_pos {
+    pub fn from_latlon(&self, lat: f64, lon: f64) -> EguiPos {
         let dx = (lon_to_x31(lon) - self.cx31) * self.k;
         let dy = (lat_to_y31(lat) - self.cy31) * self.k;
-        egui_pos((dx * self.cos - dy * self.sin + self.hw) as f32,
+        EguiPos((dx * self.cos - dy * self.sin + self.hw) as f32,
                  (dx * self.sin + dy * self.cos + self.hh) as f32)
     }
     pub fn px(&self, x31: f64, y31: f64) -> f32 {
@@ -76,7 +76,7 @@ impl Proj {
 }
 
 #[derive(Clone, Copy, Debug)]
-pub struct egui_pos(pub f32, pub f32);
-impl From<egui_pos> for eframe::egui::Pos2 {
-    fn from(p: egui_pos) -> Self { eframe::egui::pos2(p.0, p.1) }
+pub struct EguiPos(pub f32, pub f32);
+impl From<EguiPos> for eframe::egui::Pos2 {
+    fn from(p: EguiPos) -> Self { eframe::egui::pos2(p.0, p.1) }
 }

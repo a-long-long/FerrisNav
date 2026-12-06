@@ -296,7 +296,7 @@ fn probe_data(path: Option<&str>) {
     }
     // 再当 OsmAnd 收藏解析（从临时路径读取）
     let s = std::fs::read_to_string(path).unwrap_or_default();
-    let mut f = Favorites::default();
+    let f = Favorites::default();
     // 用公开的从字符串解析（通过写临时文件绕开私有方法）— 直接测 to_gpx 往返在单元测试里
     println!("  收藏格式检测: {} 个 <wpt>", s.matches("<wpt").count());
     let _ = &f;

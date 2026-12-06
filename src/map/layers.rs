@@ -212,7 +212,7 @@ impl LayerRenderer {
                         } else {
                             egui::Color32::from_rgba_unmultiplied(0x9C, 0x56, 0x15, 0x55)
                         };
-                        let width = if *is_major { 1.2 } else { 0.7 };
+                        let width = if *is_major { 1.2 } else { 0.7_f32 };
                         for &(x1, y1, x2, y2) in segs {
                             let p1 = egui::pos2(
                                 (sx + x1 as f64 / 256.0 * px_per_tile) as f32,
@@ -361,14 +361,14 @@ impl LayerRenderer {
                         for i in 0..N {
                             painter.line_segment(
                                 [wire_positions[j * stride + i], wire_positions[j * stride + i + 1]],
-                                egui::Stroke::new(0.5, wc));
+                                egui::Stroke::new(0.5_f32, wc));
                         }
                     }
                     for i in (0..=N).step_by(4) {
                         for j in 0..N {
                             painter.line_segment(
                                 [wire_positions[j * stride + i], wire_positions[(j + 1) * stride + i]],
-                                egui::Stroke::new(0.5, wc));
+                                egui::Stroke::new(0.5_f32, wc));
                         }
                     }
                 }

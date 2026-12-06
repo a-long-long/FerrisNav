@@ -4,7 +4,6 @@
 // 等高线：marching squares + 按 zoom 的间隔表
 
 use crate::map::tiles::TileCache;
-use crate::model::proj::{lon_to_x31, lat_to_y31};
 use std::collections::HashMap;
 use std::fs;
 use std::path::PathBuf;

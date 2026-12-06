@@ -31,6 +31,7 @@ pub struct RenderStyle {
     pub name: String,
     pub default_color: Color32,
     pub rules: Vec<StyleRule>,
+    #[allow(dead_code)] // 变量表已用于规则解析，保留供后续 <apply> 展开
     constants: HashMap<String, String>,
 }
 
@@ -53,7 +54,7 @@ impl RenderStyle {
             let ev = reader.read_event().map_err(|e| format!("XML 解析失败: {}", e))?;
             match &ev {
                 Event::Start(e) | Event::Empty(e) => {
-                    let is_empty = matches!(&ev, Event::Empty(_));
+                    let _is_empty = matches!(&ev, Event::Empty(_));
                     let tag = String::from_utf8_lossy(e.local_name().as_ref()).to_string();
                     let mut attrs: HashMap<String, String> = HashMap::new();
                     for a in e.attributes().with_checks(false).flatten() {

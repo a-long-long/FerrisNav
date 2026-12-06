@@ -3,7 +3,6 @@
 
 use crate::core::settings::{self, Settings};
 use crate::core::style;
-use crate::core::units::Units;
 use crate::gps::{parse_nmea, GpsEvent, GpsInfo, GpsReader};
 use crate::model::chrome::{self, Rects, State as ChromeState};
 use crate::ui::dialogs::{self, Dialog};
@@ -43,6 +42,7 @@ pub struct App {
     view_lat: f64,
     view_lon: f64,
     zoom: f64,
+    #[allow(dead_code)] // 3D Ctrl+拖动旋转待接线（Proj::rotate）
     rotate: f64,
     follow: bool,
     orientation: i32, // 0=北朝上 1=航向朝上 2=手动
@@ -65,7 +65,9 @@ pub struct App {
     layers: crate::map::LayerRenderer,
 
     // --- 数据源输入 ---
+    #[allow(dead_code)] // TCP 定位源地址由 gps/connection.rs 从 settings 直接读取
     tcp_host: String,
+    #[allow(dead_code)]
     tcp_port: String,
     need_save: bool,
 
@@ -127,6 +129,7 @@ pub struct App {
     track_rec: crate::data::gpx::TrackRecorder,
     fav_dialog_idx: Option<usize>,  // 编辑收藏的下标（None=新增）
     show_fav_list: bool,
+    #[allow(dead_code)] // GPX 信息由 show_results 面板内的轨迹统计展示
     show_gpx_info: bool,
     show_grid: bool,
 }
@@ -263,7 +266,7 @@ impl Default for App {
         }
         // 诊断：启动时自动规划一条路线并绘制（FERRISNAV_ROUTE_TEST=1）
         if std::env::var("FERRISNAV_ROUTE_TEST").unwrap_or_default() == "1" {
-            if let Some(g) = app.road_graph.as_ref() {
+            if app.road_graph.is_some() {
                 // 用路网的首尾节点经纬度作为起终点（与 test-astar 一致）
                 let f = app.obf.as_ref().unwrap();
                 if let Ok(ri) = crate::map::obf_routing::read_routing_index(f, None) {
@@ -271,7 +274,6 @@ impl Default for App {
                         let a = ri.roads[0].latlon(0);
                         let last = &ri.roads[ri.roads.len() - 1];
                         let b = last.latlon(last.points_x.len() - 1);
-                        drop(g);
                         app.route_from = Some(a);
                         app.route_to = Some(b);
                         app.compute_route();
@@ -794,7 +796,6 @@ impl App {
                     self.voice.say("开始记录轨迹");
                 }
             }
-            Action::DownloadMap => { self.hint = "地图下载：待接入".into(); }
             Action::ImportGpx => {
                 self.dialog = Some(Dialog::Input {
                     title: "导入 GPX".into(),
@@ -851,7 +852,6 @@ impl App {
                 prompt: "输入分组名称（保存后可在收藏列表中按分组管理）：".into(),
                 key: "__fav_group_new".into(),
             }),
-            Action::ViaDialog => self.dialog = Some(Dialog::ViaDialog),
             Action::AlarmDialog => self.dialog = Some(Dialog::Alarm),
             Action::GpxImport => {
                 self.dialog = Some(Dialog::Input {
@@ -1119,7 +1119,7 @@ impl eframe::App for App {
                     .map(|t| t.elapsed() >= std::time::Duration::from_secs(8))
                     .unwrap_or(true);
                 if self.off_route_ticks >= 8 && cooldown_ok && self.gps.fix_valid {
-                    if let Some(to) = self.route_to {
+                    if let Some(_to) = self.route_to {
                         self.route_from = Some((self.gps.latitude, self.gps.longitude));
                         self.vias.clear();
                         self.last_replan = Some(std::time::Instant::now());

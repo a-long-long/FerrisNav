@@ -17,6 +17,7 @@ struct Edge {
     to: Node,
     dist: f64,      // 米
     speed: f32,     // m/s
+    #[allow(dead_code)] // 避让逻辑通过坐标判断，road_id 保留供后续路段级避让
     road_id: i64,
     name: String,
     highway: String,

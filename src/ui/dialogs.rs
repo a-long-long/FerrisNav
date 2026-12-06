@@ -3,7 +3,6 @@
 
 use eframe::egui;
 use crate::core::settings::{self, Settings};
-use crate::core::style;
 use crate::core::units::Units;
 use crate::ui::menu::vehicle_name;
 
@@ -51,7 +50,7 @@ pub fn show(
         Dialog::Message { title, .. } => title,
     };
     let mut close = false;
-    let mut win = egui::Window::new(title)
+    let _win = egui::Window::new(title)
         .collapsible(false)
         .resizable(true)
         .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
@@ -252,7 +251,7 @@ fn alarm_dialog(ui: &mut egui::Ui, s: &mut Settings, dirty: &mut bool) {
 
 fn via_dialog(ui: &mut egui::Ui) {
     ui.label("途经点列表（待接入路线数据）");
-    ui.horizontal(|ui| { ui.button("删除选中"); ui.button("清空"); });
+    ui.horizontal(|ui| { let _ = ui.button("删除选中"); let _ = ui.button("清空"); });
 }
 
 fn fav_add(ui: &mut egui::Ui, s: &mut Settings) {

@@ -3,10 +3,9 @@
 // Linux/macOS: spd-say → espeak-ng → espeak → pico2wave → festival 命令链
 // 播报用后台线程 + mpsc 队列串行播放，天然不重叠（对齐 Speech 的 LinkedBlockingQueue）
 
-use std::io::{BufRead, BufReader, Write};
+use std::io::Write;
 use std::process::{Child, Command, Stdio};
 use std::sync::mpsc::{self, Receiver, Sender};
-use std::time::Duration;
 
 /// 播放后端类型
 #[derive(Clone, Debug, PartialEq)]

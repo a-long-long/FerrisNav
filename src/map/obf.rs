@@ -183,7 +183,7 @@ impl ObfFile {
             .and_then(|m| m.roots.get(level_idx))
             .ok_or("root 不存在")?;
         let mut out = Vec::new();
-        for &(off, l, t, r, b) in &root.blocks {
+        for &(off, l, t, _r, _b) in &root.blocks {
             if off >= self.buf.len() { continue; }
             let mut outer = Cursor::new(&self.buf[off..]);
             // Java: readMapDataBlocks 前先 readRawVarint32() 作为块长度
