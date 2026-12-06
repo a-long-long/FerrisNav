@@ -5,6 +5,7 @@ pub mod app;
 pub mod dialogs;
 pub mod fonts;
 pub mod menu;
+pub mod icons;
 pub mod theme;
 pub mod panels;
 

@@ -49,6 +49,7 @@ pub struct App {
 
     // --- UI 状态 ---
     palette: crate::ui::theme::Palette,
+    ui_icons: crate::ui::icons::UiIcons,
     search_open: bool,
     search_text: String,
     search_history: Vec<String>,
@@ -163,6 +164,7 @@ impl Default for App {
             follow: true,
             orientation: 0,
             palette: crate::ui::theme::Palette::light(crate::ui::theme::Accent::Default),
+            ui_icons: crate::ui::icons::UiIcons::new(),
             search_open: false,
             search_text: String::new(),
             search_history: Vec::new(),
@@ -1678,41 +1680,77 @@ impl eframe::App for App {
                 });
         }
 
-        // 5. 右侧圆钮列
-        area("right_col").fixed_pos(egui::pos2(rects.right_col.x as f32, rects.right_col.y as f32))
-            .show(ctx, |ui| {
-                ui.set_width(rects.right_col.w as f32);
-                ui.vertical(|ui| {
-                    let btn = |ui: &mut egui::Ui, icon: &str, tip: &str| -> bool {
-                        ui.add(egui::Button::new(icon).min_size(egui::vec2(46.0, 46.0)))
-                            .on_hover_text(tip).clicked()
-                    };
-                    // 使用 Roboto/DroidSansFallback 确实覆盖的 ASCII 与汉字，避免 ◎➤☰ 等显示为方框
-                    if btn(ui, "定", "定位到当前位置") { self.follow = true; }
-                    if btn(ui, "+", "放大") { self.zoom = (self.zoom + 1.0).min(20.0); }
-                    if btn(ui, "-", "缩小") { self.zoom = (self.zoom - 1.0).max(2.0); }
-                    if btn(ui, "N", "指北 / 地图朝向循环") { self.handle_action(Action::OrientationCycle); }
-                    if btn(ui, "路", "路线规划") { self.route_exists = true; }
-                    let grid_resp = ui.button("格").on_hover_text("左键：切换网格 / 右键：WGS84→UTM→高斯3°→高斯6°");
-                    if grid_resp.clicked() { self.show_grid = !self.show_grid; }
-                    if grid_resp.secondary_clicked() {
-                        let cur = self.settings.get(settings::K_GRID_MODE, "wgs84");
-                        let next = match cur.as_str() { "wgs84" => "utm", "utm" => "gk3", "gk3" => "gk6", _ => "wgs84" };
-                        self.settings.put(settings::K_GRID_MODE, next);
-                        self.hint = format!("坐标网格：{}", next);
-                        self.need_save = true;
-                    }
-                    let dn = self.settings.get(settings::K_DAYNIGHT, "auto");
-                    let dn_icon = if dn == "night" { "夜" } else if dn == "day" { "昼" } else { "自" };
-                    if btn(ui, dn_icon, "昼夜模式") {
-                        let next = if dn == "auto" { "day" } else if dn == "day" { "night" } else { "auto" };
-                        self.settings.put(settings::K_DAYNIGHT, next); self.need_save = true;
-                    }
-                    let vol_icon = if self.voice.is_enabled() { "音" } else { "静" };
-                    if btn(ui, vol_icon, "语音播报开关") { self.handle_action(Action::ToggleVoice); }
-                    if btn(ui, "单", "主菜单（地图/昼夜/POI/收藏/退出…）") { self.menu_open = !self.menu_open; }
+        // 5. 右侧圆钮列（OsmAnd 手机版官方图标，替代原汉字按钮）
+        let mut click_locate = false;
+        let mut click_zoom_in = false;
+        let mut click_zoom_out = false;
+        let mut click_orient = false;
+        let mut click_route = false;
+        let mut click_grid = false;
+        let mut click_grid_secondary = false;
+        let mut click_daynight = false;
+        let mut click_voice = false;
+        let mut click_menu = false;
+        {
+            let icons = &mut self.ui_icons;
+            let daynight = self.settings.get(settings::K_DAYNIGHT, "auto").clone();
+            let tint = pal.button_text;
+            let tint_accent = pal.accent;
+            area("right_col").fixed_pos(egui::pos2(rects.right_col.x as f32, rects.right_col.y as f32))
+                .show(ctx, |ui| {
+                    ui.set_width(rects.right_col.w as f32);
+                    ui.vertical(|ui| {
+                        click_locate = icons.button(ui, ctx, crate::ui::icons::UiIcon::MyLocation, 46.0, tint_accent)
+                            || click_locate;
+                        click_zoom_in = icons.button(ui, ctx, crate::ui::icons::UiIcon::ZoomIn, 46.0, tint)
+                            || click_zoom_in;
+                        click_zoom_out = icons.button(ui, ctx, crate::ui::icons::UiIcon::ZoomOut, 46.0, tint)
+                            || click_zoom_out;
+                        click_orient = icons.button(ui, ctx, crate::ui::icons::UiIcon::Compass, 46.0, tint)
+                            || click_orient;
+                        click_route = icons.button(ui, ctx, crate::ui::icons::UiIcon::Navigate, 46.0, tint)
+                            || click_route;
+                        let grid_id = icons.texture(ctx, crate::ui::icons::UiIcon::Layers, 24, tint);
+                        if let Some(id) = grid_id {
+                            let (r, resp) = ui.allocate_exact_size(egui::vec2(46.0, 46.0), egui::Sense::click());
+                            egui::Image::new((id, egui::vec2(24.0, 24.0))).paint_at(ui,
+                                egui::Rect::from_center_size(r.center(), egui::vec2(32.0, 32.0)));
+                            let resp = resp.on_hover_text("左键：切换网格 / 右键：WGS84→UTM→高斯3°→高斯6°");
+                            click_grid = click_grid || resp.clicked();
+                            click_grid_secondary = click_grid_secondary || resp.secondary_clicked();
+                        }
+                        let dn_icon = if daynight == "night" { crate::ui::icons::UiIcon::TwoD }
+                                      else if daynight == "day" { crate::ui::icons::UiIcon::ThreeD }
+                                      else { crate::ui::icons::UiIcon::ConfigureScreen };
+                        click_daynight = icons.button(ui, ctx, dn_icon, 46.0, tint) || click_daynight;
+                        click_voice = icons.button(ui, ctx, crate::ui::icons::UiIcon::Settings, 46.0, tint)
+                            || click_voice;
+                        click_menu = icons.button(ui, ctx, crate::ui::icons::UiIcon::Menu, 46.0, tint)
+                            || click_menu;
+                    });
                 });
-            });
+        }
+        if click_locate { self.follow = true; }
+        if click_zoom_in { self.zoom = (self.zoom + 1.0).min(20.0); }
+        if click_zoom_out { self.zoom = (self.zoom - 1.0).max(2.0); }
+        if click_orient { self.handle_action(Action::OrientationCycle); }
+        if click_route { self.route_exists = true; }
+        if click_grid { self.show_grid = !self.show_grid; }
+        if click_grid_secondary {
+            let cur = self.settings.get(settings::K_GRID_MODE, "wgs84").clone();
+            let next = match cur.as_str() { "wgs84" => "utm", "utm" => "gk3", "gk3" => "gk6", _ => "wgs84" };
+            self.settings.put(settings::K_GRID_MODE, next);
+            self.hint = format!("坐标网格：{}", next);
+            self.need_save = true;
+        }
+        if click_daynight {
+            let dn = self.settings.get(settings::K_DAYNIGHT, "auto").clone();
+            let next = if dn == "auto" { "day" } else if dn == "day" { "night" } else { "auto" };
+            self.settings.put(settings::K_DAYNIGHT, next);
+            self.need_save = true;
+        }
+        if click_voice { self.handle_action(Action::ToggleVoice); }
+        if click_menu { self.menu_open = !self.menu_open; }
 
         // 6. 主菜单
         if self.menu_open {
