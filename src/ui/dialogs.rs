@@ -238,14 +238,21 @@ fn via_dialog(ui: &mut egui::Ui) {
     ui.horizontal(|ui| { ui.button("删除选中"); ui.button("清空"); });
 }
 
-fn fav_add(ui: &mut egui::Ui, _s: &Settings) {
-    let mut name = String::new();
-    let mut desc = String::new();
+fn fav_add(ui: &mut egui::Ui, s: &mut Settings) {
+    let mut name = s.get("__fav_name", "");
+    let mut desc = s.get("__fav_desc", "");
+    let mut group = s.get("__fav_group", "默认");
     ui.horizontal(|ui| { ui.label("名称:"); ui.text_edit_singleline(&mut name); });
     ui.horizontal(|ui| { ui.label("备注:"); ui.text_edit_singleline(&mut desc); });
-    ui.horizontal(|ui| { ui.label("分组:"); ui.button("默认"); });
-    ui.horizontal(|ui| { ui.label("颜色:"); ui.color_edit_button_srgba(&mut style::ACCENT); });
-    ui.horizontal(|ui| { ui.button("取消"); ui.button("保存"); });
+    ui.horizontal(|ui| { ui.label("分组:"); ui.text_edit_singleline(&mut group); });
+    ui.label("保存位置：当前地图中心（可在地图上先定位目标）");
+    s.put("__fav_name", &name);
+    s.put("__fav_desc", &desc);
+    s.put("__fav_group", &group);
+    ui.horizontal(|ui| {
+        if ui.button("取消").clicked() { s.put("__fav_cancel", "1"); }
+        if ui.button("保存").clicked() && !name.trim().is_empty() { s.put("__fav_save", "1"); }
+    });
 }
 
 fn help(ui: &mut egui::Ui) {

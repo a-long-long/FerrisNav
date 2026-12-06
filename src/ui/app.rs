@@ -658,6 +658,30 @@ impl eframe::App for App {
         // 在线瓦片/地形后台下载完成 → 重绘以显示新纹理
         if self.layers.poll_downloads() { ctx.request_repaint(); }
 
+        // 收藏添加对话框：保存 / 取消
+        if self.settings.get("__fav_save", "") == "1" {
+            self.settings.remove("__fav_save");
+            let name = self.settings.get("__fav_name", "");
+            let desc = self.settings.get("__fav_desc", "");
+            let group = self.settings.get("__fav_group", "默认");
+            let mut e = crate::data::favorites::FavoriteEntry::new(&name, self.view_lat, self.view_lon);
+            e.desc = desc;
+            if !group.trim().is_empty() { e.group = group.trim().to_string(); }
+            if self.favorites.add(e) {
+                self.save_favorites();
+                self.hint = format!("已收藏: {}", name);
+            } else {
+                self.hint = "该位置已有同名收藏".into();
+            }
+            for k in ["__fav_name", "__fav_desc", "__fav_group"] { self.settings.remove(k); }
+            self.dialog = None;
+            self.need_save = true;
+        } else if self.settings.get("__fav_cancel", "") == "1" {
+            self.settings.remove("__fav_cancel");
+            for k in ["__fav_name", "__fav_desc", "__fav_group"] { self.settings.remove(k); }
+            self.dialog = None;
+        }
+
         // 设置面板的 POI 类别快搜
         let poi_quick = self.settings.get("__poi_quick", "");
         if !poi_quick.is_empty() {
