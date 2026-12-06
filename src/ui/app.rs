@@ -50,6 +50,7 @@ pub struct App {
     // --- UI 状态 ---
     search_open: bool,
     search_text: String,
+    search_history: Vec<String>,
     menu_open: bool,
     dialog: Option<Dialog>,
     menu_state: MenuState,
@@ -141,6 +142,7 @@ impl Default for App {
             orientation: 0,
             search_open: false,
             search_text: String::new(),
+            search_history: Vec::new(),
             menu_open: false,
             dialog: None,
             menu_state: MenuState { orientation: "北朝上".into() },
@@ -329,6 +331,12 @@ impl App {
 
     /// 执行 POI + 地址搜索（对齐 nav-desktop SearchFieldModel / MapPoi / AddressSearch）
     fn do_search(&mut self, query: &str) {
+        let q = query.trim();
+        if !q.is_empty() {
+            self.search_history.retain(|h| h != q);
+            self.search_history.insert(0, q.to_string());
+            self.search_history.truncate(8);
+        }
         let mut pois: Vec<crate::map::obf_poi::Poi> = Vec::new();
         if let Some(idx) = self.poi_index.as_ref() {
             pois = idx.search_by_name(query, 30).into_iter().cloned().collect();
@@ -885,7 +893,7 @@ impl eframe::App for App {
                                 let q = self.search_text.clone();
                                 self.do_search(&q);
                             }
-                            if ui.button("🔍").clicked() {
+                            if ui.button("搜").clicked() {
                                 let q = self.search_text.clone();
                                 self.do_search(&q);
                             }
@@ -899,6 +907,17 @@ impl eframe::App for App {
                 .show(ctx, |ui| {
                     ui.set_width(rects.cat_bar.w as f32);
                     ui.horizontal_wrapped(|ui| {
+                        if !self.search_history.is_empty() {
+                            ui.label("历史:");
+                            let history = self.search_history.clone();
+                            for h in history.iter().take(5) {
+                                if ui.button(h).clicked() {
+                                    self.search_text = h.clone();
+                                    self.do_search(h);
+                                }
+                            }
+                            ui.separator();
+                        }
                         for c in ["加油", "停车", "餐饮", "酒店", "医院", "银行", "公园", "充电", "超市"] {
                             if ui.button(c).clicked() {
                                 self.search_text = c.into();
