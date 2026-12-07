@@ -1,0 +1,152 @@
+# FerrisNav 运行时与 OsmAnd 手机端功能等价矩阵（PARITY）
+
+> 编写基线：FerrisNav `f3fbc26`；OsmAnd Android 源码 `c22cc36c4e`（本机 `/e/Osmand/OsmAnd`）。
+> 目标：同一套 Rust 项目在 **PC 与 Android** 两端替代 OsmAnd 手机端体验。
+> 硬约束：使用 **OsmAnd 官方地图与官方资源**，不引入自有不兼容格式；安装包只带世界底图 + 基础资源，其余全部 App 内下载。
+> 范围：Rust 重写应用运行时；地图生成工具链另见 `MAPGEN-PARITY.md`。不做 Web、插件市场、云账号服务。
+
+## 状态与优先级
+
+| 标记 | 含义 |
+|---|---|
+| 已对齐 | 功能存在且可直接作为 1:1 基线使用 |
+| 部分 | 有库/核心实现，但未完整接入 PC/Android 运行时 |
+| 缺失 | 当前没有可用实现 |
+| 不在范围 | 明确不替代 |
+
+| 优先级 | 含义 |
+|---|---|
+| P0 | 阻断 1:1 替代，必须先做 |
+| P1 | 核心体验必需，首版范围内 |
+| P2 | 完整体验所需，可后置 |
+| P3 | 长尾/插件/增强 |
+
+## 1. 地图数据与资源
+
+| 功能 | OsmAnd 基线（相对 `/e/Osmand/OsmAnd`） | FerrisNav 当前 | 目标状态 | 验收标准 | 优先级 |
+|---|---|---|---|---|---|
+| OBF mapIndex / 几何读取 | `OsmAnd-java/src/main/java/net/osmand/binary/BinaryMapIndexReader.java` | `src/map/obf.rs`：mapIndex、encoding rules、几何可读 | 部分 | 官方多版本 `.obf` 样本可打开、对象不丢失 | P0 |
+| POI 索引 | `.../binary/BinaryMapPoiReaderAdapter.java` | `src/map/obf_poi.rs`：类别/空间索引已有，POI nameIndex 首版跳过 | 部分 | 官方 POI 名称、类别、坐标与 OsmAnd 一致 | P0 |
+| 地址索引 | `.../binary/BinaryMapAddressReaderAdapter.java` | `src/map/obf_address.rs`：城市/街道/门牌可用 | 部分 | 官方地址索引搜索结果与 OsmAnd 对照 | P0 |
+| 公交索引 | `.../binary/BinaryMapTransportReaderAdapter.java` | `src/map/obf_transport.rs`：站点/线路/跨分块可用 | 部分 | 站点、线路、换乘关系完整读出 | P0 |
+| 路由索引 | `.../binary/BinaryMapRouteReaderAdapter.java` | `src/map/obf_routing.rs`：路网可读，names 占位 | 部分 | 路网名称、限制、速度、层级完整 | P0 |
+| HH 路由数据 | `.../binary/BinaryHHRouteReaderAdapter.java`、`.../router/HHRoutePlanner.java` | 缺失 | 缺失 | 官方 HH 文件可加载并用于规划 | P1 |
+| nameIndex | `.../binary/NameIndexReader.java` | `src/map/obf_nameindex.rs`：当前主要接地址索引 | 部分 | POI/地址/路线名称全部还原，含后缀词典 | P0 |
+| 高度 / 等高线 / 山体阴影 | `.../binary/HeightDataLoader.java`、渲染层 provider | `src/map/terrain.rs` 有库实现，运行时未消费 | 部分 | 官方 `.srtm.obf` 可下载、解码、渲染 | P2 |
+| wiki / travel / depth 索引 | `IndexConstants.java` 定义的文件族 | 缺失 | 缺失 | 官方扩展包可安装与读取 | P2 |
+| 区域树 | `OsmAnd-java/src/main/java/net/osmand/map/OsmandRegions.java` | `src/map/region_tree.rs` + `res/regions.ocbf` | 部分 | 下载页按官方区域树搜索、下载、更新 | P1 |
+| MBTiles | `OsmAnd/src/net/osmand/map/TileSourceManager.java` | `src/map/mbtiles.rs` 库层完整，Slint 无入口 | 部分 | PC/Android 可加载官方/自建 MBTiles | P2 |
+| 官方资源集 | `render.xml`、`rendering_types.xml`、`routing.xml`、`poi_types.xml`、字体、SVG、语音包 | `res/` 已有部分资源，缺版本/许可/registry | 部分 | 官方资源原样可用，版本可追踪、署名合规 | P1 |
+| 资源管理器 | `OsmAnd/src/net/osmand/plus/resources/ResourceManager.java` | `src/data/downloader.rs` 仅基础下载 | 缺失 | 随包 + 下载统一 registry，安装/卸载/更新/校验 | P0 |
+| 官方下载器 | `OsmAnd/src/net/osmand/plus/download/DownloadService.java` | `src/data/downloader.rs` 支持索引与断点续传 | 部分 | 官方索引 XML、Range 续传、后台服务、校验和、增量更新 | P1 |
+
+## 2. 地图渲染
+
+| 功能 | OsmAnd 基线 | FerrisNav 当前 | 目标状态 | 验收标准 | 优先级 |
+|---|---|---|---|---|---|
+| 样式引擎全语义 | `OsmAnd-java/.../render/RenderingRulesStorage.java`、`RenderingRule.java` | `src/map/style_engine.rs`、`src/map/apply_if.rs` 已实现条件与优先级 | 部分 | 官方 `default.render.xml` 全规则求值一致 | P0 |
+| OBF 矢量进入地图帧 | `OsmAnd/src/net/osmand/plus/render/OsmandRenderer.java` | `src/main.rs:1146-1147` 为 `obf_file: None`、`obf_objects: &[]` | 缺失 | 当前视野 OBF 道路/多边形/POI 真实绘制 | P0 |
+| 线宽 / 描边 / 抗锯齿 | `OsmandRenderer.java`、`TextRenderer.java` | 手写 Bresenham/scanline，无线宽与抗锯齿 | 缺失 | 与官方基准截图可接受差异内一致 | P0 |
+| 文字注记与避让 | `OsmandRenderer.java`、`TextRenderer.java` | 缺失 | 缺失 | 中文/英文路名、POI 名、重叠避让可用 | P0 |
+| 官方 SVG 图标 | `res/poi/poi_types.xml` + 图标资源 | `src/map/svg_icons.rs` 仅解析/定位路径，无光栅化依赖 | 部分 | 5106 个官方图标可解码并落到地图 | P1 |
+| XYZ / MBTiles 瓦片 | `TileSourceManager.java`、`MapTileLayer.java` | `src/map/tiles.rs` 已接入 Slint 图层页 | 部分 | 官方在线源与离线瓦片图层稳定 | P1 |
+| 地形 / 3D | `OsmAnd-core/src/Map/AtlasMapRenderer.cpp`、`HillshadeRasterMapLayerProvider.cpp` | `src/map/terrain.rs`、`perspective.rs`、`depth.rs` 库层可用 | 部分 | 官方地形、等高线、3D 透视在 PC/Android 可用 | P2 |
+| 图层体系 | `OsmAnd/src/net/osmand/plus/views/layers/`（40+ 图层） | 无独立图层系统 | 缺失 | 路线/GPX/POI/公交/地形等图层可开关 | P2 |
+| 离屏导出 | `OsmAnd-core` framebuffer 能力 | `src/core/offscreen_map.rs` 可导出 RGBA/PNG，但内容不完整 | 部分 | 导出图与屏幕渲染一致 | P2 |
+
+## 3. 定位与平台能力
+
+| 功能 | OsmAnd 基线 | FerrisNav 当前 | 目标状态 | 验收标准 | 优先级 |
+|---|---|---|---|---|---|
+| NMEA 解析 | `OsmAndLocationProvider.java` + NMEA 相关辅助 | `src/gps/nmea.rs`：GGA/RMC/GSA/GSV 完整 | 部分 | 官方/实采 NMEA 样本解析一致 | P1 |
+| TCP/UDP/串口/模拟/GPX | `plus/simulation/*` | `src/gps/connection.rs`、`serial.rs`、`track.rs` 已实现 | 部分 | PC/Android 均可选择并稳定回放 | P2 |
+| 自动探测与回退 | 官方多 provider 自动选择 | 启动自动探测，6 秒无 fix 回退模拟 | 部分 | 真实硬件/无硬件两种场景可验证 | P2 |
+| Android GMS / Android API 定位 | `LocationServiceHelper.java`、`GmsLocationServiceHelper.java` | 缺失 | 缺失 | Android 真机可取得 GPS/网络定位 | P0 |
+| 传感器 / BLE / ANT+ | `plus/plugins/externalsensors/devices/sensors/*` | 缺失 | 缺失 | 官方外设数据可识别并展示 | P2 |
+| 前台导航服务 / 通知 | `OsmAnd/src/net/osmand/plus/NavigationService.java` | 缺失 | 缺失 | Android 后台导航不被杀，通知常驻 | P0 |
+| 权限与存储 | Android 权限/SAF 体系 | 缺失 | 缺失 | 定位、通知、存储权限与 SAF 完整可用 | P0 |
+
+## 4. 搜索与地理编码
+
+| 功能 | OsmAnd 基线 | FerrisNav 当前 | 目标状态 | 验收标准 | 优先级 |
+|---|---|---|---|---|---|
+| 本地 POI/地址/公交搜索 | `OsmAnd-java/.../search/SearchUICore.java` | `run_search()` 合并三类本地结果 | 部分 | 同类查询结果与 OsmAnd 对照 | P1 |
+| SearchCoreAPI 优先级/半径扩展 | `search/core/SearchCoreAPI.java` | 缺失 | 缺失 | 多源排序、渐进半径、更多结果机制可用 | P1 |
+| 在线地理编码 | `NominatimPoiFilter.java`、`GeocodingLookupService.java` | `src/map/geocoder.rs` Photon 正向，反向未接 | 部分 | Photon/Nominatim 正反查都可用 | P2 |
+| 搜索历史 | `plus/search/history/*` | 缺失 | 缺失 | 历史权重、收藏加权与 OsmAnd 行为一致 | P2 |
+| 快搜按钮 / 要素卡 | `plus/search/dialogs/QuickSearch*` | Slint 仅有通用搜索框与结果行 | 缺失 | 分类快搜、结果要素卡可用 | P2 |
+| 沿路线 POI | `src/map/along.rs` | 库层完整，无 UI | 部分 | UI 可按类别搜索路线周边 POI | P2 |
+
+## 5. 路由
+
+| 功能 | OsmAnd 基线 | FerrisNav 当前 | 目标状态 | 验收标准 | 优先级 |
+|---|---|---|---|---|---|
+| A* 基础规划 | `BinaryRoutePlanner.java` | `src/route/astar.rs`：网格加速、三 profile 库层 | 部分 | 官方路线样本时间/距离可接受差异 | P1 |
+| routing.xml 全语义 | `GeneralRouter.java`、`routing.xml` | `src/route/routing_params.rs` 解析但 A* 未完全消费 | 部分 | 13 profile、37 参数限制/惩罚生效 | P1 |
+| 三方案 / 避让 / 途经点 | `RoutePlannerFrontEnd.java` | 库层有三方案与避让，Slint 只调最快路线 | 部分 | PC/Android UI 可选择方案/避让/途经 | P1 |
+| OSRM 兜底 | `plus/onlinerouting/engine/OsrmEngine.java` | `src/route/osrm.rs` 库层完整，`main.rs` 未引用 | 部分 | A* 失败时自动/手动切换 OSRM | P1 |
+| GraphHopper / ORS | 同目录在线引擎 | 缺失 | 缺失 | 官方在线引擎协议可用 | P2 |
+| HH 分层路由 | `HHRoutePlanner.java`、`HHRoutingDB.java` | 缺失 | 缺失 | HH 文件可用于跨区域快速规划 | P1 |
+| 公交规划 | `TransportRoutePlanner.java` | `src/route/transit_planner.rs` + GTFS 已接 Slint | 部分 | 官方 OBF 公交结果对照，GTFS 可叠加 | P1 |
+| turn-by-turn 数据 | `TurnType.java`、`RouteResultPreparation.java` | Navigator 库层简化 | 部分 | 官方转向类型、合并、路名播报可用 | P1 |
+
+## 6. 导航与语音
+
+| 功能 | OsmAnd 基线 | FerrisNav 当前 | 目标状态 | 验收标准 | 优先级 |
+|---|---|---|---|---|---|
+| 导航状态机 | `plus/routing/RoutingHelper.java` | `src/route/navigator.rs` 库层可用，桌面未实例化 | 部分 | 跟随、偏航、到达、ETA 全链路可用 | P0 |
+| 语音播报决策 | `plus/routing/VoiceRouter.java` | `src/voice/router.rs` 库层可用，桌面未实例化 | 部分 | 800/350/120/70m 分级与官方一致 | P0 |
+| 偏航自动重规划 | `RoutingHelper.java` | 库层有检测，桌面未闭环 | 部分 | 偏航后自动重算并播报 | P1 |
+| TTS 引擎 | `plus/voice/CommandPlayer.java` | `src/voice/tts.rs` 基础 TTS | 部分 | 多语言 TTS/提示音可切换 | P1 |
+| 官方语音包 | `../OsmAnd-resources/voice/`（5738 文件） | 未内置完整语音包 | 缺失 | 下载后可选用官方语音包 | P1 |
+| 后台导航 | `NavigationService.java` | 缺失 | 缺失 | Android 后台持续导航与播报 | P0 |
+
+## 7. UI 与交互
+
+| 功能 | OsmAnd 基线 | FerrisNav 当前 | 目标状态 | 验收标准 | 优先级 |
+|---|---|---|---|---|---|
+| 手机形态主界面 | `MapActivity.java`、`OsmandMapTileView.java` | `ui/main.slint` 抽屉/Bottom Sheet/HUD/Dashboard 骨架 | 部分 | PC/Android 均达到 OsmAnd 手机端主要交互 | P1 |
+| 地图交互层 | `plus/views/layers/`（40+ 图层） | 无完整图层系统 | 缺失 | 图层顺序/开关/点击行为一致 | P2 |
+| 右键/长按菜单与要素卡 | `ContextMenuLayer.java` | QuickActions 有六向轮盘，无要素卡 | 缺失 | PC 右键/Android 长按显示要素信息 | P2 |
+| 设置体系 | `plus/settings/*` | Slint 7 类设置页 | 部分 | 官方设置项与默认值对齐 | P2 |
+| 117 语言翻译 | `res/values-*` | 缺失 | 缺失 | 官方语言资源可加载 | P2 |
+| PC 桌面体验 | nav-desktop 为参照 | Slint 桌面窗口可用 | 部分 | PC 具备与 Android 同等功能与快捷键 | P2 |
+
+## 8. 插件与外部 API
+
+| 功能 | OsmAnd 基线 | FerrisNav 当前 | 目标状态 | 验收标准 | 优先级 |
+|---|---|---|---|---|---|
+| 插件识别 | `OsmAnd/src/net/osmand/plus/plugins/OsmandPlugin.java` | 缺失 | 缺失 | 官方插件 ID/目录/启用状态可识别 | P1 |
+| 插件数据消费 | srtm/weather/aistracker/externalsensors 等插件目录 | 缺失 | 缺失 | 关键插件数据可读取并在 UI 使用 | P2 |
+| Android AIDL API | `OsmAnd-api/src`（101 个 AIDL） | 缺失 | 缺失 | 官方 AIDL 调用样例通过 | P0 |
+| Intent / ContentProvider | OsmAnd Android manifest 与 provider | 缺失 | 缺失 | `geo:`/导航/收藏等外部调用兼容 | P1 |
+| 桌面 IPC/HTTP API | 无直接对应 | 缺失 | 缺失 | PC 侧提供等价本地 API | P1 |
+| 在线服务协议 | 官方 download/routing/geocoding/weather 端点 | 下载与 Photon 部分可用 | 部分 | 官方端点请求/响应协议完全兼容 | P1 |
+
+## 9. 构建、验证与发布
+
+| 功能 | OsmAnd 基线 | FerrisNav 当前 | 目标状态 | 验收标准 | 优先级 |
+|---|---|---|---|---|---|
+| PC 构建 | Gradle / native | `cargo build` + Slint | 部分 | Windows/Linux/macOS 安装包可发布 | P1 |
+| Android 构建 | AGP + flavors + ABI | `src/mobile.rs` 仅 C ABI/JNI 示例 | 缺失 | APK 可安装、登录首启、定位/下载可用 | P0 |
+| 单元测试 | `OsmAnd-java/src/test`、`OsmAnd/test` | 153 lib + 2 bin 测试 | 部分 | 官方样本测试集纳入 CI | P1 |
+| 渲染回归 | `OsmAnd-rendering-tests` | 缺失 | 缺失 | 官方地图 + 官方样式截图对照 | P1 |
+| 资源许可/署名 | OsmAnd 资源许可体系 | 缺失 | 缺失 | 随包与下载资源均有署名/许可页面 | P1 |
+
+## 首版 P0 清单
+
+1. OBF 全索引读取与官方样本兼容测试
+2. 资源管理器 + 官方下载器 + 最小随包资源
+3. OBF 矢量进入 Slint 地图帧
+4. 样式全语义 + 注记 + 图标落地
+5. 导航状态机与语音闭环
+6. Android 平台层：定位、权限、前台服务、通知、存储
+7. AIDL/Intent 外部 API 兼容
+8. Android APK 构建与真机冒烟
+
+## 维护规则
+
+- 每完成一个功能，必须同时更新：OsmAnd 基线路径、FerrisNav 实现路径、验收样本、状态与优先级。
+- “已对齐”必须有自动化测试或可复现截图/日志作为证据。
+- 官方资源版本升级时，重新跑渲染、路由、搜索、OBF 兼容基线。
+- 本文件只管运行时；地图生成器功能写进 `MAPGEN-PARITY.md`。
