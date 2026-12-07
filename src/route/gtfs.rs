@@ -200,7 +200,6 @@ impl Gtfs {
         for (id, (stop_ids, arrivals_sec)) in grouped {
             let route_id = trip_routes.get(&id).cloned().unwrap_or_default();
             let service_id = trip_services.get(&id).cloned().unwrap_or_default();
-            let idx = out.trips.len();
             out.trips.push(GtfsTrip { trip_id: id, route_id, service_id, stop_ids, arrivals_sec });
         }
         out.trips.sort_by(|a, b| a.trip_id.cmp(&b.trip_id));

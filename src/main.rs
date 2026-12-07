@@ -102,6 +102,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     });
     let w_handle = window.as_weak();
+    window.on_daynight_pressed(move || {
+        if let Some(w) = w_handle.upgrade() {
+            let night = !w.get_night();
+            w.set_night(night);
+            w.set_hint(if night { "夜间地图".into() } else { "日间地图".into() });
+            render_map_frame(&w);
+        }
+    });
+    let w_handle = window.as_weak();
     window.on_menu_pressed(move || {
         if let Some(w) = w_handle.upgrade() {
             w.set_hint("☰ 主菜单（待接入）".into());
@@ -112,61 +121,34 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
-/// 用离屏渲染器生成一帧地图，喂给 Slint Image
+/// 用真实离屏渲染管线生成一帧地图，喂给 Slint Image
+/// 渲染输入：当前视野中心 + 缩放 + GPS 中心红点 + 昼夜（由设置注入）
 fn render_map_frame(window: &FerrisNavWindow) {
-    let lat = window.get_view_lat();
-    let lon = window.get_view_lon();
-    let zoom = window.get_zoom();
-
-    // 离屏渲染到 480x800（窗口尺寸）
+    let lat = window.get_view_lat() as f64;
+    let lon = window.get_view_lon() as f64;
+    let zoom = window.get_zoom() as f64;
+    let night = window.get_night();
     let input = ferrisnav::core::offscreen_map::OffscreenMapInput {
-        view_lat: lat as f64,
-        view_lon: lon as f64,
-        zoom: zoom as f64,
+        view_lat: lat,
+        view_lon: lon,
+        zoom,
         width: 480,
         height: 800,
         obf_file: None,
         obf_objects: &[],
-        gps_lat: None,
-        gps_lon: None,
+        gps_lat: Some(lat), // 视野中心即当前定位（后续接 GPS 源）
+        gps_lon: Some(lon),
         route_points: &[],
-        night: true,
+        night,
     };
-
-    // 渲染到临时 PNG 再读回像素（简化：直接画到 SharedPixelBuffer）
-    let mut buffer = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::new(480, 800);
-    {
-        let slice = buffer.make_mut_bytes();
-        // 夜间底色
-        for y in 0..800u32 {
-            for x in 0..480u32 {
-                let idx = ((y * 480 + x) * 4) as usize;
-                slice[idx] = 0x1e;     // R
-                slice[idx + 1] = 0x22; // G
-                slice[idx + 2] = 0x28; // B
-                slice[idx + 3] = 255;  // A
-            }
+    match ferrisnav::core::offscreen_map::render_to_rgba(&input) {
+        Ok((w, h, rgba)) => {
+            let mut buffer = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::new(w, h);
+            buffer.make_mut_bytes().copy_from_slice(&rgba);
+            window.set_map_frame(slint::Image::from_rgba8(buffer));
         }
-        // 中心红点（GPS 占位）
-        let cx = 240i32;
-        let cy = 400i32;
-        for y in (cy - 8)..=(cy + 8) {
-            for x in (cx - 8)..=(cx + 8) {
-                if (x - cx).pow(2) + (y - cy).pow(2) <= 64 {
-                    if x >= 0 && x < 480 && y >= 0 && y < 800 {
-                        let idx = ((y * 480 + x) * 4) as usize;
-                        slice[idx] = 220;
-                        slice[idx + 1] = 40;
-                        slice[idx + 2] = 40;
-                        slice[idx + 3] = 255;
-                    }
-                }
-            }
-        }
+        Err(e) => window.set_hint(format!("地图渲染失败: {}", e).into()),
     }
-
-    window.set_map_frame(slint::Image::from_rgba8(buffer));
-    let _ = input; // 离屏管线预留
 }
 
 fn probe_transport(path: Option<&str>) {

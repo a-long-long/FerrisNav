@@ -9,9 +9,7 @@
 //
 // 这是"真地图"而非"截图"——屏幕大小的导出图永远清晰，不依赖窗口是否被遮挡。
 
-use crate::core::settings::Settings;
 use crate::map::obf::{MapObject, ObfFile};
-use crate::map::style_engine::{RenderContext, RuleKind, StyleRule};
 use crate::model::proj::Proj;
 use image::{Rgba, RgbaImage};
 
@@ -33,6 +31,23 @@ pub struct OffscreenMapInput<'a> {
 
 /// 离屏渲染一张地图 PNG
 pub fn render_to_png(path: &str, input: &OffscreenMapInput) -> Result<(), String> {
+    let img = render_to_image(input)?;
+    if let Some(p) = std::path::Path::new(path).parent() {
+        if !p.as_os_str().is_empty() {
+            std::fs::create_dir_all(p).map_err(|e| format!("创建目录失败: {}", e))?;
+        }
+    }
+    img.save(path).map_err(|e| format!("保存 PNG 失败: {}", e))
+}
+
+/// 离屏渲染为 RGBA 字节（Slint `SharedPixelBuffer` 直接消费，避免 PNG 往返）
+pub fn render_to_rgba(input: &OffscreenMapInput) -> Result<(u32, u32, Vec<u8>), String> {
+    let img = render_to_image(input)?;
+    Ok((img.width(), img.height(), img.into_raw()))
+}
+
+/// 渲染核心：返回 RGBA 图像，PNG 导出与 GUI 帧共用同一管线
+pub fn render_to_image(input: &OffscreenMapInput) -> Result<RgbaImage, String> {
     if input.width == 0 || input.height == 0 {
         return Err("导出尺寸必须 > 0".into());
     }
@@ -86,12 +101,7 @@ pub fn render_to_png(path: &str, input: &OffscreenMapInput) -> Result<(), String
         img.put_pixel(x, h - 1, Rgba([0, 0, 0, 255]));
     }
 
-    if let Some(p) = std::path::Path::new(path).parent() {
-        if !p.as_os_str().is_empty() {
-            std::fs::create_dir_all(p).map_err(|e| format!("创建目录失败: {}", e))?;
-        }
-    }
-    img.save(path).map_err(|e| format!("保存 PNG 失败: {}", e))
+    Ok(img)
 }
 
 fn bg_color(night: bool) -> (u8, u8, u8) {
@@ -201,6 +211,22 @@ mod tests {
         let px = binding.get_pixel(128, 128);
         assert!(px[0] > 150 && px[1] < 100, "center should be red, got {:?}", px);
         let _ = std::fs::remove_file(&p);
+    }
+
+    #[test]
+    fn renders_rgba_for_gui() {
+        let input = OffscreenMapInput {
+            view_lat: 31.23, view_lon: 121.47, zoom: 14.0,
+            width: 64, height: 48,
+            obf_file: None, obf_objects: &[],
+            gps_lat: Some(31.23), gps_lon: Some(121.47),
+            route_points: &[], night: true,
+        };
+        let (w, h, rgba) = render_to_rgba(&input).unwrap();
+        assert_eq!((w, h), (64, 48));
+        assert_eq!(rgba.len(), 64 * 48 * 4);
+        let inner = (2 * 64 + 2) * 4; // 避开边界黑框
+        assert_eq!(&rgba[inner..inner + 4], &[30, 34, 40, 255]); // 夜间背景
     }
 
     #[test]

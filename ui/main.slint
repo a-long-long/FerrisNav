@@ -15,6 +15,7 @@ export component FerrisNavWindow inherits Window {
     in-out property <float> view-lon: 121.47;
     in-out property <float> zoom: 14;
     in-out property <string> hint: "";
+    in-out property <bool> night: true;
 
     // ---- 回调（Rust 侧实现）----
     callback locate-pressed();
@@ -22,6 +23,7 @@ export component FerrisNavWindow inherits Window {
     callback zoom-in-pressed();
     callback zoom-out-pressed();
     callback menu-pressed();
+    callback daynight-pressed();
 
     // ---- 地图区域（最底层）----
     Image {
@@ -59,6 +61,24 @@ export component FerrisNavWindow inherits Window {
             clicked => { root.menu-pressed(); }
         }
         Text { text: "☰"; color: #e8eaed; font-size: 20px; vertical-alignment: center; horizontal-alignment: center; }
+    }
+
+    // ---- 左上：昼夜切换 ----
+    Rectangle {
+        y: 68px;
+        x: 64px;
+        width: 44px;
+        height: 44px;
+        background: #2a2f38;
+        border-radius: 22px;
+        TouchArea {
+            clicked => { root.daynight-pressed(); }
+        }
+        Text {
+            text: root.night ? "☾" : "☀";
+            color: #e8eaed; font-size: 20px;
+            vertical-alignment: center; horizontal-alignment: center;
+        }
     }
 
     // ---- 右上：定位按钮 ----

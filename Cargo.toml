@@ -19,10 +19,6 @@ path = "src/main.rs"
 # GUI（Slint 1.19）
 slint = "1.19"
 
-# 异步
-tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "time", "sync"] }
-futures = "0.3"
-
 # GPX/XML 解析与生成（收藏 / 轨迹）
 quick-xml = "0.31"
 

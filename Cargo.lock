@@ -1469,7 +1469,6 @@ name = "ferrisnav"
 version = "0.1.0"
 dependencies = [
  "bluer",
- "futures",
  "image 0.24.9",
  "quick-xml 0.31.0",
  "rusqlite",
@@ -1477,7 +1476,6 @@ dependencies = [
  "serde_json",
  "slint",
  "slint-build",
- "tokio",
  "ureq",
  "zip",
 ]
