@@ -3,7 +3,7 @@
 // 用 tag/value + minzoom/maxzoom + nightMode/roadStyle/appMode 条件匹配 OBF MapObject。
 // 条件匹配的规则优先于无条件规则（对齐 nav-desktop RenderingRulesStorage 的 switch 分支）。
 
-use eframe::egui::Color32;
+use crate::core::color::Color;
 use quick_xml::events::Event;
 use quick_xml::reader::Reader;
 use std::collections::HashMap;
@@ -20,9 +20,9 @@ pub struct StyleRule {
     pub value: String,
     pub minzoom: u8,
     pub maxzoom: u8,
-    pub color: Option<Color32>,
+    pub color: Option<Color>,
     pub stroke_width: Option<f32>,
-    pub fill_color: Option<Color32>,
+    pub fill_color: Option<Color>,
     pub z_order: i32,
     pub additional: Option<String>,
     pub night_mode: Option<bool>,
@@ -44,7 +44,7 @@ pub struct RenderContext {
 #[derive(Clone, Debug)]
 pub struct RenderStyle {
     pub name: String,
-    pub default_color: Color32,
+    pub default_color: Color,
     pub rules: Vec<StyleRule>,
     #[allow(dead_code)] // 变量表已用于规则解析，保留供后续 <apply> 展开
     constants: HashMap<String, String>,
@@ -56,7 +56,7 @@ impl RenderStyle {
         let mut reader = Reader::from_str(xml);
         reader.trim_text(true);
         let mut name = "default".to_string();
-        let mut default_color = Color32::from_rgb(0xEB, 0xE7, 0xE4);
+        let mut default_color = Color::from_rgb(0xEB, 0xE7, 0xE4);
         let mut constants: HashMap<String, String> = HashMap::new();
         let mut rules = Vec::new();
 
@@ -312,7 +312,7 @@ fn expand_vars(s: &str, constants: &HashMap<String, String>) -> String {
 }
 
 /// 解析颜色：#RGB / #RRGGBB / #AARRGGBB / $变量 / 命名色
-fn parse_color(s: &str, constants: &HashMap<String, String>) -> Option<Color32> {
+fn parse_color(s: &str, constants: &HashMap<String, String>) -> Option<Color> {
     let s = expand_vars(s.trim(), constants);
     if s.is_empty() || s.eq_ignore_ascii_case("$null") { return None; }
     let hex = s.trim_start_matches('#');
@@ -321,27 +321,27 @@ fn parse_color(s: &str, constants: &HashMap<String, String>) -> Option<Color32> 
             let r = u8::from_str_radix(&hex[0..1], 16).ok()?;
             let g = u8::from_str_radix(&hex[1..2], 16).ok()?;
             let b = u8::from_str_radix(&hex[2..3], 16).ok()?;
-            Some(Color32::from_rgb(r * 17, g * 17, b * 17))
+            Some(Color::from_rgb(r * 17, g * 17, b * 17))
         }
         6 => {
             let r = u8::from_str_radix(&hex[0..2], 16).ok()?;
             let g = u8::from_str_radix(&hex[2..4], 16).ok()?;
             let b = u8::from_str_radix(&hex[4..6], 16).ok()?;
-            Some(Color32::from_rgb(r, g, b))
+            Some(Color::from_rgb(r, g, b))
         }
         8 => {
             let a = u8::from_str_radix(&hex[0..2], 16).ok()?;
             let r = u8::from_str_radix(&hex[2..4], 16).ok()?;
             let g = u8::from_str_radix(&hex[4..6], 16).ok()?;
             let b = u8::from_str_radix(&hex[6..8], 16).ok()?;
-            Some(Color32::from_rgba_premultiplied(r, g, b, a))
+            Some(Color::from_rgba_premultiplied(r, g, b, a))
         }
         _ => None,
     }
 }
 
-/// 变量最终解析（规则里存的是 Color32，这里仅处理命名色字符串兜底）
-fn resolve_color(c: Color32, _: &HashMap<String, String>) -> Color32 { c }
+/// 变量最终解析（规则里存的是 Color，这里仅处理命名色字符串兜底）
+fn resolve_color(c: Color, _: &HashMap<String, String>) -> Color { c }
 
 /// 从 "5:3" 或 "2" 取第一个数
 fn parse_first_num(s: &str) -> Option<f32> {
@@ -379,13 +379,13 @@ mod tests {
         assert_eq!(m.kind, RuleKind::Line);
         assert_eq!(m.stroke_width, Some(5.0));
         assert_eq!(m.z_order, 2);
-        assert_eq!(m.color, Some(Color32::from_rgb(0xFF, 0x8F, 0x00)));
+        assert_eq!(m.color, Some(Color::from_rgb(0xFF, 0x8F, 0x00)));
         let t = st.lookup("highway", "trunk", 10).unwrap();
-        assert_eq!(t.color, Some(Color32::from_rgb(0xE8, 0x6A, 0x2C)));
+        assert_eq!(t.color, Some(Color::from_rgb(0xE8, 0x6A, 0x2C)));
         assert!(st.lookup("highway", "motorway", 2).is_none(), "minzoom 应生效");
         let w = st.lookup("natural", "water", 10).unwrap();
         assert_eq!(w.kind, RuleKind::Polygon);
-        assert_eq!(w.fill_color, Some(Color32::from_rgb(0xA8, 0xC8, 0xE0)));
+        assert_eq!(w.fill_color, Some(Color::from_rgb(0xA8, 0xC8, 0xE0)));
     }
 
     #[test]
@@ -401,7 +401,7 @@ mod tests {
         </renderingStyle>"##;
         let st = RenderStyle::parse(xml).unwrap();
         let r = st.lookup("highway", "residential", 15).unwrap();
-        assert_eq!(r.color, Some(Color32::from_rgb(0xFF, 0, 0)), "apply 应覆盖父 case 颜色");
+        assert_eq!(r.color, Some(Color::from_rgb(0xFF, 0, 0)), "apply 应覆盖父 case 颜色");
         assert_eq!(r.stroke_width, Some(7.0), "apply 应覆盖父 case 线宽");
     }
 
@@ -417,8 +417,8 @@ mod tests {
         let day = st.lookup_with("highway", "residential", 15, &RenderContext::default()).unwrap();
         let night = st.lookup_with("highway", "residential", 15,
             &RenderContext { night: true, ..Default::default() }).unwrap();
-        assert_eq!(day.color, Some(Color32::from_rgb(0xDD, 0xDD, 0xDD)));
-        assert_eq!(night.color, Some(Color32::from_rgb(0x22, 0x22, 0x22)));
+        assert_eq!(day.color, Some(Color::from_rgb(0xDD, 0xDD, 0xDD)));
+        assert_eq!(night.color, Some(Color::from_rgb(0x22, 0x22, 0x22)));
     }
 
     #[test]
@@ -432,16 +432,16 @@ mod tests {
         </renderingStyle>"##;
         let st = RenderStyle::parse(xml).unwrap();
         let base = st.lookup("highway", "primary", 15).unwrap();
-        assert_eq!(base.color, Some(Color32::from_rgb(0xFF, 0, 0)));
+        assert_eq!(base.color, Some(Color::from_rgb(0xFF, 0, 0)));
         let de = st.lookup_with("highway", "primary", 15,
             &RenderContext { road_style: "germanRoadAtlas".into(), ..Default::default() }).unwrap();
-        assert_eq!(de.color, Some(Color32::from_rgb(0xFF, 0xFF, 0)));
+        assert_eq!(de.color, Some(Color::from_rgb(0xFF, 0xFF, 0)));
         let bike = st.lookup_with("highway", "primary", 15,
             &RenderContext { app_mode: "bicycle".into(), ..Default::default() }).unwrap();
-        assert_eq!(bike.color, Some(Color32::from_rgb(0, 0xFF, 0)));
+        assert_eq!(bike.color, Some(Color::from_rgb(0, 0xFF, 0)));
         let unmatched = st.lookup_with("highway", "primary", 15,
             &RenderContext { road_style: "unknown".into(), ..Default::default() }).unwrap();
-        assert_eq!(unmatched.color, Some(Color32::from_rgb(0xFF, 0, 0)));
+        assert_eq!(unmatched.color, Some(Color::from_rgb(0xFF, 0, 0)));
     }
 
     #[test]
@@ -477,15 +477,15 @@ mod tests {
             }
             (base.unwrap(), shadow.expect("apply_if 应生成影子规则"))
         };
-        assert_eq!(base.color, Some(Color32::from_rgb(0xDD, 0xDD, 0xDD)));
-        assert_eq!(shadow.color, Some(Color32::from_rgb(0x22, 0x22, 0x22)));
+        assert_eq!(base.color, Some(Color::from_rgb(0xDD, 0xDD, 0xDD)));
+        assert_eq!(shadow.color, Some(Color::from_rgb(0x22, 0x22, 0x22)));
         // 日间：基础规则生效（base 无 apply_if，能命中；shadow 是 NightMode(true)，不命中）
         let day = st.lookup_with("highway", "residential", 15, &RenderContext::default()).unwrap();
-        assert_eq!(day.color, Some(Color32::from_rgb(0xDD, 0xDD, 0xDD)));
+        assert_eq!(day.color, Some(Color::from_rgb(0xDD, 0xDD, 0xDD)));
         // 夜间：shadow 优先
         let night = st.lookup_with("highway", "residential", 15,
             &RenderContext { night: true, ..Default::default() }).unwrap();
-        assert_eq!(night.color, Some(Color32::from_rgb(0x22, 0x22, 0x22)));
+        assert_eq!(night.color, Some(Color::from_rgb(0x22, 0x22, 0x22)));
     }
 
     #[test]
@@ -504,7 +504,7 @@ mod tests {
         assert_eq!(shadow_count, 1, "apply_if tag=bridge equals=yes 应生成 1 条影子规则");
         // 不传 object_tags 时：依赖 tag 的 shadow 不命中，基础规则生效
         let day = st.lookup_with("highway", "residential", 15, &RenderContext::default()).unwrap();
-        assert_eq!(day.color, Some(Color32::from_rgb(0xDD, 0xDD, 0xDD)));
+        assert_eq!(day.color, Some(Color::from_rgb(0xDD, 0xDD, 0xDD)));
     }
 
     #[test]
@@ -520,6 +520,6 @@ mod tests {
         let st = RenderStyle::parse(xml).unwrap();
         assert_eq!(st.rules.len(), 1, "plain <apply> 不应生成额外影子规则");
         let r = st.lookup("highway", "residential", 15).unwrap();
-        assert_eq!(r.color, Some(Color32::from_rgb(0xFF, 0, 0)));
+        assert_eq!(r.color, Some(Color::from_rgb(0xFF, 0, 0)));
     }
 }

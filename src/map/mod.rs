@@ -8,7 +8,6 @@ pub mod obf;
 pub mod obf_address;
 pub mod obf_nameindex;
 pub mod obf_poi;
-pub mod layers;
 pub mod obf_routing;
 pub mod obf_transport;
 pub mod pbf;
@@ -19,13 +18,10 @@ pub mod depth;
 pub mod region_tree;
 pub mod style_engine;
 pub mod svg_icons;
-pub mod render;
 pub mod terrain;
 pub mod terrain_export;
 pub mod tiles;
 pub mod apply_if;
-
-pub use layers::LayerRenderer;
 
 pub use obf::{MapObject, ObfFile};
 pub use obf_address::{AddressEntry, AddressIndex, AddrKind};

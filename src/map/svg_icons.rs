@@ -1,9 +1,8 @@
-// OsmAnd 官方 SVG POI 图标：resvg 渲染 → egui 纹理，按 (名称, 尺寸) 缓存。
+// OsmAnd 官方 SVG POI 图标路径解析（不依赖 GUI 框架）。
 // 图标解析严格对齐 nav-desktop PoiIcons.resolve：
 //   poi_types.xml (tag,value) → icon + category → CAT_DIR → icons/svg/<dir>/<icon>.svg
 // 再走别名、前缀拆分、全局短名兜底。
 
-use eframe::egui;
 use quick_xml::events::Event;
 use quick_xml::reader::Reader;
 use std::collections::HashMap;
@@ -37,7 +36,6 @@ pub struct SvgIcons {
     by_name: HashMap<String, PathBuf>,
     by_dir_name: HashMap<String, PathBuf>,
     poi_types: HashMap<(String, String), PoiIconDef>,
-    textures: HashMap<(String, u32), egui::TextureId>,
 }
 
 impl SvgIcons {
@@ -61,7 +59,7 @@ impl SvgIcons {
             }
         }
         let poi_types = Self::load_poi_types();
-        Self { by_name, by_dir_name, poi_types, textures: HashMap::new() }
+        Self { by_name, by_dir_name, poi_types }
     }
 
     /// 解析官方 poi_types.xml：parent <poi_category name> + <poi_type name/tag/value/icon>
@@ -170,27 +168,6 @@ impl SvgIcons {
         if self.resolve_icon(&def.icon, &def.category).is_some() {
             Some(format!("{}/{}", dir, def.icon))
         } else { None }
-    }
-
-    /// 取得（或首次渲染）图标纹理
-    pub fn texture(&mut self, ctx: &egui::Context, name: &str, size: u32) -> Option<egui::TextureId> {
-        let key = (name.to_string(), size);
-        if let Some(id) = self.textures.get(&key) { return Some(*id); }
-        let path = self.resolve(name)?.clone();
-        let svg = std::fs::read(&path).ok()?;
-        let opt = resvg::usvg::Options::default();
-        let fontdb = resvg::usvg::fontdb::Database::new();
-        let tree = resvg::usvg::Tree::from_data(&svg, &opt, &fontdb).ok()?;
-        let mut pixmap = resvg::tiny_skia::Pixmap::new(size, size)?;
-        let ts = tree.size();
-        let scale = (size as f32 / ts.width()).min(size as f32 / ts.height());
-        let transform = resvg::tiny_skia::Transform::from_scale(scale, scale);
-        resvg::render(&tree, transform, &mut pixmap.as_mut());
-        let image = egui::ColorImage::from_rgba_unmultiplied(
-            [size as usize, size as usize], pixmap.data());
-        let id = ctx.load_texture(format!("svg:{}:{}", name, size), image, egui::TextureOptions::LINEAR).id();
-        self.textures.insert(key, id);
-        Some(id)
     }
 }
 

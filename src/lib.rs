@@ -9,5 +9,4 @@ pub mod map;
 pub mod model;
 pub mod mobile;
 pub mod route;
-pub mod ui;
 pub mod voice;

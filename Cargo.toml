@@ -16,18 +16,12 @@ name = "ferrisnav"
 path = "src/main.rs"
 
 [dependencies]
-# GUI
-eframe = "0.27"
-egui = "0.27"
-egui_plot = "0.27"
-
-# Slint（迁移目标，1.19）：与 egui 并存，逐步替换
+# GUI（Slint 1.19）
 slint = "1.19"
 
 # 异步
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "time", "sync"] }
 futures = "0.3"
-crossbeam-channel = "0.5"
 
 # GPX/XML 解析与生成（收藏 / 轨迹）
 quick-xml = "0.31"
@@ -42,9 +36,6 @@ serde_json = "1"
 
 # MBTiles 瓦片容器（bundled SQLite，免系统依赖）
 rusqlite = { version = "0.31", features = ["bundled"] }
-
-# OsmAnd 官方 SVG POI 图标渲染
-resvg = "0.41"
 
 # OBF 地图包下载（zip 解压）
 zip = "2"

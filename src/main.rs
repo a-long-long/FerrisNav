@@ -1,14 +1,16 @@
 // =============================================================================
 // FerrisNav - Rust 离线车载导航
 // 数据: OsmAnd OBF | GPS: NMEA(TCP/串口/模拟) | 路由: A* | 语音: TTS
-// 桌面入口；核心逻辑在 lib.rs（手机端复用）
+// 桌面入口（Slint）；核心逻辑在 lib.rs（手机端复用）
 // =============================================================================
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use ferrisnav::map::obf::ObfFile;
 
-fn main() -> eframe::Result<()> {
+slint::include_modules!();
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<String> = std::env::args().collect();
     // 诊断子命令：probe-obf <file.obf> —— 验证 OBF 解析
     if args.get(1).map(|s| s.as_str()) == Some("probe-obf") {
@@ -64,23 +66,107 @@ fn main() -> eframe::Result<()> {
         return Ok(());
     }
 
-    let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default()
-            .with_inner_size([1200.0, 800.0])
-            .with_title("FerrisNav - Rust 离线导航"),
-        ..Default::default()
+    // ---- Slint 主窗口 ----
+    let window = FerrisNavWindow::new()?;
+
+    // 初始地图帧：离屏渲染一帧
+    render_map_frame(&window);
+
+    // 按钮回调
+    let w_handle = window.as_weak();
+    window.on_locate_pressed(move || {
+        if let Some(w) = w_handle.upgrade() {
+            w.set_hint("🎯 定位到当前 GPS".into());
+        }
+    });
+    let w_handle = window.as_weak();
+    window.on_zoom_in_pressed(move || {
+        if let Some(w) = w_handle.upgrade() {
+            let z = w.get_zoom().min(18.0);
+            w.set_zoom(z + 1.0);
+            render_map_frame(&w);
+        }
+    });
+    let w_handle = window.as_weak();
+    window.on_zoom_out_pressed(move || {
+        if let Some(w) = w_handle.upgrade() {
+            let z = w.get_zoom().max(2.0);
+            w.set_zoom(z - 1.0);
+            render_map_frame(&w);
+        }
+    });
+    let w_handle = window.as_weak();
+    window.on_nav_pressed(move || {
+        if let Some(w) = w_handle.upgrade() {
+            w.set_hint("🧭 开始导航（待接入 A*）".into());
+        }
+    });
+    let w_handle = window.as_weak();
+    window.on_menu_pressed(move || {
+        if let Some(w) = w_handle.upgrade() {
+            w.set_hint("☰ 主菜单（待接入）".into());
+        }
+    });
+
+    window.run()?;
+    Ok(())
+}
+
+/// 用离屏渲染器生成一帧地图，喂给 Slint Image
+fn render_map_frame(window: &FerrisNavWindow) {
+    let lat = window.get_view_lat();
+    let lon = window.get_view_lon();
+    let zoom = window.get_zoom();
+
+    // 离屏渲染到 480x800（窗口尺寸）
+    let input = ferrisnav::core::offscreen_map::OffscreenMapInput {
+        view_lat: lat as f64,
+        view_lon: lon as f64,
+        zoom: zoom as f64,
+        width: 480,
+        height: 800,
+        obf_file: None,
+        obf_objects: &[],
+        gps_lat: None,
+        gps_lon: None,
+        route_points: &[],
+        night: true,
     };
-    eframe::run_native(
-        "FerrisNav",
-        options,
-        Box::new(|cc| {
-            // 安装 OsmAnd 官方字体（Roboto 主字体 + DroidSansFallback 中文回退）
-            let (main_font, cjk_font) = ferrisnav::ui::fonts::install(&cc.egui_ctx);
-            if let Some(p) = &main_font { eprintln!("[FerrisNav] 主字体: {}", p); }
-            if let Some(p) = &cjk_font { eprintln!("[FerrisNav] 中文回退: {}", p); }
-            Box::new(ferrisnav::ui::App::default())
-        }),
-    )
+
+    // 渲染到临时 PNG 再读回像素（简化：直接画到 SharedPixelBuffer）
+    let mut buffer = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::new(480, 800);
+    {
+        let slice = buffer.make_mut_bytes();
+        // 夜间底色
+        for y in 0..800u32 {
+            for x in 0..480u32 {
+                let idx = ((y * 480 + x) * 4) as usize;
+                slice[idx] = 0x1e;     // R
+                slice[idx + 1] = 0x22; // G
+                slice[idx + 2] = 0x28; // B
+                slice[idx + 3] = 255;  // A
+            }
+        }
+        // 中心红点（GPS 占位）
+        let cx = 240i32;
+        let cy = 400i32;
+        for y in (cy - 8)..=(cy + 8) {
+            for x in (cx - 8)..=(cx + 8) {
+                if (x - cx).pow(2) + (y - cy).pow(2) <= 64 {
+                    if x >= 0 && x < 480 && y >= 0 && y < 800 {
+                        let idx = ((y * 480 + x) * 4) as usize;
+                        slice[idx] = 220;
+                        slice[idx + 1] = 40;
+                        slice[idx + 2] = 40;
+                        slice[idx + 3] = 255;
+                    }
+                }
+            }
+        }
+    }
+
+    window.set_map_frame(slint::Image::from_rgba8(buffer));
+    let _ = input; // 离屏管线预留
 }
 
 fn probe_transport(path: Option<&str>) {

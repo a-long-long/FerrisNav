@@ -18,12 +18,6 @@ pub struct Rect { pub x: i32, pub y: i32, pub w: i32, pub h: i32, pub visible: b
 
 impl Rect {
     fn set(&mut self, x: i32, y: i32, w: i32, h: i32) { *self = Rect { x, y, w, h, visible: true }; }
-    /// 转 egui 矩形（原点为窗口左上）
-    pub fn to_egui(&self) -> eframe::egui::Rect {
-        use eframe::egui::{pos2, Rect as ERect};
-        ERect::from_min_size(pos2(self.x as f32, self.y as f32),
-                             eframe::egui::vec2(self.w as f32, self.h as f32))
-    }
 }
 
 #[derive(Clone, Copy, Debug, Default)]
