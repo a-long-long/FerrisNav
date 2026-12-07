@@ -357,3 +357,20 @@ image::RgbaImage → PNG 文件
 | `RUSTC_WRAPPER= cargo build` | 成功；仅已知 `ferrisnav.pdb` 文件名冲突提示 |
 | 截图 | 手工验证截图已清理；门禁输出改为 `target/check-obf-frame.png`（`target/` 已忽略） |
 | 工作区 | 本轮改动未提交 |
+
+### 10. P0 #2 第一步：资源清单与状态机（本轮）
+
+- 新增 `src/data/resources.rs`：定义 17 类官方资源、7 态状态机，以及 `ResourceRecord` / `ResourceManifest` / `ResourceManager`。
+- 清单以 `resources.json` 持久化在资源根目录；JSON 写入走临时文件 + 改名，避免半写。
+- CRC32 自实现（`checksum_file()` / `checksum_bytes()`，无新依赖）；`verify_file()` 按大小 + 校验和双重验证，官方索引无校验和时退化为大小校验。
+- `install_downloaded()` 先校验临时文件再安装；重复安装幂等，校验失败标 `Corrupt` 且不落盘。`remove()` 只删注册记录指向的文件，状态保留 `Removed`。
+- `scan_installed()` 扫描根目录与 `srtm` / `roads` / `nautical`，按 OsmAnd 命名约定分类并补登记；`available_from_download_items()` 把 `get_indexes.php` 项转成 `Available` 记录且不覆盖已安装记录的校验信息。
+- 本轮不改 Slint UI，下载线程尚未接入 `ResourceManager`。
+
+#### 验证
+
+| 项目 | 结果 |
+|---|---|
+| `RUSTC_WRAPPER= cargo test --lib data::resources` | 7 passed / 0 failed |
+| `FERRISNAV_OBF=F:/net.osmand.plus/files/Macao_asia.obf RUSTC_WRAPPER= python tools/check.py` | PASS；160 库测试 + OBF 帧回归（visible=22829 / obf_pixels=352221） |
+| 工作区 | 本轮改动未提交 |
