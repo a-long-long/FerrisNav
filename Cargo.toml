@@ -21,6 +21,9 @@ eframe = "0.27"
 egui = "0.27"
 egui_plot = "0.27"
 
+# Slint（迁移目标，1.19）：与 egui 并存，逐步替换
+slint = "1.19"
+
 # 异步
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "time", "sync"] }
 futures = "0.3"
@@ -52,6 +55,9 @@ zip = "2"
 # 蓝牙 SPP：Linux-only（对齐 nav-desktop 的关键决策：Windows 走串口/system定位，不引入蓝牙 API）
 [target.'cfg(target_os = "linux")'.dependencies]
 bluer = { version = "0.17", features = ["rfcomm", "bluetoothd"] }
+
+[build-dependencies]
+slint-build = "1.19"
 
 [profile.dev]
 opt-level = 1

@@ -1,0 +1,101 @@
+// FerrisNav Slint 主窗口骨架（迁移中）
+// 目标：替代 egui 的全屏地图 + 浮层岛布局
+// 当前阶段：先把窗口骨架 + 地图区 + 四角 HUD 跑通
+
+import { Button, VerticalBox } from "std-widgets.slint";
+
+// 深色主题色板（对齐 OsmAnd 夜间版）
+export component FerrisNavWindow inherits Window {
+    width: 480px;
+    height: 800px;
+    title: "FerrisNav";
+    background: #1e2228;   // 地图底色（夜间）
+
+    // ---- 地图区域（占满，下面是 HUD 浮在上层）----
+    in property <image> map-frame;
+
+    Image {
+        source: root.map-frame;
+        width: 100%;
+        height: 100%;
+    }
+
+    // ---- 顶部搜索栏 ----
+    Rectangle {
+        y: 8px;
+        height: 48px;
+        background: #2a2f38;
+        border-radius: 12px;
+        x: 12px;
+        width: root.width - 24px;
+
+        Text {
+            text: "🔍 搜索目的地…";
+            color: #9aa3af;
+            vertical-alignment: center;
+            horizontal-alignment: left;
+            x: 16px;
+        }
+    }
+
+    // ---- 左上：菜单按钮 ----
+    Rectangle {
+        y: 68px;
+        x: 12px;
+        width: 44px;
+        height: 44px;
+        background: #2a2f38;
+        border-radius: 22px;
+        Text { text: "☰"; color: #e8eaed; font-size: 20px; vertical-alignment: center; horizontal-alignment: center; }
+    }
+
+    // ---- 右上：定位按钮 ----
+    Rectangle {
+        y: 68px;
+        x: root.width - 56px;
+        width: 44px;
+        height: 44px;
+        background: #2a2f38;
+        border-radius: 22px;
+        Text { text: "🎯"; color: #e8eaed; font-size: 18px; vertical-alignment: center; horizontal-alignment: center; }
+    }
+
+    // ---- 左下：路线按钮 ----
+    Rectangle {
+        y: root.height - 140px;
+        x: 12px;
+        width: 56px;
+        height: 56px;
+        background: #4c8bf5;
+        border-radius: 28px;
+        Text { text: "🧭"; color: white; font-size: 22px; vertical-alignment: center; horizontal-alignment: center; }
+    }
+
+    // ---- 右下：放大/缩小 ----
+    VerticalBox {
+        y: root.height - 180px;
+        x: root.width - 64px;
+        spacing: 8px;
+        Rectangle { width: 44px; height: 44px; background: #2a2f38; border-radius: 22px;
+            Text { text: "+"; color: #e8eaed; font-size: 22px; vertical-alignment: center; horizontal-alignment: center; } }
+        Rectangle { width: 44px; height: 44px; background: #2a2f38; border-radius: 22px;
+            Text { text: "−"; color: #e8eaed; font-size: 22px; vertical-alignment: center; horizontal-alignment: center; } }
+    }
+
+    // ---- 底部路线卡（Bottom Sheet 折叠态）----
+    Rectangle {
+        height: 96px;
+        background: #2a2f38;
+        border-top-left-radius: 20px;
+        border-top-right-radius: 20px;
+        y: root.height - 96px;
+
+        Text {
+            text: "500m 后右转 → 延安东路";
+            color: #ffffff;
+            font-size: 18px;
+            vertical-alignment: center;
+            horizontal-alignment: center;
+        }
+    }
+}
