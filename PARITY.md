@@ -45,7 +45,7 @@
 | 功能 | OsmAnd 基线 | FerrisNav 当前 | 目标状态 | 验收标准 | 优先级 |
 |---|---|---|---|---|---|
 | 样式引擎全语义 | `OsmAnd-java/.../render/RenderingRulesStorage.java`、`RenderingRule.java` | `src/map/style_engine.rs`、`src/map/apply_if.rs` 已实现条件与优先级 | 部分 | 官方 `default.render.xml` 全规则求值一致 | P0 |
-| OBF 矢量进入地图帧 | `OsmAnd/src/net/osmand/plus/render/OsmandRenderer.java` | `src/main.rs:1146-1147` 为 `obf_file: None`、`obf_objects: &[]` | 缺失 | 当前视野 OBF 道路/多边形/POI 真实绘制 | P0 |
+| OBF 矢量进入地图帧 | `OsmAnd/src/net/osmand/plus/render/OsmandRenderer.java` | `src/main.rs` 已按需加载 mapIndex、按 zoom 选层、按视野裁剪后喂给 `OffscreenMapInput`；`src/core/offscreen_map.rs` 消费同一管线 | 部分 | 当前视野 OBF 道路/多边形/POI 真实绘制；已补选层/裁剪单测，待真实官方样本截图对照 | P0 |
 | 线宽 / 描边 / 抗锯齿 | `OsmandRenderer.java`、`TextRenderer.java` | 手写 Bresenham/scanline，无线宽与抗锯齿 | 缺失 | 与官方基准截图可接受差异内一致 | P0 |
 | 文字注记与避让 | `OsmandRenderer.java`、`TextRenderer.java` | 缺失 | 缺失 | 中文/英文路名、POI 名、重叠避让可用 | P0 |
 | 官方 SVG 图标 | `res/poi/poi_types.xml` + 图标资源 | `src/map/svg_icons.rs` 仅解析/定位路径，无光栅化依赖 | 部分 | 5106 个官方图标可解码并落到地图 | P1 |
@@ -137,7 +137,7 @@
 
 1. OBF 全索引读取与官方样本兼容测试
 2. 资源管理器 + 官方下载器 + 最小随包资源
-3. OBF 矢量进入 Slint 地图帧
+3. OBF 矢量进入 Slint 地图帧（已接线，待官方样本截图回归）
 4. 样式全语义 + 注记 + 图标落地
 5. 导航状态机与语音闭环
 6. Android 平台层：定位、权限、前台服务、通知、存储

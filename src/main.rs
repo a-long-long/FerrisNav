@@ -6,7 +6,8 @@
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-use ferrisnav::map::obf::ObfFile;
+use ferrisnav::map::obf::{MapObject, ObfFile};
+use std::collections::HashMap;
 
 slint::include_modules!();
 
@@ -119,6 +120,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         poi_index: None,
         address_index: None,
         transit_index: None,
+        obf_file: None,
+        map_objects: HashMap::new(),
         search_results: Vec::new(),
         search_summary: String::new(),
         geocoder: Default::default(),
@@ -578,6 +581,9 @@ struct AppState {
     poi_index: Option<ferrisnav::map::obf_poi::PoiIndex>,
     address_index: Option<ferrisnav::map::obf_address::AddressIndex>,
     transit_index: Option<ferrisnav::map::obf_transport::TransitIndex>,
+    /// Slint 地图帧使用的 mapIndex：OBF 句柄 + 按 (map index, zoom level) 缓存的矢量对象
+    obf_file: Option<ObfFile>,
+    map_objects: HashMap<(usize, usize), Vec<MapObject>>,
     search_results: Vec<SearchHit>,
     search_summary: String,
     geocoder: ferrisnav::map::geocoder::Geocoder,
@@ -1116,13 +1122,14 @@ fn poll_downloads(w: &FerrisNavWindow, state: &SharedState) {
 }
 
 /// 用真实离屏渲染管线生成一帧地图，喂给 Slint Image
-/// 渲染输入：当前视野中心 + 缩放 + 缓存瓦片 + GPS 红点 + 路线/轨迹折线 + 昼夜
+/// 渲染输入：当前视野中心 + 缩放 + OBF 矢量 + 缓存瓦片 + GPS 红点 + 路线/轨迹折线 + 昼夜
 fn render_map_frame(window: &FerrisNavWindow, state: &SharedState, route_points: &[(f64, f64)]) {
     let lat = window.get_view_lat() as f64;
     let lon = window.get_view_lon() as f64;
     let zoom = window.get_zoom() as f64;
     let night = window.get_night();
     let tiles = collect_tiles(state, lat, lon, zoom);
+    let map_key = ensure_map_objects(state, zoom);
     let gps_point = if window.get_gps_valid() {
         (Some(window.get_gps_lat() as f64), Some(window.get_gps_lon() as f64))
     } else {
@@ -1130,6 +1137,18 @@ fn render_map_frame(window: &FerrisNavWindow, state: &SharedState, route_points:
     };
     let st = state.borrow();
     let style = st.style.as_ref();
+    let (obf_file, obf_objects) = match map_key {
+        Some(key) => (
+            st.obf_file.as_ref(),
+            st.map_objects.get(&key).map(|v| v.as_slice()).unwrap_or(&[]),
+        ),
+        None => (None, &[] as &[MapObject]),
+    };
+    let visible_objects = if obf_file.is_some() {
+        visible_map_objects(obf_objects, lat, lon, zoom, 480, 800)
+    } else {
+        Vec::new()
+    };
     let style_ctx = ferrisnav::map::style_engine::RenderContext {
         night,
         road_style: st.settings.get("render.roadStyle", "default"),
@@ -1143,8 +1162,8 @@ fn render_map_frame(window: &FerrisNavWindow, state: &SharedState, route_points:
         zoom,
         width: 480,
         height: 800,
-        obf_file: None,
-        obf_objects: &[],
+        obf_file,
+        obf_objects: &visible_objects,
         gps_lat: gps_point.0, // 有效定位优先，否则回退到视野中心
         gps_lon: gps_point.1,
         route_points,
@@ -1202,6 +1221,102 @@ fn find_obf_path(settings: &ferrisnav::core::settings::Settings) -> Option<Strin
         }
     }
     None
+}
+
+/// 按当前 tile zoom 选择 OBF mapIndex 的 zoom level root。
+/// 优先命中 zoom 区间；未命中时取最接近的 level，保证 Slint 帧始终有底层矢量可用。
+fn select_map_root(indexes: &[ferrisnav::map::obf::MapIndexInfo], zoom: f64) -> Option<(usize, usize)> {
+    let z = zoom.round().max(0.0).min(22.0) as i32;
+    let mut best: Option<(i32, i32, usize, usize)> = None;
+    for (map_idx, index) in indexes.iter().enumerate() {
+        for (level_idx, root) in index.roots.iter().enumerate() {
+            let distance = if z < root.min_zoom {
+                root.min_zoom - z
+            } else if z > root.max_zoom {
+                z - root.max_zoom
+            } else {
+                0
+            };
+            let score = (distance, -root.max_zoom, map_idx, level_idx);
+            if best.map_or(true, |b| score < b) {
+                best = Some(score);
+            }
+        }
+    }
+    best.map(|(_, _, map_idx, level_idx)| (map_idx, level_idx))
+}
+
+/// 首次渲染时按需打开本地 OBF，后续帧复用句柄
+fn ensure_obf_file(state: &SharedState) -> Result<(), String> {
+    if state.borrow().obf_file.is_some() {
+        return Ok(());
+    }
+    let path = find_obf_path(&state.borrow().settings)
+        .ok_or_else(|| "未找到本地 .obf（设置 obf.dir / FERRISNAV_OBF）".to_string())?;
+    let file = ObfFile::open(&path)?;
+    state.borrow_mut().obf_file = Some(file);
+    Ok(())
+}
+
+/// 按 zoom level 缓存 mapIndex 矢量对象；读取失败不阻断地图帧
+fn ensure_map_objects(state: &SharedState, zoom: f64) -> Option<(usize, usize)> {
+    ensure_obf_file(state).ok()?;
+    let key = {
+        let st = state.borrow();
+        let file = st.obf_file.as_ref()?;
+        select_map_root(&file.map_indexes, zoom)?
+    };
+    if state.borrow().map_objects.contains_key(&key) {
+        return Some(key);
+    }
+    let objects = {
+        let st = state.borrow();
+        let file = st.obf_file.as_ref()?;
+        file.read_objects(key.0, key.1).ok()?
+    };
+    state.borrow_mut().map_objects.insert(key, objects);
+    Some(key)
+}
+
+/// 只把与当前视野相交的对象交给渲染管线，避免整幅 OBF 每帧重画
+fn visible_map_objects(
+    objects: &[MapObject],
+    lat: f64,
+    lon: f64,
+    zoom: f64,
+    width: u32,
+    height: u32,
+) -> Vec<MapObject> {
+    use ferrisnav::model::proj::{lat_to_y31, lon_to_x31};
+
+    let k = 2f64.powf(zoom) * 256.0 / 2147483648.0;
+    if k <= 0.0 || width == 0 || height == 0 {
+        return Vec::new();
+    }
+    let cx = lon_to_x31(lon);
+    let cy = lat_to_y31(lat);
+    let hx = width as f64 / (2.0 * k);
+    let hy = height as f64 / (2.0 * k);
+    let (min_x, max_x) = (cx - hx, cx + hx);
+    let (min_y, max_y) = (cy - hy, cy + hy);
+
+    objects
+        .iter()
+        .filter(|obj| {
+            let (mut ox0, mut oy0, mut ox1, mut oy1) =
+                (f64::MAX, f64::MAX, f64::MIN, f64::MIN);
+            for &(la, lo) in &obj.points {
+                let x = lon_to_x31(lo);
+                let y = lat_to_y31(la);
+                ox0 = ox0.min(x);
+                ox1 = ox1.max(x);
+                oy0 = oy0.min(y);
+                oy1 = oy1.max(y);
+            }
+            ox0 <= max_x && ox1 >= min_x && oy0 <= max_y && oy1 >= min_y
+        })
+        .cloned()
+        .collect()
 }
 
 /// 首次搜索时加载并缓存本地 POI / 地址 / 公交索引
@@ -2125,5 +2240,54 @@ mod tests {
         assert!(!gps_fallback_due(Some(now + Duration::from_secs(1)), now, false));
         assert!(!gps_fallback_due(Some(now), now, true));
         assert!(gps_fallback_due(Some(now), now, false));
+    }
+
+    #[test]
+    fn slint_map_frame_selects_obf_zoom_level() {
+        use ferrisnav::map::obf::{MapIndexInfo, MapRoot};
+
+        let root = |min_zoom, max_zoom| MapRoot {
+            min_zoom,
+            max_zoom,
+            left: 0,
+            right: 0,
+            top: 0,
+            bottom: 0,
+            blocks: Vec::new(),
+        };
+        let indexes = vec![MapIndexInfo {
+            name: "test".into(),
+            rules: Vec::new(),
+            roots: vec![root(0, 8), root(9, 14)],
+        }];
+
+        assert_eq!(super::select_map_root(&indexes, 5.0), Some((0, 0)));
+        assert_eq!(super::select_map_root(&indexes, 11.0), Some((0, 1)));
+        assert_eq!(super::select_map_root(&indexes, 30.0), Some((0, 1)));
+        assert_eq!(super::select_map_root(&[], 11.0), None);
+    }
+
+    #[test]
+    fn slint_map_frame_clips_obf_objects_to_viewport() {
+        use ferrisnav::map::obf::MapObject;
+
+        let object = |id, points: &[(f64, f64)]| MapObject {
+            points: points.to_vec(),
+            types: Vec::new(),
+            names: Vec::new(),
+            area: false,
+            id,
+        };
+        let objects = vec![
+            object(1, &[(31.2397, 121.4998)]),
+            object(2, &[(32.5, 122.0)]),
+            object(3, &[(31.0, 121.0), (31.5, 122.0)]),
+        ];
+
+        let visible = super::visible_map_objects(&objects, 31.2397, 121.4998, 12.0, 480, 800);
+        assert_eq!(visible.len(), 2);
+        assert!(visible.iter().any(|o| o.id == 1));
+        assert!(visible.iter().any(|o| o.id == 3));
+        assert!(!visible.iter().any(|o| o.id == 2));
     }
 }

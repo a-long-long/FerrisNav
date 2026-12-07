@@ -319,3 +319,21 @@ image::RgbaImage → PNG 文件
 | `RUSTC_WRAPPER= cargo build` | 成功；仅 Cargo 已知 `ferrisnav.pdb` 文件名冲突提示 |
 | GUI 冒烟 | 进程存活 8s（`ALIVE=True`） |
 | 远端 | 本轮提交推送至 `origin/main` |
+
+### 8. Slint 地图帧 OBF 矢量接线（本轮）
+
+- `src/main.rs`：`AppState` 新增 `obf_file` 与按 `(map index, zoom level)` 缓存的 `map_objects`；首次渲染按需打开本地 OBF，后续帧复用句柄。
+- `select_map_root()` 按 tile zoom 命中 OBF mapIndex level（未命中取最近层）；`visible_map_objects()` 用 31 级坐标算视野包围盒，只把相交对象交给离屏渲染，避免整幅 OBF 每帧重画。
+- `render_map_frame()` 不再固定传 `obf_file: None` / `obf_objects: &[]`：道路、多边形与 POI 几何现在进入 Slint 地图帧，与瓦片底图、路线、GPS、昼夜共用同一离屏管线；无 OBF 时行为不变。
+- bin 测试新增 `slint_map_frame_selects_obf_zoom_level` 与 `slint_map_frame_clips_obf_objects_to_viewport`，无需真实 OBF 文件即可回归选层与裁剪。
+
+#### 验证
+
+| 项目 | 结果 |
+|---|---|
+| `RUSTC_WRAPPER= cargo check --message-format short` | 0 error / 0 warning |
+| `RUSTC_WRAPPER= python tools/check.py` | PASS（153 passed / 0 failed，0 告警） |
+| `RUSTC_WRAPPER= cargo test --bin ferrisnav` | 4 passed / 0 failed（新增 2 项） |
+| `RUSTC_WRAPPER= cargo build` | 成功；仅已知 `ferrisnav.pdb` 文件名冲突提示 |
+| GUI 冒烟 | 进程存活 10s，无异常输出 |
+| 工作区 | 本轮改动未提交 |
