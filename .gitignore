@@ -16,3 +16,6 @@ target/
 *.log
 push.out
 push.err
+
+# Bundled official world basemap (staged locally, not tracked)
+res/world/World_basemap.obf

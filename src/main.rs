@@ -120,6 +120,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
         Err(e) => format!("随包资源登记失败：{}", e),
     };
+    let attribution_text = std::fs::read_to_string(res_root.join("ATTRIBUTION.md"))
+        .unwrap_or_else(|e| format!("缺少署名文件：{}", e));
 
     let state = std::rc::Rc::new(std::cell::RefCell::new(AppState {
         settings: boot_settings,
@@ -153,6 +155,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         download_status: "未刷新索引".into(),
         resources,
         resource_status,
+        attribution_text,
         tile_cache,
         tile_downloader: ferrisnav::map::tiles::Downloader::new(),
         tile_done: 0,
@@ -617,6 +620,7 @@ struct AppState {
     download_status: String,
     resources: ferrisnav::data::resources::ResourceManager,
     resource_status: String,
+    attribution_text: String,
     tile_cache: ferrisnav::map::tiles::TileCache,
     tile_downloader: ferrisnav::map::tiles::Downloader,
     tile_done: usize,
@@ -992,6 +996,7 @@ fn refresh_business_text(w: &FerrisNavWindow, state: &SharedState) {
         .collect();
     w.set_download_lines(string_model(download_lines));
     w.set_download_text(format!("{}\n{}", s.resource_status, s.download_status).into());
+    w.set_attribution_text(s.attribution_text.clone().into());
     w.set_capability_text(format!("条件样式 <apply_if>：{} · {}",
         if s.settings.get_bool(ferrisnav::core::settings::K_APPLY_IF, true) { "开" } else { "关" },
         s.style_status).into());

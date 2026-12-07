@@ -72,6 +72,7 @@ export component FerrisNavWindow inherits Window {
     in-out property <string> tile-custom: "";
     in-out property <string> layer-text: "";
     in-out property <string> download-text: "";
+    in-out property <string> attribution-text: "";
     in-out property <string> capability-text: "";
     in-out property <string> gtfs-path: "";
     in-out property <string> gtfs-text: "";
@@ -81,7 +82,7 @@ export component FerrisNavWindow inherits Window {
     in-out property <bool> dashboard-open: false;
     in-out property <int> sheet-state: 1; // 0=折叠 1=半屏 2=全屏
     in-out property <int> sheet-tab: 0;   // 0=路线 1=收藏 2=轨迹 3=设置 4=搜索
-    in-out property <int> settings-page: 0; // 0=目录 1=配置文件 2=单位 3=地图 4=语音 5=定位 6=图层 7=下载
+    in-out property <int> settings-page: 0; // 0=目录 1=配置文件 2=单位 3=地图 4=语音 5=定位 6=图层 7=下载 8=许可署名
     in-out property <int> selected-favorite: -1;
     in-out property <int> selected-track: -1;
     in-out property <bool> quick-open: false;
@@ -504,7 +505,7 @@ export component FerrisNavWindow inherits Window {
                 }
                 if root.settings-page == 0 : VerticalLayout {
                     y: 40px; x: 12px; width: root.width - 24px; spacing: 4px;
-                    for page in ["配置文件", "单位制", "地图", "语音", "定位", "图层", "下载"] : Rectangle {
+                    for page in ["配置文件", "单位制", "地图", "语音", "定位", "图层", "下载", "许可署名"] : Rectangle {
                         height: 46px;
                         background: root.row-fill; border-radius: 8px;
                         Text {
@@ -522,7 +523,8 @@ export component FerrisNavWindow inherits Window {
                                                      page == "地图" ? 3 :
                                                      page == "语音" ? 4 :
                                                      page == "定位" ? 5 :
-                                                     page == "图层" ? 6 : 7;
+                                                     page == "图层" ? 6 :
+                                                     page == "下载" ? 7 : 8;
                             }
                         }
                     }
@@ -850,6 +852,16 @@ export component FerrisNavWindow inherits Window {
                     Text {
                         y: 400px; width: 100%; text: root.download-text;
                         color: root.text-fill; font-size: 11px; wrap: TextWrap.word-wrap;
+                    }
+                }
+                if root.settings-page == 8 : Rectangle {
+                    x: 12px; y: 78px; width: root.width - 24px; height: 430px;
+                    background: root.row-fill; border-radius: 8px;
+                    Text {
+                        x: 12px; y: 10px; width: parent.width - 24px;
+                        text: root.attribution-text;
+                        color: root.text-fill; font-size: 11px;
+                        wrap: TextWrap.word-wrap;
                     }
                 }
                 Text {

@@ -391,3 +391,20 @@ image::RgbaImage → PNG 文件
 | `RUSTC_WRAPPER= cargo test --bin ferrisnav` | 4 passed / 0 failed |
 | GUI 冒烟 | 进程存活 13s，无异常输出 |
 | 工作区 | 本轮改动未提交 |
+
+### 12. P0 #2 收尾：世界底图暂存 + 许可署名页（本轮）
+
+- 新增 `tools/stage_world_basemap.py`：把官方 `World_basemap.obf` 原子复制到 `res/world/`，支持 `--source` / `--dest` / `--force` / `--check-only`，输出 SHA-256。
+- `.gitignore` 忽略 `res/world/World_basemap.obf`（约 490 MB），不入库；已从 `F:\net.osmand.plus\files\World_basemap.obf` 实际暂存，SHA-256 `054c477ad4c3b2a770b6d60955c12c9b9ff2fd8b80db7567f4830bf15e6bb1de`。
+- 新增 `res/ATTRIBUTION.md`：汇总 OSM ODbL、OsmAnd GPLv3、默认样式贡献者、OpenSVGMap Icons / Icons8 / Flaticon 图标、Apache 2.0 字体等许可与署名，并纳入最小随包清单。
+- `ui/main.slint` 设置页新增第 8 页「许可署名」；`src/main.rs` 启动时读取 `res/ATTRIBUTION.md` 并注入 UI。
+
+#### 验证
+
+| 项目 | 结果 |
+|---|---|
+| `python tools/stage_world_basemap.py --source README.md --dest target/stage-test/World_basemap.obf --force` | 复制 + SHA-256 输出正常 |
+| `python tools/stage_world_basemap.py --force` | 官方世界底图已暂存到 `res/world/World_basemap.obf` |
+| `FERRISNAV_OBF=F:/net.osmand.plus/files/Macao_asia.obf RUSTC_WRAPPER= python tools/check.py` | PASS；163 库测试 + OBF 帧回归 |
+| GUI 冒烟 | 进程存活 13s，490 MB 世界底图登记未卡住 |
+| 工作区 | 本轮改动未提交 |

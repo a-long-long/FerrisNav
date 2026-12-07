@@ -132,6 +132,7 @@ pub struct BundledReport {
 pub fn minimal_bundled_files() -> &'static [BundledFile] {
     &[
         BundledFile { path: "world/World_basemap.obf", kind: ResourceKind::Basemap, required: true },
+        BundledFile { path: "ATTRIBUTION.md", kind: ResourceKind::Other, required: true },
         BundledFile { path: "regions.ocbf", kind: ResourceKind::Regions, required: true },
         BundledFile { path: "styles/net/osmand/render/default.render.xml", kind: ResourceKind::Render, required: true },
         BundledFile { path: "xml/rendering_types.xml", kind: ResourceKind::Render, required: true },
@@ -909,6 +910,7 @@ mod tests {
         assert!(files.iter().any(|f| f.path == "world/World_basemap.obf"
             && f.required && f.kind == ResourceKind::Basemap));
         assert!(files.iter().any(|f| f.path == "regions.ocbf" && f.required));
+        assert!(files.iter().any(|f| f.path == "ATTRIBUTION.md" && f.required));
         assert!(files.iter().any(|f| f.path == "styles/net/osmand/render/default.render.xml"));
         assert!(files.iter().any(|f| f.path == "xml/rendering_types.xml"));
         assert!(files.iter().any(|f| f.path == "routing/routing.xml"));
