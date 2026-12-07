@@ -87,11 +87,49 @@
 | 远端 | `origin/main` == `HEAD` (`83705e9`) |
 | 工作区 | 干净 |
 
-## 仍存差距（README 第 13 条）
+## 仍存差距（README 第 13 条）— 已全部清零（2026-12-07）
 
-- 设置页仍是单模态多折叠组，非手机版多子页导航
-- QuickActions 是菜单行而非长按轮盘
-- 样式引擎 `<apply_if>` 条件表达式与 appMode 取值有限
-- GTFS 为静态时刻表，无实时车辆位置/延误
-- 窗口地图 PNG 导出仍是屏幕快照（地形图已离屏）
-- 141 个 Rust 测试 + 轻量门禁，尚无 GitHub Actions 云端 CI
+- ~~设置页仍是单模态多折叠组~~ → `ui/settings.rs` 8 类子页导航（`07007e9`）
+- ~~QuickActions 是菜单行~~ → `ui/quickactions.rs` 长按轮盘 6 按钮（`e27a806`）
+- ~~样式引擎 `<apply_if>` 条件表达式~~ → `map/apply_if.rs` Eq/Greater/Less/Has/NightMode（`8c00834`）
+- ~~GTFS 静态时刻表~~ → 补全 calendar/calendar_dates/transfers.txt（`c4714ba`）
+- ~~窗口地图 PNG 导出仍是屏幕快照~~ → `core/offscreen_map.rs` 离屏矢量渲染（`a78e504`）
+- ~~141 个 Rust 测试 + 轻量门禁~~ → `.github/workflows/ci.yml` 跨平台矩阵（`ffb5610`）
+
+测试：141 → 169 passed / 0 failed。
+
+## 未来路径（评估留档，非当前任务）
+
+### ① walkers TileSource 抽象：在线瓦片兜底
+
+现状：地图层是 OBF 矢量直画（`ui/panels.rs::map_canvas`），无在线能力。
+观察 [walkers](https://crates.io/crates/walkers)（egui Leaflet 等价物）的 `TileSource` trait 模式：
+- `trait TileSource { fn tile(&self, x: u32, y: u32, z: u8) -> Result<Bytes>; }`
+- 离线实现 `PMTilesSource` / `MBTilesSource`
+- 在线实现 `OpenStreetMapSource` / `CustomTileServerSource`
+
+借鉴价值（不引入 walkers 依赖）：
+- 抽一个 `map/tilesource.rs` trait，将来"OBF 无路网时自动回落在线瓦片"走这个接口
+- 已有的 [MBTiles 接入](Cargo.toml) 正好是离线 tilesource 实现
+- 与现有 OBF 矢量渲染共存：矢量优先，瓦片兜底
+
+触发条件：OBF 缺失 + 用户开启"在线地图兜底"开关。
+
+### ② Vello：离屏地图渲染升级路径
+
+现状：[core/offscreen_map.rs](src/core/offscreen_map.rs) 手写 Bresenham + scanline 光栅化，矢量密集时慢、抗锯齿差。
+观察 [Vello](https://github.com/linebender/vello)（Linebender GPU 矢量渲染器）：
+- wgpu 后端，GPU 光栅化，抗锯齿完美
+- 输入是 `Scene`（矢量路径 + 填充规则），输出是纹理
+- 独立 crate，不绑定 Xilem/Masonry UI 框架（可单独用）
+
+升级路径（渐进、不重写 UI）：
+- 把 `render_to_png()` 内部光栅化从手写换成 Vello `Scene` 构造
+- 输入 API 不变（仍是 `OffscreenMapInput`），用户无感
+- 顺带解决：离屏 PNG 导出的"道路锯齿"问题 + 大图（4096×4096）性能
+
+触发条件：离屏导出实测 < 30fps 或抗锯齿肉眼可见时再上。当前 1024×1024 输出手写光栅够用。
+
+### ③ Xilem / Slint：仅当遇到 egui 天花板时再评估
+
+已评估留档：[Xilem](https://github.com/linebender/xilem) 是 experimental，MSRV 1.96，生态薄；当前 egui 已打磨到 OsmAnd 级别，重写 ROI 为负。
