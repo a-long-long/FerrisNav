@@ -69,55 +69,197 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // ---- Slint 主窗口 ----
     let window = FerrisNavWindow::new()?;
 
-    // 初始地图帧：离屏渲染一帧
-    render_map_frame(&window);
+    // 业务状态：收藏 / 设置 / 轨迹 / 路线（与核心库共用持久化格式）
+    let state = std::rc::Rc::new(std::cell::RefCell::new(AppState {
+        settings: ferrisnav::core::settings::Settings::load(),
+        favorites: ferrisnav::data::favorites::Favorites::load(),
+        tracks: Vec::new(),
+        track_detail: String::new(),
+        selected_favorite: None,
+        selected_track: None,
+        route_points: Vec::new(),
+        measure_points: Vec::new(),
+        graph: None,
+    }));
+    {
+        let mut st = state.borrow_mut();
+        st.tracks = load_track_list(&st.settings);
+        let night = st.settings.get_bool(ferrisnav::core::settings::K_DAYNIGHT, true);
+        window.set_night(night);
+    }
+
+    // 初始地图帧 + 业务数据
+    render_map_frame(&window, &[]);
+    refresh_business_text(&window, &state);
 
     // 按钮回调
     let w_handle = window.as_weak();
     window.on_locate_pressed(move || {
         if let Some(w) = w_handle.upgrade() {
-            w.set_hint("🎯 定位到当前 GPS".into());
+            w.set_hint("定位到当前 GPS（视野中心即定位点）".into());
         }
     });
     let w_handle = window.as_weak();
+    let s = state.clone();
     window.on_zoom_in_pressed(move || {
         if let Some(w) = w_handle.upgrade() {
             let z = w.get_zoom().min(18.0);
             w.set_zoom(z + 1.0);
-            render_map_frame(&w);
+            let pts = s.borrow().route_points.clone();
+            render_map_frame(&w, &pts);
         }
     });
     let w_handle = window.as_weak();
+    let s = state.clone();
     window.on_zoom_out_pressed(move || {
         if let Some(w) = w_handle.upgrade() {
             let z = w.get_zoom().max(2.0);
             w.set_zoom(z - 1.0);
-            render_map_frame(&w);
+            let pts = s.borrow().route_points.clone();
+            render_map_frame(&w, &pts);
         }
     });
     let w_handle = window.as_weak();
+    let s = state.clone();
     window.on_nav_pressed(move || {
         if let Some(w) = w_handle.upgrade() {
-            w.set_hint("🧭 开始导航（待接入 A*）".into());
+            plan_route(&w, &s);
         }
     });
     let w_handle = window.as_weak();
+    let s = state.clone();
+    window.on_favorite_add(move || {
+        if let Some(w) = w_handle.upgrade() {
+            add_favorite_at_center(&w, &s, "当前位置", ferrisnav::data::favorites::DEFAULT_GROUP);
+        }
+    });
+    let w_handle = window.as_weak();
+    let s = state.clone();
+    window.on_favorite_selected(move |idx| {
+        if let Some(w) = w_handle.upgrade() {
+            let name = {
+                let mut st = s.borrow_mut();
+                st.selected_favorite = Some(idx as usize);
+                st.favorites.entries.get(idx as usize).map(|e| e.name.clone())
+            };
+            w.set_hint(format!("目的地：{} · 到「路线」页规划", name.unwrap_or_default()).into());
+            refresh_business_text(&w, &s);
+        }
+    });
+    let w_handle = window.as_weak();
+    let s = state.clone();
+    window.on_track_load(move || {
+        if let Some(w) = w_handle.upgrade() {
+            let n = {
+                let mut st = s.borrow_mut();
+                st.tracks = load_track_list(&st.settings);
+                st.tracks.len()
+            };
+            refresh_business_text(&w, &s);
+            w.set_hint(format!("已扫描 {} 段 GPX 轨迹", n).into());
+        }
+    });
+    let w_handle = window.as_weak();
+    let s = state.clone();
+    window.on_track_selected(move |idx| {
+        if let Some(w) = w_handle.upgrade() {
+            load_selected_track(&w, &s, idx as usize);
+        }
+    });
+    let w_handle = window.as_weak();
+    let s = state.clone();
+    window.on_settings_changed(move |key, value| {
+        if let Some(w) = w_handle.upgrade() {
+            if key.as_str() == "open" {
+                w.set_sheet_tab(3);
+                w.set_settings_page(0);
+                w.set_hint("设置 · 配置文件 / 单位制 / 地图 / 语音".into());
+                return;
+            }
+            let (msg, night_changed, night) = {
+                let mut st = s.borrow_mut();
+                let val = if value.as_str() == "toggle" {
+                    toggle_setting(&mut st, key.as_str())
+                } else {
+                    value.to_string()
+                };
+                match key.as_str() {
+                    ferrisnav::core::settings::K_DAYNIGHT => {
+                        st.settings.put_bool(ferrisnav::core::settings::K_DAYNIGHT,
+                            val == "1" || val == "true");
+                    }
+                    ferrisnav::core::settings::K_HILLSHADE => {
+                        st.settings.put_bool(ferrisnav::core::settings::K_HILLSHADE,
+                            val == "1" || val == "true");
+                    }
+                    "voice.enabled" => {
+                        st.settings.put_bool("voice.enabled", val == "1" || val == "true");
+                    }
+                    _ => st.settings.put(key.as_str(), &val),
+                }
+                st.settings.save();
+                (format!("设置 {} = {}", key.as_str(), val),
+                 key.as_str() == ferrisnav::core::settings::K_DAYNIGHT,
+                 st.settings.get_bool(ferrisnav::core::settings::K_DAYNIGHT, true))
+            };
+            if night_changed {
+                w.set_night(night);
+            }
+            refresh_business_text(&w, &s);
+            w.set_hint(msg.into());
+            let pts = s.borrow().route_points.clone();
+            render_map_frame(&w, &pts);
+        }
+    });
+    let w_handle = window.as_weak();
+    let s = state.clone();
     window.on_daynight_pressed(move || {
         if let Some(w) = w_handle.upgrade() {
             let night = !w.get_night();
+            {
+                let mut st = s.borrow_mut();
+                st.settings.put_bool(ferrisnav::core::settings::K_DAYNIGHT, night);
+                st.settings.save();
+            }
             w.set_night(night);
-            w.set_hint(if night { "夜间地图".into() } else { "日间地图".into() });
-            render_map_frame(&w);
+            w.set_hint(if night { "夜间地图" } else { "日间地图" }.into());
+            let pts = s.borrow().route_points.clone();
+            render_map_frame(&w, &pts);
+            refresh_business_text(&w, &s);
+        }
+    });
+    let w_handle = window.as_weak();
+    let s = state.clone();
+    window.on_favorite_remove(move |idx| {
+        if let Some(w) = w_handle.upgrade() {
+            let removed = {
+                let mut st = s.borrow_mut();
+                let gone = st.favorites.remove(idx as usize).is_some();
+                if gone {
+                    let _ = st.favorites.save();
+                    if st.selected_favorite == Some(idx as usize) { st.selected_favorite = None; }
+                }
+                gone
+            };
+            refresh_business_text(&w, &s);
+            w.set_hint(if removed { "已删除收藏" } else { "收藏序号无效" }.into());
+        }
+    });
+    let w_handle = window.as_weak();
+    window.on_sheet_state_changed(move |st| {
+        if let Some(w) = w_handle.upgrade() {
+            let label = match st { 0 => "折叠", 1 => "半屏", _ => "全屏" };
+            w.set_hint(format!("面板 {}", label).into());
         }
     });
     let w_handle = window.as_weak();
     window.on_menu_pressed(move || {
         if let Some(w) = w_handle.upgrade() {
-            w.set_hint("☰ 主菜单（待接入）".into());
+            w.set_hint("主菜单 · 配置文件 / 页面导航".into());
         }
     });
-
     let w_handle = window.as_weak();
+    let s = state.clone();
     window.on_vehicle_changed(move |vehicle| {
         if let Some(w) = w_handle.upgrade() {
             let name = match vehicle.as_str() {
@@ -125,7 +267,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 "public_transport" => "公交", "truck" => "卡车", "boat" => "船",
                 _ => "汽车",
             };
+            {
+                let mut st = s.borrow_mut();
+                st.settings.put(ferrisnav::core::settings::K_VEHICLE, vehicle.as_str());
+                st.settings.save();
+            }
             w.set_hint(format!("配置文件: {}", name).into());
+            refresh_business_text(&w, &s);
         }
     });
     let w_handle = window.as_weak();
@@ -134,14 +282,147 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             w.set_hint("仪表板 · 卡片流".into());
         }
     });
+    let w_handle = window.as_weak();
+    let s = state.clone();
+    window.on_quick_action(move |action| {
+        if let Some(w) = w_handle.upgrade() {
+            match action.as_str() {
+                "open" => {}
+                "navigate" => plan_route(&w, &s),
+                "favorite" => {
+                    add_favorite_at_center(&w, &s, "当前位置",
+                        ferrisnav::data::favorites::DEFAULT_GROUP);
+                    w.set_sheet_tab(1);
+                    w.set_sheet_state(2);
+                }
+                "add_marker" => {
+                    add_favorite_at_center(&w, &s, "地图标记", "地图标记");
+                    w.set_sheet_tab(1);
+                    w.set_sheet_state(2);
+                }
+                "measure" => {
+                    let lat = w.get_view_lat() as f64;
+                    let lon = w.get_view_lon() as f64;
+                    let pts = {
+                        let mut st = s.borrow_mut();
+                        st.measure_points.push((lat, lon));
+                        if st.measure_points.len() > 2 { st.measure_points.remove(0); }
+                        st.route_points = st.measure_points.clone();
+                        st.measure_points.clone()
+                    };
+                    let msg = if pts.len() == 2 {
+                        format!("测量：{:.0} m（两次点击地图中心）", distance_m(pts[0], pts[1]))
+                    } else {
+                        "测量：已落第一个点，再次触发轮盘落第二个点".to_string()
+                    };
+                    w.set_hint(msg.into());
+                    render_map_frame(&w, &pts);
+                }
+                "locate" => w.set_hint("定位到当前 GPS（视野中心）".into()),
+                "daynight" => {
+                    let night = !w.get_night();
+                    {
+                        let mut st = s.borrow_mut();
+                        st.settings.put_bool(ferrisnav::core::settings::K_DAYNIGHT, night);
+                        st.settings.save();
+                    }
+                    w.set_night(night);
+                    w.set_hint(if night { "夜间地图" } else { "日间地图" }.into());
+                    let pts = s.borrow().route_points.clone();
+                    render_map_frame(&w, &pts);
+                }
+                "speak" => {
+                    ferrisnav::voice::tts::VoicePlayer::new().say("前方300米右转");
+                    w.set_hint("语音测试已发送".into());
+                }
+                _ => {}
+            }
+        }
+    });
 
     window.run()?;
     Ok(())
 }
 
+type SharedState = std::rc::Rc<std::cell::RefCell<AppState>>;
+
+/// Slint 版业务状态（收藏 / 设置 / 轨迹 / 路线）
+struct AppState {
+    settings: ferrisnav::core::settings::Settings,
+    favorites: ferrisnav::data::favorites::Favorites,
+    tracks: Vec<String>,
+    track_detail: String,
+    selected_favorite: Option<usize>,
+    selected_track: Option<usize>,
+    route_points: Vec<(f64, f64)>,
+    measure_points: Vec<(f64, f64)>,
+    graph: Option<ferrisnav::route::astar::RoadGraph>,
+}
+
+fn string_model(lines: Vec<String>) -> slint::ModelRc<slint::SharedString> {
+    slint::ModelRc::new(slint::VecModel::from(
+        lines.into_iter().map(slint::SharedString::from).collect::<Vec<_>>(),
+    ))
+}
+
+fn home_dir() -> std::path::PathBuf {
+    let home = std::env::var("USERPROFILE").or_else(|_| std::env::var("HOME"))
+        .unwrap_or_else(|_| ".".into());
+    std::path::PathBuf::from(home).join(".navdesktop")
+}
+
+/// GPX 目录：设置 gpx.dir 优先，默认 ~/.navdesktop/tracks
+fn track_dir(settings: &ferrisnav::core::settings::Settings) -> std::path::PathBuf {
+    let dir = settings.get(ferrisnav::core::settings::K_GPXDIR, "");
+    if dir.is_empty() { home_dir().join("tracks") } else { std::path::PathBuf::from(dir) }
+}
+
+fn load_track_list(settings: &ferrisnav::core::settings::Settings) -> Vec<String> {
+    let mut out: Vec<String> = match std::fs::read_dir(track_dir(settings)) {
+        Ok(rd) => rd.flatten()
+            .filter(|e| e.path().extension().and_then(|s| s.to_str()) == Some("gpx"))
+            .map(|e| e.file_name().to_string_lossy().to_string())
+            .collect(),
+        Err(_) => Vec::new(),
+    };
+    out.sort();
+    out
+}
+
+/// 把业务状态同步到 Slint 属性
+fn refresh_business_text(w: &FerrisNavWindow, state: &SharedState) {
+    let s = state.borrow();
+    let fav_lines: Vec<String> = s.favorites.entries.iter().take(20)
+        .map(|e| format!("{}  {:.4},{:.4}", e.name, e.lat, e.lon)).collect();
+    let fav_detail: Vec<String> = s.favorites.entries.iter().take(20)
+        .map(|e| format!("• {} [{}]  {:.4},{:.4}", e.name, e.group, e.lat, e.lon)).collect();
+    w.set_favorite_lines(string_model(fav_lines));
+    w.set_favorites_text(if fav_detail.is_empty() {
+        "暂无收藏".into()
+    } else {
+        fav_detail.join("\n").into()
+    });
+    w.set_track_lines(string_model(s.tracks.clone()));
+    w.set_tracks_text(if s.track_detail.is_empty() {
+        if s.tracks.is_empty() { "暂无轨迹".into() } else { "点击轨迹行载入地图".into() }
+    } else {
+        s.track_detail.clone().into()
+    });
+    w.set_selected_favorite(s.selected_favorite.map(|i| i as i32).unwrap_or(-1));
+    w.set_selected_track(s.selected_track.map(|i| i as i32).unwrap_or(-1));
+    let vehicle = s.settings.get(ferrisnav::core::settings::K_VEHICLE, "car");
+    let settings_text = format!("车型={} · 单位={} · 语音={} · 网格={}",
+        vehicle,
+        s.settings.get(ferrisnav::core::settings::K_UNITS, "METRIC"),
+        if s.settings.get_bool("voice.enabled", true) { "开" } else { "关" },
+        s.settings.get(ferrisnav::core::settings::K_GRID_MODE, "wgs84"));
+    w.set_vehicle(vehicle.into());
+    w.set_settings_text(settings_text.into());
+}
+
 /// 用真实离屏渲染管线生成一帧地图，喂给 Slint Image
-/// 渲染输入：当前视野中心 + 缩放 + GPS 中心红点 + 昼夜（由设置注入）
-fn render_map_frame(window: &FerrisNavWindow) {
+/// 渲染输入：当前视野中心 + 缩放 + GPS 中心红点 + 路线/轨迹折线 + 昼夜
+fn render_map_frame(window: &FerrisNavWindow, route_points: &[(f64, f64)]) {
     let lat = window.get_view_lat() as f64;
     let lon = window.get_view_lon() as f64;
     let zoom = window.get_zoom() as f64;
@@ -156,7 +437,7 @@ fn render_map_frame(window: &FerrisNavWindow) {
         obf_objects: &[],
         gps_lat: Some(lat), // 视野中心即当前定位（后续接 GPS 源）
         gps_lon: Some(lon),
-        route_points: &[],
+        route_points,
         night,
     };
     match ferrisnav::core::offscreen_map::render_to_rgba(&input) {
@@ -167,6 +448,212 @@ fn render_map_frame(window: &FerrisNavWindow) {
         }
         Err(e) => window.set_hint(format!("地图渲染失败: {}", e).into()),
     }
+}
+
+/// 找本地 .obf：FERRISNAV_OBF 环境变量 → obf.dir → mapDir
+fn find_obf_path(settings: &ferrisnav::core::settings::Settings) -> Option<String> {
+    if let Ok(p) = std::env::var("FERRISNAV_OBF") {
+        if std::path::Path::new(&p).extension().and_then(|s| s.to_str()) == Some("obf")
+            && std::path::Path::new(&p).exists() { return Some(p); }
+    }
+    for key in [ferrisnav::core::settings::K_OBF_DIR,
+                ferrisnav::core::settings::K_MAPDIR] {
+        let dir = settings.get(key, "");
+        if dir.is_empty() { continue; }
+        if let Ok(rd) = std::fs::read_dir(&dir) {
+            if let Some(p) = rd.flatten().map(|e| e.path())
+                .find(|p| p.extension().and_then(|s| s.to_str()) == Some("obf")) {
+                return Some(p.to_string_lossy().to_string());
+            }
+        }
+    }
+    None
+}
+
+/// 从地图中心 A* 规划到选中收藏点（首次按需建路网图并缓存）
+fn plan_route(w: &FerrisNavWindow, state: &SharedState) {
+    use ferrisnav::map::obf_routing::read_routing_index;
+    use ferrisnav::route::astar::RoadGraph;
+
+    let picked = {
+        let st = state.borrow();
+        st.selected_favorite.filter(|&i| i < st.favorites.entries.len())
+            .or_else(|| if st.favorites.entries.is_empty() { None } else { Some(0) })
+            .map(|i| {
+                let e = &st.favorites.entries[i];
+                (i, e.name.clone(), (e.lat, e.lon))
+            })
+    };
+    let (idx, dest_name, to) = match picked {
+        Some(v) => v,
+        None => {
+            w.set_hint("请先收藏一个目的地（长按地图中心 → 收藏）".into());
+            w.set_route_text("路线：暂无目的地".into());
+            return;
+        }
+    };
+    let from = (w.get_view_lat() as f64, w.get_view_lon() as f64);
+
+    if state.borrow().graph.is_none() {
+        let path = match find_obf_path(&state.borrow().settings) {
+            Some(p) => p,
+            None => {
+                w.set_hint("未找到本地路网：设置 obf.dir 或 FERRISNAV_OBF".into());
+                w.set_route_text("路线：缺少本地 .obf 路网".into());
+                return;
+            }
+        };
+        let f = match ObfFile::open(&path) {
+            Ok(f) => f,
+            Err(e) => {
+                w.set_hint(format!("打开路网失败: {}", e).into());
+                return;
+            }
+        };
+        let ri = match read_routing_index(&f, None) {
+            Ok(ri) => ri,
+            Err(e) => {
+                w.set_hint(format!("解析路网失败: {}", e).into());
+                return;
+            }
+        };
+        state.borrow_mut().graph = Some(RoadGraph::build(&ri.roads));
+    }
+
+    let planned = {
+        let st = state.borrow();
+        st.graph.as_ref().and_then(|g| g.plan(from, to))
+    };
+    match planned {
+        Some(r) => {
+            let pts: Vec<(f64, f64)> = r.points.iter().copied().collect();
+            let text = format!("路线：地图中心 → {}\n{:.1} km · {:.0} 分钟 · {}",
+                dest_name, r.total_distance / 1000.0, r.total_time / 60.0, r.source);
+            {
+                let mut st = state.borrow_mut();
+                st.route_points = pts.clone();
+                st.selected_favorite = Some(idx);
+            }
+            w.set_route_text(text.into());
+            w.set_hint(format!("已规划到 {}（{} 点）", dest_name, pts.len()).into());
+            refresh_business_text(w, state);
+            render_map_frame(w, &pts);
+        }
+        None => {
+            let pts = {
+                let mut st = state.borrow_mut();
+                st.route_points.clear();
+                Vec::new()
+            };
+            w.set_route_text("路线：本地路网规划失败（起终点不在同一路网）".into());
+            w.set_hint("A* 未找到路径，请换一个收藏点".into());
+            render_map_frame(w, &pts);
+        }
+    }
+}
+
+fn load_selected_track(w: &FerrisNavWindow, state: &SharedState, idx: usize) {
+    use ferrisnav::data::gpx::GpxFile;
+
+    let (path, name) = {
+        let st = state.borrow();
+        match st.tracks.get(idx) {
+            Some(n) => (track_dir(&st.settings).join(n), n.clone()),
+            None => {
+                w.set_hint("轨迹序号无效".into());
+                return;
+            }
+        }
+    };
+    let g = match GpxFile::load(path.to_str().unwrap_or("")) {
+        Ok(g) => g,
+        Err(e) => {
+            w.set_hint(format!("读取轨迹失败: {}", e).into());
+            return;
+        }
+    };
+    let pts: Vec<(f64, f64)> = g.points.iter().map(|p| (p.lat, p.lon)).collect();
+    let detail = format!("{} · {} 点 · {:.1} km · {:.0} 分钟 · 爬升 {:.0} m",
+        name, g.points.len(), g.stats.distance / 1000.0,
+        g.stats.duration / 60.0, g.stats.ascent);
+    {
+        let mut st = state.borrow_mut();
+        st.selected_track = Some(idx);
+        st.track_detail = detail.clone();
+        st.route_points = pts.clone();
+    }
+    w.set_route_text(format!("轨迹：{}", detail).into());
+    w.set_hint(format!("已载入 {}", name).into());
+    refresh_business_text(w, state);
+    render_map_frame(w, &pts);
+}
+
+fn add_favorite_at_center(w: &FerrisNavWindow, state: &SharedState, prefix: &str, group: &str) {
+    use ferrisnav::data::favorites::FavoriteEntry;
+
+    let lat = w.get_view_lat() as f64;
+    let lon = w.get_view_lon() as f64;
+    let name = format!("{} {}", prefix, state.borrow().favorites.entries.len() + 1);
+    let mut e = FavoriteEntry::new(&name, lat, lon);
+    e.group = group.to_string();
+    let added = {
+        let mut st = state.borrow_mut();
+        if st.favorites.add(e) {
+            let _ = st.favorites.save();
+            st.selected_favorite = Some(st.favorites.entries.len() - 1);
+            true
+        } else {
+            false
+        }
+    };
+    refresh_business_text(w, state);
+    w.set_hint(if added {
+        format!("已保存{}：{}", if group == "地图标记" { "标记" } else { "收藏" }, name).into()
+    } else {
+        "该位置已存在（同名 80m 内）".into()
+    });
+}
+
+/// "toggle" 值：读取当前设置并翻转，返回写入值
+fn toggle_setting(st: &mut AppState, key: &str) -> String {
+    use ferrisnav::core::settings as sk;
+    match key {
+        sk::K_DAYNIGHT => {
+            let v = !st.settings.get_bool(sk::K_DAYNIGHT, true);
+            st.settings.put_bool(sk::K_DAYNIGHT, v);
+            v.to_string()
+        }
+        sk::K_GRID_MODE => {
+            let v = if st.settings.get(sk::K_GRID_MODE, "wgs84") == "wgs84" { "utm" } else { "wgs84" };
+            st.settings.put(sk::K_GRID_MODE, v);
+            v.to_string()
+        }
+        sk::K_HILLSHADE => {
+            let v = !st.settings.get_bool(sk::K_HILLSHADE, false);
+            st.settings.put_bool(sk::K_HILLSHADE, v);
+            v.to_string()
+        }
+        "voice.enabled" => {
+            let v = !st.settings.get_bool("voice.enabled", true);
+            st.settings.put_bool("voice.enabled", v);
+            v.to_string()
+        }
+        _ => {
+            let v = !st.settings.get_bool(key, false);
+            st.settings.put_bool(key, v);
+            v.to_string()
+        }
+    }
+}
+
+fn distance_m(a: (f64, f64), b: (f64, f64)) -> f64 {
+    let r = 6371000.0_f64;
+    let la1 = a.0.to_radians();
+    let la2 = b.0.to_radians();
+    let dla = (b.0 - a.0).to_radians();
+    let dlo = (b.1 - a.1).to_radians();
+    let h = (dla / 2.0).sin().powi(2) + la1.cos() * la2.cos() * (dlo / 2.0).sin().powi(2);
+    2.0 * r * h.sqrt().asin()
 }
 
 fn probe_transport(path: Option<&str>) {

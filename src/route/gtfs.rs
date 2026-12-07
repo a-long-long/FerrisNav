@@ -392,9 +392,7 @@ mod tests {
 
     #[test]
     fn service_respects_exception_added() {
-        let g = Gtfs::parse_text(&build_feed()).unwrap();
-        // 2026-12-07 同时是周一（运营）且有 Added 例外；无所谓
-        // 换个周日日期 Added
+        // 换个周日日期 Added：无例外时不运营，Added 让它运营
         let mut d = build_feed();
         d.insert("calendar_dates.txt".into(), "date,service_id,exception_type\n20261213,WD,1\n".into());
         let g = Gtfs::parse_text(&d).unwrap();

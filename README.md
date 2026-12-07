@@ -156,7 +156,7 @@ cargo run -- probe-transport "E:/Osmand/nav-desktop/build/navdesktop-win/map_dat
 - **不依赖 Java 引擎**：OBF 解析用纯 Rust 重写（GPL 引擎 jar 只作格式参考）
 - **核心库跨平台**：业务逻辑在 lib.rs，桌面/手机入口各自薄封装
 - **蓝牙 SPP**：Linux-only（`bluer` 目标依赖隔离），Windows 走串口/system 定位
-- **UI 框架 egui**：暂不换；地图渲染瓶颈不在框架
+- **UI 框架 Slint 1.19**：桌面入口已迁移到 `ui/main.slint`；核心库与地图渲染层保持框架无关
 
 ## 已知问题 / 下一步
 
@@ -197,7 +197,7 @@ cargo run -- probe-transport "E:/Osmand/nav-desktop/build/navdesktop-win/map_dat
     - `ui/main.slint` 用 `@image-url` 加载 9 个 OsmAnd 官方 SVG 图标替换 emoji/ASCII；
     - 交互按手机版重建：左侧抽屉（`animate x` 200ms 滑入 + 配置文件切换）、Bottom Sheet 三态（56/360/736px，`animate height/y` 220ms）、Dashboard 8 卡网格、四角 HUD；
     - 测试 141 → 152，0 告警；`.github/workflows/ci.yml` 跨平台 CI 已接入；
-14. **仍存差距（Slint 版）**：抽屉/Bottom Sheet/Dashboard 中的导航、收藏、轨迹、设置等条目多数仍是 `hint` 占位（尚未接回 A*/收藏/GPX/设置业务）；QuickActions 长按轮盘、`<apply_if>` 条件表达式、GTFS 日历解析、Vello 离屏渲染、Xilem 评估由另一台机器在远端提交中实现，待本机验证；无实时车辆位置；152 个 Rust 测试 + CI 门禁
+14. **Slint 版业务回填**：抽屉/Bottom Sheet/Dashboard 的导航、收藏、轨迹、设置已接回真实业务——Bottom Sheet 四页签可点选/删除收藏、载入 GPX 轨迹、二级设置写回 `settings.properties`；导航从地图中心用本地 OBF 路网 A* 规划到选中收藏并把折线喂给离屏渲染；长按地图中心弹六向 QuickActions 轮盘（导航/收藏/测量/定位/标记/昼夜）。`<apply_if>` 条件表达式、GTFS 日历解析、Vello 离屏渲染已随远端提交合入并通过测试；仍无实时车辆位置（当前用视野中心作定位点），搜索/图层/下载等大面板尚未在 Slint 中重建；152 个 Rust 测试 + CI 门禁
 
 ## 构建
 

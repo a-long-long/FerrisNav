@@ -234,7 +234,29 @@ image::RgbaImage → PNG 文件
 | 远端 | `origin/main` == `b4fa1e5` |
 | 工作区 | 干净 |
 
-### 仍存占位
+### 4. 业务回填与 QuickActions 轮盘（本轮）
 
-Slint 版抽屉/Bottom Sheet/Dashboard 中的导航、收藏、轨迹、设置等条目多数只写 hint，
-尚未接回 A*、收藏、GPX、设置业务；QuickActions 长按轮盘等由远端后续提交实现，待逐项验证。
+- `ui/main.slint`：Bottom Sheet 改为四页签（路线/收藏/轨迹/设置）。收藏行点选为目的地、右侧 × 删除；
+  GPX 行点选载入地图；设置页做二级导航（配置文件/单位制/地图/语音）并可返回。
+- `src/main.rs`：新增 `AppState`（收藏/设置/轨迹/路线/路网图/测量点），`refresh_business_text`
+  把业务数据同步成 Slint 字符串模型；收藏与标记写入 OsmAnd GPX，设置写入 `settings.properties`。
+- 导航按钮不再只写 hint：从地图中心用本地 OBF 路网 A* 规划到选中收藏点，路线折线经
+  `render_map_frame` 喂给离屏渲染；无路网时给出明确提示。GPX 轨迹载入后显示点数/里程/爬升并绘制轨迹线。
+- 长按地图中心 550ms 弹六向 QuickActions 轮盘（导航/收藏/测量/定位/标记/昼夜），
+  形态对齐 egui 版 `ui/quickactions.rs`；测量工具按两次中心点计算距离并画折线。
+- 顺手清掉远端 GTFS 测试里的未用变量告警，让 `tools/check.py` 门禁恢复 PASS。
+
+### 验证
+
+| 项目 | 结果 |
+|---|---|
+| `cargo check --message-format short` | 0 error / 0 warning |
+| `python tools/check.py` | PASS（152 passed / 0 failed，0 告警） |
+| GUI 冒烟 | 进程存活 8s，窗口正常渲染 |
+| 远端 | 本轮提交推送至 `origin/main` |
+
+### 仍存差距
+
+- 实时车辆位置尚未接入：当前用地图中心兼作 GPS 点。
+- 搜索联想、图层/瓦片、地图下载、测量面板等 egui 时代的大面板尚未在 Slint 中重建。
+- `<apply_if>` / GTFS 日历等核心能力已随远端提交合入，152 个测试覆盖；Slint UI 尚未暴露对应开关。

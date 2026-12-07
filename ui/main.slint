@@ -1,11 +1,15 @@
 // FerrisNav Slint 主窗口：对齐 OsmAnd 手机版的全屏地图 + 叠加层形态
-// - 地图：Rust 离屏渲染帧
+// - 地图：Rust 离屏渲染帧（路线/轨迹点由业务层注入）
 // - 四角 HUD：官方 SVG 图标
 // - 左侧抽屉：带滑入动画 + 配置文件切换
-// - Bottom Sheet：三态（折叠/半屏/全屏）
+// - Bottom Sheet：三态（折叠/半屏/全屏）+ 四页签（路线/收藏/轨迹/设置）
 // - Dashboard：卡片网格
+// - 地图中心长按 550ms：六向 QuickActions 轮盘
 
 import { Button, VerticalBox } from "std-widgets.slint";
+
+struct SettingsOption { name: string, value: string }
+struct QuickItem { id: string, label: string, x: length, y: length }
 
 // OsmAnd 官方 VectorDrawable 转出的 SVG 图标（res/icons/ui/）
 global Icons {
@@ -52,11 +56,23 @@ export component FerrisNavWindow inherits Window {
     in-out property <string> hint: "";
     in-out property <bool> night: true;
     in-out property <string> vehicle: "car";
+    // 业务数据（Rust 注入，字符串列表用于可点击行，文本用于详情）
+    in-out property <string> favorites-text: "";
+    in-out property <string> tracks-text: "";
+    in-out property <string> route-text: "未规划路线";
+    in-out property <string> settings-text: "";
+    in-out property <[string]> favorite-lines: [];
+    in-out property <[string]> track-lines: [];
 
     // ---- UI 状态 ----
     in-out property <bool> drawer-open: false;
     in-out property <bool> dashboard-open: false;
     in-out property <int> sheet-state: 1; // 0=折叠 1=半屏 2=全屏
+    in-out property <int> sheet-tab: 0;   // 0=路线 1=收藏 2=轨迹 3=设置
+    in-out property <int> settings-page: 0; // 0=目录 1=配置文件 2=单位 3=地图 4=语音
+    in-out property <int> selected-favorite: -1;
+    in-out property <int> selected-track: -1;
+    in-out property <bool> quick-open: false;
     in-out property <string> search-text: "";
 
     // ---- 回调（Rust 侧实现）----
@@ -68,19 +84,54 @@ export component FerrisNavWindow inherits Window {
     callback daynight-pressed();
     callback vehicle-changed(string);
     callback dashboard-pressed();
+    callback favorite-add();
+    callback favorite-remove(int);
+    callback favorite-selected(int);
+    callback track-load();
+    callback track-selected(int);
+    callback settings-changed(string, string);
+    callback sheet-state-changed(int);
+    callback quick-action(string);
 
     // 计算属性
     out property <color> card-fill: root.night ? Palette.card-dark : Palette.card-light;
     out property <color> text-fill: root.night ? Palette.text-dark : Palette.text-light;
     out property <color> hud-fill: root.night ? #2a2f38 : #ffffff;
     out property <color> hud-icon: root.night ? #e8eaed : #666666;
+    out property <color> row-fill: root.night ? #2d333b : #e8ebef;
     out property <length> sheet-height: root.sheet-state == 0 ? 56px : (root.sheet-state == 1 ? 360px : 736px);
+    out property <length> sheet-content-height: root.sheet-state == 0 ? 0px : root.sheet-height - 86px;
 
     // ---- 地图区域（最底层）----
     Image {
         source: root.map-frame;
         width: 100%;
         height: 100%;
+    }
+
+    // 地图中心长按 550ms 打开 QuickActions（短按不拦截地图）
+    long-timer := Timer {
+        interval: 550ms;
+        running: false;
+        triggered => {
+            root.quick-open = true;
+            root.quick-action("open");
+            self.running = false;
+        }
+    }
+    Rectangle {
+        x: root.width / 2 - 80px;
+        y: root.height / 2 - 80px;
+        width: 160px;
+        height: 160px;
+        TouchArea {
+            pointer-event(event) => {
+                if (event.kind == PointerEventKind.down) { long-timer.restart(); }
+                if (event.kind == PointerEventKind.up || event.kind == PointerEventKind.cancel) {
+                    long-timer.stop();
+                }
+            }
+        }
     }
 
     // ---- 顶部搜索栏 ----
@@ -171,7 +222,8 @@ export component FerrisNavWindow inherits Window {
     Rectangle {
         height: 32px;
         background: #00000088;
-        y: root.height - root.sheet-height - 40px;
+        y: root.sheet-state == 0 ? root.height - 96px :
+           (root.sheet-state == 1 ? root.height - root.sheet-height - 40px : 68px);
         x: 12px;
         width: root.width - 24px;
         border-radius: 8px;
@@ -199,30 +251,328 @@ export component FerrisNavWindow inherits Window {
             width: 60px; height: 5px;
             background: #8c8c8c;
             border-radius: 3px;
-            TouchArea { clicked => { root.sheet-state = Math.mod(root.sheet-state + 1, 3); } }
+            TouchArea {
+                clicked => {
+                    root.sheet-state = Math.mod(root.sheet-state + 1, 3);
+                    root.sheet-state-changed(root.sheet-state);
+                }
+            }
         }
         Text {
-            y: 16px; x: 16px;
+            y: 15px; x: 16px;
             text: root.sheet-state == 0 ? "展开" : (root.sheet-state == 1 ? "全屏" : "收起");
             color: root.text-fill; font-size: 13px;
-            TouchArea { clicked => { root.sheet-state = Math.mod(root.sheet-state + 1, 3); } }
+            TouchArea {
+                clicked => {
+                    root.sheet-state = Math.mod(root.sheet-state + 1, 3);
+                    root.sheet-state-changed(root.sheet-state);
+                }
+            }
         }
         Image {
             source: Icons.close; width: 18px; height: 18px;
-            x: root.width - 28px; y: 18px; colorize: root.text-fill;
-            TouchArea { clicked => { root.sheet-state = 0; } }
+            x: root.width - 28px; y: 17px; colorize: root.text-fill;
+            TouchArea {
+                clicked => {
+                    root.sheet-state = 0;
+                    root.sheet-state-changed(0);
+                }
+            }
         }
-        Text {
-            text: "路线 · 搜索结果";
-            color: root.text-fill; font-size: 16px; font-weight: 600;
-            x: 16px; y: 42px;
+
+        // 四个页签
+        HorizontalLayout {
+            y: 38px; x: 8px; width: parent.width - 16px; height: 32px;
+            spacing: 4px;
+            for tab[i] in ["路线", "收藏", "轨迹", "设置"] : Rectangle {
+                background: root.sheet-tab == i ? Palette.accent : root.row-fill;
+                border-radius: 8px;
+                Text {
+                    text: tab; color: white; font-size: 12px;
+                    vertical-alignment: center; horizontal-alignment: center;
+                }
+                TouchArea { clicked => { root.sheet-tab = i; } }
+            }
         }
-        Text {
-            text: root.sheet-state == 0 ? "" :
-                  "暂无结果\n\n按左下角导航按钮规划路线，或在顶部搜索地点。";
-            color: root.text-fill; font-size: 13px;
-            x: 16px; y: 70px;
-            wrap: TextWrap.word-wrap;
+
+        // 页签内容：随高度滚动
+        Flickable {
+            y: 76px;
+            width: root.width;
+            height: root.sheet-content-height;
+            content-height: 620px;
+
+            if root.sheet-tab == 0 : Rectangle {
+                width: 100%; height: 540px;
+                Text {
+                    x: 16px; y: 8px; text: "路线规划";
+                    color: root.text-fill; font-size: 16px; font-weight: 600;
+                }
+                Text {
+                    x: 16px; y: 40px; width: root.width - 32px;
+                    text: root.route-text;
+                    color: Palette.accent; font-size: 13px;
+                    wrap: TextWrap.word-wrap;
+                }
+                Rectangle {
+                    x: 16px; y: 132px; width: root.width - 32px; height: 44px;
+                    background: Palette.accent; border-radius: 10px;
+                    Text {
+                        text: "从地图中心规划到选中收藏"; color: white; font-size: 13px;
+                        vertical-alignment: center; horizontal-alignment: center;
+                    }
+                    TouchArea { clicked => { root.nav-pressed(); } }
+                }
+                Text {
+                    x: 16px; y: 190px; width: root.width - 32px;
+                    text: "先在「收藏」页点选目的地；无本地路网时给出提示。长按地图中心可唤出快捷轮盘。";
+                    color: root.text-fill; font-size: 12px;
+                    wrap: TextWrap.word-wrap;
+                }
+            }
+
+            if root.sheet-tab == 1 : Rectangle {
+                width: 100%; height: 560px;
+                Text {
+                    x: 16px; y: 6px; text: "收藏点 · 点行选为目的地，右侧 × 删除";
+                    color: root.text-fill; font-size: 13px;
+                }
+                VerticalLayout {
+                    y: 34px; x: 12px; width: root.width - 24px; spacing: 4px;
+                    for line[i] in root.favorite-lines : Rectangle {
+                        height: 40px;
+                        background: root.selected-favorite == i ? Palette.accent : root.row-fill;
+                        border-radius: 8px;
+                        Text {
+                            x: 10px; width: parent.width - 50px;
+                            text: line; color: root.selected-favorite == i ? white : root.text-fill;
+                            font-size: 12px; vertical-alignment: center;
+                        }
+                        Rectangle {
+                            x: parent.width - 38px; y: 6px; width: 28px; height: 28px;
+                            background: #00000033; border-radius: 14px;
+                            Text {
+                                text: "×"; color: root.selected-favorite == i ? white : root.text-fill;
+                                font-size: 16px; vertical-alignment: center; horizontal-alignment: center;
+                            }
+                            TouchArea { clicked => { root.favorite-remove(i); } }
+                        }
+                        TouchArea {
+                            x: 0; width: parent.width - 40px; height: 40px;
+                            clicked => {
+                                root.selected-favorite = i;
+                                root.favorite-selected(i);
+                            }
+                        }
+                    }
+                }
+                if root.favorite-lines.length == 0 : Text {
+                    x: 16px; y: 48px; width: root.width - 32px;
+                    text: "暂无收藏。用快捷轮盘中的「收藏 / 标记」保存地图中心。";
+                    color: root.text-fill; font-size: 12px; wrap: TextWrap.word-wrap;
+                }
+                Text {
+                    x: 16px; y: 480px; width: root.width - 32px;
+                    text: root.favorites-text;
+                    color: #9aa3af; font-size: 11px; wrap: TextWrap.word-wrap;
+                }
+            }
+
+            if root.sheet-tab == 2 : Rectangle {
+                width: 100%; height: 560px;
+                Text {
+                    x: 16px; y: 6px; text: "GPX 轨迹 · 点击载入地图";
+                    color: root.text-fill; font-size: 13px;
+                }
+                VerticalLayout {
+                    y: 34px; x: 12px; width: root.width - 24px; spacing: 4px;
+                    for line[i] in root.track-lines : Rectangle {
+                        height: 40px;
+                        background: root.selected-track == i ? Palette.accent : root.row-fill;
+                        border-radius: 8px;
+                        Text {
+                            text: line; color: root.selected-track == i ? white : root.text-fill;
+                            font-size: 12px; vertical-alignment: center; horizontal-alignment: left;
+                            x: 10px; width: parent.width - 20px;
+                        }
+                        TouchArea {
+                            clicked => {
+                                root.selected-track = i;
+                                root.track-selected(i);
+                            }
+                        }
+                    }
+                }
+                if root.track-lines.length == 0 : Text {
+                    x: 16px; y: 48px; width: root.width - 32px;
+                    text: "暂无轨迹。将 .gpx 放入设置里的 gpx.dir 目录后点「重新扫描」。";
+                    color: root.text-fill; font-size: 12px; wrap: TextWrap.word-wrap;
+                }
+                Rectangle {
+                    x: 16px; y: 430px; width: root.width - 32px; height: 40px;
+                    background: Palette.accent-orange; border-radius: 10px;
+                    Text {
+                        text: "重新扫描 GPX 目录"; color: white; font-size: 13px;
+                        vertical-alignment: center; horizontal-alignment: center;
+                    }
+                    TouchArea { clicked => { root.track-load(); } }
+                }
+                Text {
+                    x: 16px; y: 482px; width: root.width - 32px;
+                    text: root.tracks-text;
+                    color: #9aa3af; font-size: 11px; wrap: TextWrap.word-wrap;
+                }
+            }
+
+            if root.sheet-tab == 3 : Rectangle {
+                width: 100%; height: 580px;
+                Text {
+                    x: 16px; y: 6px;
+                    text: root.settings-page == 0 ? "设置 · 选择类别" : "设置";
+                    color: root.text-fill; font-size: 15px; font-weight: 600;
+                }
+                if root.settings-page > 0 : Rectangle {
+                    x: 12px; y: 36px; width: 76px; height: 30px;
+                    background: root.row-fill; border-radius: 8px;
+                    Text {
+                        text: "← 返回"; color: root.text-fill; font-size: 12px;
+                        vertical-alignment: center; horizontal-alignment: center;
+                    }
+                    TouchArea { clicked => { root.settings-page = 0; } }
+                }
+                if root.settings-page == 0 : VerticalLayout {
+                    y: 40px; x: 12px; width: root.width - 24px; spacing: 4px;
+                    for page in ["配置文件", "单位制", "地图", "语音"] : Rectangle {
+                        height: 46px;
+                        background: root.row-fill; border-radius: 8px;
+                        Text {
+                            x: 12px; text: page; color: root.text-fill; font-size: 13px;
+                            vertical-alignment: center;
+                        }
+                        Image {
+                            source: Icons.settings; width: 18px; height: 18px;
+                            x: parent.width - 26px; y: 14px; colorize: root.hud-icon;
+                        }
+                        TouchArea {
+                            clicked => {
+                                root.settings-page = page == "配置文件" ? 1 :
+                                                     page == "单位制" ? 2 :
+                                                     page == "地图" ? 3 : 4;
+                            }
+                        }
+                    }
+                }
+                if root.settings-page == 1 : Rectangle {
+                    y: 78px; x: 12px; width: root.width - 24px; height: 320px;
+                    Text {
+                        y: 0; text: "出行方式（写入 K_VEHICLE）";
+                        color: #9aa3af; font-size: 12px;
+                    }
+                    VerticalLayout {
+                        y: 28px; width: 100%; spacing: 4px;
+                        for opt in [
+                            { name: "汽车", value: "car" },
+                            { name: "自行车", value: "bicycle" },
+                            { name: "步行", value: "pedestrian" },
+                            { name: "公交", value: "public_transport" }
+                        ] : Rectangle {
+                            height: 46px;
+                            background: root.vehicle == opt.value ? Palette.accent : root.row-fill;
+                            border-radius: 8px;
+                            Text {
+                                text: opt.name; color: white; font-size: 13px;
+                                vertical-alignment: center; horizontal-alignment: left; x: 12px;
+                            }
+                            TouchArea { clicked => { root.settings-changed("vehicle", opt.value); } }
+                        }
+                    }
+                }
+                if root.settings-page == 2 : Rectangle {
+                    y: 78px; x: 12px; width: root.width - 24px; height: 280px;
+                    Text {
+                        y: 0; text: "距离单位"; color: #9aa3af; font-size: 12px;
+                    }
+                    VerticalLayout {
+                        y: 28px; width: 100%; spacing: 4px;
+                        for opt in [
+                            { name: "公制（km / m）", value: "METRIC" },
+                            { name: "英制（mi / ft）", value: "IMPERIAL" },
+                            { name: "海里（nm）", value: "NAUTICAL" }
+                        ] : Rectangle {
+                            height: 46px;
+                            background: root.row-fill; border-radius: 8px;
+                            Text {
+                                text: opt.name; color: root.text-fill; font-size: 13px;
+                                vertical-alignment: center; horizontal-alignment: left; x: 12px;
+                            }
+                            TouchArea { clicked => { root.settings-changed("units", opt.value); } }
+                        }
+                    }
+                }
+                if root.settings-page == 3 : Rectangle {
+                    y: 78px; x: 12px; width: root.width - 24px; height: 300px;
+                    Text {
+                        y: 0; text: "地图显示"; color: #9aa3af; font-size: 12px;
+                    }
+                    VerticalLayout {
+                        y: 28px; width: 100%; spacing: 4px;
+                        Rectangle {
+                            height: 46px; background: root.row-fill; border-radius: 8px;
+                            Text {
+                                text: "夜间地图"; color: root.text-fill; font-size: 13px;
+                                vertical-alignment: center; horizontal-alignment: left; x: 12px;
+                            }
+                            TouchArea { clicked => { root.settings-changed("map.daynight", "toggle"); } }
+                        }
+                        Rectangle {
+                            height: 46px; background: root.row-fill; border-radius: 8px;
+                            Text {
+                                text: "坐标网格（WGS84 / UTM）"; color: root.text-fill; font-size: 13px;
+                                vertical-alignment: center; horizontal-alignment: left; x: 12px;
+                            }
+                            TouchArea { clicked => { root.settings-changed("map.gridMode", "toggle"); } }
+                        }
+                        Rectangle {
+                            height: 46px; background: root.row-fill; border-radius: 8px;
+                            Text {
+                                text: "地形阴影"; color: root.text-fill; font-size: 13px;
+                                vertical-alignment: center; horizontal-alignment: left; x: 12px;
+                            }
+                            TouchArea { clicked => { root.settings-changed("map.hillshade", "toggle"); } }
+                        }
+                    }
+                }
+                if root.settings-page == 4 : Rectangle {
+                    y: 78px; x: 12px; width: root.width - 24px; height: 280px;
+                    Text {
+                        y: 0; text: "语音播报"; color: #9aa3af; font-size: 12px;
+                    }
+                    VerticalLayout {
+                        y: 28px; width: 100%; spacing: 4px;
+                        Rectangle {
+                            height: 46px; background: root.row-fill; border-radius: 8px;
+                            Text {
+                                text: "开启语音"; color: root.text-fill; font-size: 13px;
+                                vertical-alignment: center; horizontal-alignment: left; x: 12px;
+                            }
+                            TouchArea { clicked => { root.settings-changed("voice.enabled", "toggle"); } }
+                        }
+                        Rectangle {
+                            height: 46px; background: root.row-fill; border-radius: 8px;
+                            Text {
+                                text: "测试播报（前方300米右转）"; color: root.text-fill; font-size: 13px;
+                                vertical-alignment: center; horizontal-alignment: left; x: 12px;
+                            }
+                            TouchArea { clicked => { root.quick-action("speak"); } }
+                        }
+                    }
+                }
+                Text {
+                    x: 16px; y: 510px; width: root.width - 32px;
+                    text: root.settings-text;
+                    color: #9aa3af; font-size: 11px; wrap: TextWrap.word-wrap;
+                }
+            }
         }
 
         animate height { duration: 220ms; easing: ease-out; }
@@ -236,13 +586,10 @@ export component FerrisNavWindow inherits Window {
         width: 300px;
         height: root.height;
         background: root.card-fill;
-        // 阴影近似：右侧深色边
         Rectangle {
             x: parent.width - 2px; width: 2px; height: parent.height;
             background: #00000044;
         }
-
-        // 头部：配置文件切换
         Rectangle {
             y: 0; width: parent.width; height: 56px;
             background: root.night ? #2a2f38 : #f0f0f0;
@@ -282,8 +629,6 @@ export component FerrisNavWindow inherits Window {
                 }
             }
         }
-
-        // 菜单项
         VerticalLayout {
             y: 136px; x: 0; width: parent.width; spacing: 2px;
             for item in [
@@ -303,11 +648,23 @@ export component FerrisNavWindow inherits Window {
                     clicked => {
                         root.drawer-open = false;
                         if (item.name == "仪表板") { root.dashboard-open = true; }
+                        else if (item.name == "导航") { root.nav-pressed(); }
+                        else if (item.name == "收藏") {
+                            root.sheet-tab = 1;
+                            root.sheet-state = 2;
+                            root.sheet-state-changed(2);
+                        }
+                        else if (item.name == "轨迹") {
+                            root.track-load();
+                            root.sheet-tab = 2;
+                            root.sheet-state = 2;
+                            root.sheet-state-changed(2);
+                        }
+                        else if (item.name == "设置") { root.settings-changed("open", ""); }
                     }
                 }
             }
         }
-
         animate x { duration: 200ms; easing: ease-out; }
     }
 
@@ -326,7 +683,6 @@ export component FerrisNavWindow inherits Window {
                 TouchArea { clicked => { root.dashboard-open = false; } }
             }
         }
-
         GridLayout {
             y: 72px; x: 12px; width: parent.width - 24px;
             spacing: 10px;
@@ -342,7 +698,59 @@ export component FerrisNavWindow inherits Window {
                     clicked => {
                         root.dashboard-open = false;
                         if (card == "导航") { root.nav-pressed(); }
+                        else if (card == "收藏") {
+                            root.sheet-tab = 1;
+                            root.sheet-state = 2;
+                            root.sheet-state-changed(2);
+                        }
+                        else if (card == "轨迹") {
+                            root.track-load();
+                            root.sheet-tab = 2;
+                            root.sheet-state = 2;
+                            root.sheet-state-changed(2);
+                        }
+                        else if (card == "设置") { root.settings-changed("open", ""); }
+                        else if (card == "测量") { root.quick-action("measure"); }
                     }
+                }
+            }
+        }
+    }
+
+    // ---- QuickActions 长按轮盘（覆盖层，最后声明保证在最上层）----
+    if root.quick-open : Rectangle {
+        x: 0; y: 0; width: root.width; height: root.height;
+        background: #000000cc;
+        TouchArea { clicked => { root.quick-open = false; } }
+        Rectangle {
+            x: root.width / 2 - 22px; y: root.height / 2 - 22px;
+            width: 44px; height: 44px;
+            background: #3a3f48; border-radius: 22px;
+            Text {
+                text: "✕"; color: white; font-size: 18px;
+                vertical-alignment: center; horizontal-alignment: center;
+            }
+            TouchArea { clicked => { root.quick-open = false; } }
+        }
+        for item in [
+            { id: "navigate", label: "导航", x: root.width / 2 - 27px, y: root.height / 2 - 157px },
+            { id: "favorite", label: "收藏", x: root.width / 2 + 86px, y: root.height / 2 - 92px },
+            { id: "measure", label: "测量", x: root.width / 2 + 86px, y: root.height / 2 + 38px },
+            { id: "locate", label: "定位", x: root.width / 2 - 27px, y: root.height / 2 + 103px },
+            { id: "add_marker", label: "标记", x: root.width / 2 - 140px, y: root.height / 2 + 38px },
+            { id: "daynight", label: "昼夜", x: root.width / 2 - 140px, y: root.height / 2 - 92px }
+        ] : Rectangle {
+            x: item.x; y: item.y; width: 54px; height: 54px;
+            background: #2d333b; border-radius: 27px;
+            border-width: 1px; border-color: #8c8c8c;
+            Text {
+                text: item.label; color: white; font-size: 11px;
+                vertical-alignment: center; horizontal-alignment: center;
+            }
+            TouchArea {
+                clicked => {
+                    root.quick-open = false;
+                    root.quick-action(item.id);
                 }
             }
         }
