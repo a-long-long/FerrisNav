@@ -69,9 +69,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // ---- Slint 主窗口 ----
     let window = FerrisNavWindow::new()?;
 
-    // 业务状态：收藏 / 设置 / 轨迹 / 路线（与核心库共用持久化格式）
+    // 业务状态：收藏 / 设置 / 轨迹 / 路线 / 下载（与核心库共用持久化格式）
+    let boot_settings = ferrisnav::core::settings::Settings::load();
+    let map_dir = {
+        let d = boot_settings.get(ferrisnav::core::settings::K_MAPDIR, "");
+        if d.is_empty() {
+            ferrisnav::data::downloader::DownloadManager::default_dir()
+        } else {
+            std::path::PathBuf::from(d)
+        }
+    };
     let state = std::rc::Rc::new(std::cell::RefCell::new(AppState {
-        settings: ferrisnav::core::settings::Settings::load(),
+        settings: boot_settings,
         favorites: ferrisnav::data::favorites::Favorites::load(),
         tracks: Vec::new(),
         track_detail: String::new(),
@@ -90,6 +99,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         transit_index: None,
         search_results: Vec::new(),
         search_summary: String::new(),
+        geocoder: Default::default(),
+        search_query: String::new(),
+        geo_pending: false,
+        route_target: None,
+        download: ferrisnav::data::downloader::DownloadManager::new(map_dir),
+        download_items: Vec::new(),
+        download_index_rx: None,
+        download_status: "未刷新索引".into(),
     }));
     {
         let mut st = state.borrow_mut();
@@ -191,7 +208,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             if key.as_str() == "open" {
                 w.set_sheet_tab(3);
                 w.set_settings_page(0);
-                w.set_hint("设置 · 配置文件 / 单位制 / 地图 / 语音 / 定位".into());
+                w.set_hint("设置 · 配置 / 单位 / 地图 / 语音 / 定位 / 图层 / 下载".into());
                 return;
             }
             let (msg, night_changed, night) = {
@@ -373,6 +390,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     window.on_gps_tick(move || {
         if let Some(w) = w_handle.upgrade() {
             poll_gps(&w, &s);
+            poll_online_search(&w, &s);
+            poll_downloads(&w, &s);
         }
     });
     let w_handle = window.as_weak();
@@ -400,6 +419,62 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
                 None => w.set_hint("搜索结果序号无效".into()),
             }
+        }
+    });
+    let w_handle = window.as_weak();
+    let s = state.clone();
+    window.on_search_plan(move |idx| {
+        if let Some(w) = w_handle.upgrade() {
+            let hit = {
+                let st = s.borrow();
+                st.search_results.get(idx as usize).cloned()
+            };
+            match hit {
+                Some(h) => {
+                    s.borrow_mut().route_target = Some(h.clone());
+                    w.set_hint(format!("目的地：{}（{}）", h.label, h.source).into());
+                    plan_route(&w, &s);
+                }
+                None => w.set_hint("搜索结果序号无效".into()),
+            }
+        }
+    });
+    let w_handle = window.as_weak();
+    let s = state.clone();
+    window.on_tile_source_selected(move |idx| {
+        if let Some(w) = w_handle.upgrade() {
+            select_tile_source(&w, &s, idx as usize);
+        }
+    });
+    let w_handle = window.as_weak();
+    let s = state.clone();
+    window.on_tile_custom_set(move || {
+        if let Some(w) = w_handle.upgrade() {
+            apply_custom_tile(&w, &s);
+        }
+    });
+    let w_handle = window.as_weak();
+    let s = state.clone();
+    window.on_tile_cache_clear(move || {
+        if let Some(w) = w_handle.upgrade() {
+            let tiles = ferrisnav::map::tiles::clear_tile_cache();
+            let terrain = ferrisnav::map::tiles::clear_terrain_cache();
+            w.set_hint(format!("已清理 {} 瓦片 / {} 地形缓存文件", tiles, terrain).into());
+            let _ = &s;
+        }
+    });
+    let w_handle = window.as_weak();
+    let s = state.clone();
+    window.on_download_refresh(move || {
+        if let Some(w) = w_handle.upgrade() {
+            refresh_download_index(&w, &s);
+        }
+    });
+    let w_handle = window.as_weak();
+    let s = state.clone();
+    window.on_download_start(move |idx| {
+        if let Some(w) = w_handle.upgrade() {
+            start_download(&w, &s, idx as usize);
         }
     });
 
@@ -438,6 +513,14 @@ struct AppState {
     transit_index: Option<ferrisnav::map::obf_transport::TransitIndex>,
     search_results: Vec<SearchHit>,
     search_summary: String,
+    geocoder: ferrisnav::map::geocoder::Geocoder,
+    search_query: String,
+    geo_pending: bool,
+    route_target: Option<SearchHit>,
+    download: ferrisnav::data::downloader::DownloadManager,
+    download_items: Vec<ferrisnav::data::downloader::DownloadItem>,
+    download_index_rx: Option<std::sync::mpsc::Receiver<Result<Vec<ferrisnav::data::downloader::DownloadItem>, String>>>,
+    download_status: String,
 }
 
 fn string_model(lines: Vec<String>) -> slint::ModelRc<slint::SharedString> {
@@ -664,6 +747,162 @@ fn refresh_business_text(w: &FerrisNavWindow, state: &SharedState) {
         s.settings.get(ferrisnav::core::settings::K_GRID_MODE, "wgs84"));
     w.set_vehicle(vehicle.into());
     w.set_settings_text(settings_text.into());
+    w.set_online_search(s.settings.get_bool("search.online", true));
+
+    let tile_id = s.settings.get(ferrisnav::core::settings::K_TILE, "esri");
+    let tile_custom = s.settings.get(ferrisnav::core::settings::K_TILE_CUSTOM, "");
+    let tile_lines: Vec<String> = ferrisnav::map::tiles::builtin().iter()
+        .map(|src| {
+            let mark = if src.id == tile_id { "●" } else { " " };
+            format!("{} {} · z{}-{} · {}", mark, src.name, src.min_z, src.max_z, src.id)
+        }).collect();
+    w.set_tile_source(tile_id.clone().into());
+    w.set_tile_custom(tile_custom.clone().into());
+    w.set_tile_lines(string_model(tile_lines));
+    w.set_layer_text(format!("当前：{} · 自定义：{}", tile_id,
+        if tile_custom.is_empty() { "未设置" } else { &tile_custom }).into());
+    let download_lines: Vec<String> = s.download_items.iter().take(60)
+        .map(|i| format!("{} · {:.0}MB · {}", i.display_name(), i.size_mb, i.country()))
+        .collect();
+    w.set_download_lines(string_model(download_lines));
+    w.set_download_text(s.download_status.clone().into());
+}
+
+fn select_tile_source(w: &FerrisNavWindow, state: &SharedState, idx: usize) {
+    match ferrisnav::map::tiles::builtin().get(idx).cloned() {
+        Some(src) => {
+            {
+                let mut st = state.borrow_mut();
+                st.settings.put(ferrisnav::core::settings::K_TILE, &src.id);
+                st.settings.save();
+                st.download_status = format!("瓦片源已切换：{}", src.name);
+            }
+            refresh_business_text(w, state);
+            w.set_hint(format!("瓦片源：{}", src.name).into());
+        }
+        None => w.set_hint("瓦片源序号无效".into()),
+    }
+}
+
+fn apply_custom_tile(w: &FerrisNavWindow, state: &SharedState) {
+    let url = w.get_tile_custom().trim().to_string();
+    let (msg, valid) = if url.is_empty() {
+        {
+            let mut st = state.borrow_mut();
+            st.settings.put(ferrisnav::core::settings::K_TILE_CUSTOM, "");
+            if st.settings.get(ferrisnav::core::settings::K_TILE, "") == "custom" {
+                st.settings.put(ferrisnav::core::settings::K_TILE, "esri");
+            }
+            st.settings.save();
+        }
+        ("已清除自定义 XYZ，回到 esri".to_string(), true)
+    } else if ferrisnav::map::tiles::Source::custom(&url).is_some() {
+        {
+            let mut st = state.borrow_mut();
+            st.settings.put(ferrisnav::core::settings::K_TILE_CUSTOM, &url);
+            st.settings.put(ferrisnav::core::settings::K_TILE, "custom");
+            st.settings.save();
+        }
+        ("自定义 XYZ 已保存".to_string(), true)
+    } else {
+        ("XYZ 模板必须包含 {z}/{x}/{y}".to_string(), false)
+    };
+    refresh_business_text(w, state);
+    w.set_hint(msg.into());
+    let _ = valid;
+}
+
+/// 后台拉取 OsmAnd get_indexes.php，不阻塞 UI
+fn refresh_download_index(w: &FerrisNavWindow, state: &SharedState) {
+    use ferrisnav::data::downloader::{parse_index_xml, DownloadItem, INDEX_URL};
+    use std::sync::mpsc;
+
+    let (tx, rx) = mpsc::channel::<Result<Vec<DownloadItem>, String>>();
+    {
+        let mut st = state.borrow_mut();
+        st.download_index_rx = Some(rx);
+        st.download_status = "正在获取 OsmAnd 地图索引…".into();
+    }
+    refresh_business_text(w, state);
+    w.set_hint("正在获取 OsmAnd 地图索引…".into());
+    std::thread::spawn(move || {
+        let result = (|| -> Result<Vec<DownloadItem>, String> {
+            let body = ureq::get(INDEX_URL).call()
+                .map_err(|e| format!("请求索引失败: {}", e))?
+                .into_string().map_err(|e| format!("读取索引失败: {}", e))?;
+            parse_index_xml(&body)
+        })();
+        let _ = tx.send(result);
+    });
+}
+
+fn start_download(w: &FerrisNavWindow, state: &SharedState, idx: usize) {
+    let item = state.borrow().download_items.get(idx).cloned();
+    match item {
+        Some(i) => {
+            let name = i.name.clone();
+            state.borrow().download.download(i);
+            state.borrow_mut().download_status = format!("已入队：{}", name);
+            refresh_business_text(w, state);
+            w.set_hint(format!("开始下载 {}", name).into());
+        }
+        None => w.set_hint("下载项序号无效".into()),
+    }
+}
+
+/// 非阻塞轮询索引结果与下载进度
+fn poll_downloads(w: &FerrisNavWindow, state: &SharedState) {
+    use ferrisnav::data::downloader::DownloadEvent;
+
+    let mut changed = false;
+    let index_result = {
+        let st = state.borrow();
+        st.download_index_rx.as_ref().and_then(|rx| rx.try_recv().ok())
+    };
+    if let Some(result) = index_result {
+        state.borrow_mut().download_index_rx = None;
+        match result {
+            Ok(mut items) => {
+                items.retain(|i| i.kind == "map");
+                items.sort_by(|a, b| a.country().cmp(&b.country()).then(a.name.cmp(&b.name)));
+                items.truncate(80);
+                let count = items.len();
+                let dir = state.borrow().download.dir().to_string_lossy().to_string();
+                {
+                    let mut st = state.borrow_mut();
+                    st.download_items = items;
+                    st.download_status = format!("索引已加载 {} 个地图区域 · 目录 {}", count, dir);
+                }
+                changed = true;
+            }
+            Err(e) => {
+                state.borrow_mut().download_status = format!("索引失败: {}", e);
+                changed = true;
+            }
+        }
+    }
+
+    let events: Vec<DownloadEvent> = {
+        let st = state.borrow();
+        let mut out = Vec::new();
+        while let Some(ev) = st.download.poll() { out.push(ev); }
+        out
+    };
+    for ev in events {
+        let status = match ev {
+            DownloadEvent::Progress { name, done, total } => {
+                let pct = if total > 0 { done as f64 * 100.0 / total as f64 } else { 0.0 };
+                format!("下载 {} · {:.0}% ({}/{})", name, pct, done, total)
+            }
+            DownloadEvent::Done { name, path } => format!("已安装 {} → {}", name, path.display()),
+            DownloadEvent::Failed { name, error } => format!("下载 {} 失败: {}", name, error),
+        };
+        state.borrow_mut().download_status = status;
+        changed = true;
+    }
+    if changed {
+        refresh_business_text(w, state);
+    }
 }
 
 /// 用真实离屏渲染管线生成一帧地图，喂给 Slint Image
@@ -820,7 +1059,29 @@ fn run_search(w: &FerrisNavWindow, state: &SharedState) {
     }
     hits.truncate(40);
     let count = hits.len();
-    let summary = format!("「{}」→ {} 条 · {}", query, count, index_info);
+    let center = {
+        let st = state.borrow();
+        if st.gps_info.fix_valid || st.gps_info.fix_quality > 0 {
+            (st.gps_info.latitude, st.gps_info.longitude)
+        } else {
+            (w.get_view_lat() as f64, w.get_view_lon() as f64)
+        }
+    };
+    let online = {
+        let st = state.borrow();
+        st.settings.get_bool("search.online", true) && count < 8
+    };
+    if online {
+        let mut st = state.borrow_mut();
+        st.search_query = query.clone();
+        st.geo_pending = true;
+        st.geocoder.search(&query, center.0, center.1);
+    }
+    let summary = if online {
+        format!("「{}」→ {} 条 · {} · 在线补齐中", query, count, index_info)
+    } else {
+        format!("「{}」→ {} 条 · {}", query, count, index_info)
+    };
     let lines: Vec<String> = hits.iter()
         .map(|h| format!("[{}] {}  {:.4},{:.4}", h.source, h.label, h.lat, h.lon))
         .collect();
@@ -831,7 +1092,50 @@ fn run_search(w: &FerrisNavWindow, state: &SharedState) {
     }
     w.set_search_lines(string_model(lines));
     w.set_search_summary(summary.into());
-    w.set_hint(format!("搜索完成：{} 条结果", count).into());
+    w.set_hint(format!("搜索完成：{} 条结果{}", count,
+        if online { "，在线补齐中" } else { "" }).into());
+}
+
+/// 非阻塞消费 Photon 结果，合并到当前搜索页
+fn poll_online_search(w: &FerrisNavWindow, state: &SharedState) {
+    if !state.borrow().geo_pending { return; }
+    let res = {
+        let st = state.borrow();
+        st.geocoder.poll()
+    };
+    let res = match res { Some(r) => r, None => return };
+    let query = state.borrow().search_query.clone();
+    if res.reverse || res.query != query {
+        state.borrow_mut().geo_pending = false;
+        return;
+    }
+
+    let mut hits = state.borrow().search_results.clone();
+    let mut online_count = 0usize;
+    for p in res.places {
+        let label = if p.description.is_empty() { p.name.clone() }
+                    else { format!("{} · {}", p.name, p.description) };
+        hits.push(SearchHit { label, lat: p.lat, lon: p.lon, source: "在线".into() });
+        online_count += 1;
+    }
+    hits.truncate(40);
+    let count = hits.len();
+    let summary = match res.error {
+        Some(e) => format!("「{}」→ {} 条 · 在线错误: {}", query, count, e),
+        None => format!("「{}」→ {} 条（在线 +{}）", query, count, online_count),
+    };
+    let lines: Vec<String> = hits.iter()
+        .map(|h| format!("[{}] {}  {:.4},{:.4}", h.source, h.label, h.lat, h.lon))
+        .collect();
+    {
+        let mut st = state.borrow_mut();
+        st.search_results = hits;
+        st.search_summary = summary.clone();
+        st.geo_pending = false;
+    }
+    w.set_search_lines(string_model(lines));
+    w.set_search_summary(summary.into());
+    w.set_hint(format!("在线补齐：+{} 条", online_count).into());
 }
 
 /// 从地图中心 A* 规划到选中收藏点（首次按需建路网图并缓存）
@@ -841,22 +1145,33 @@ fn plan_route(w: &FerrisNavWindow, state: &SharedState) {
 
     let picked = {
         let st = state.borrow();
-        st.selected_favorite.filter(|&i| i < st.favorites.entries.len())
-            .or_else(|| if st.favorites.entries.is_empty() { None } else { Some(0) })
-            .map(|i| {
-                let e = &st.favorites.entries[i];
-                (i, e.name.clone(), (e.lat, e.lon))
-            })
+        if let Some(h) = &st.route_target {
+            Some((None, h.label.clone(), (h.lat, h.lon)))
+        } else {
+            st.selected_favorite.filter(|&i| i < st.favorites.entries.len())
+                .or_else(|| if st.favorites.entries.is_empty() { None } else { Some(0) })
+                .map(|i| {
+                    let e = &st.favorites.entries[i];
+                    (Some(i), e.name.clone(), (e.lat, e.lon))
+                })
+        }
     };
     let (idx, dest_name, to) = match picked {
         Some(v) => v,
         None => {
-            w.set_hint("请先收藏一个目的地（长按地图中心 → 收藏）".into());
+            w.set_hint("请先收藏目的地，或在搜索结果点「规划」".into());
             w.set_route_text("路线：暂无目的地".into());
             return;
         }
     };
-    let from = (w.get_view_lat() as f64, w.get_view_lon() as f64);
+    let (from, from_label) = {
+        let st = state.borrow();
+        if st.gps_info.fix_valid || st.gps_info.fix_quality > 0 {
+            ((st.gps_info.latitude, st.gps_info.longitude), "当前定位")
+        } else {
+            ((w.get_view_lat() as f64, w.get_view_lon() as f64), "地图中心")
+        }
+    };
 
     if state.borrow().graph.is_none() {
         let path = match find_obf_path(&state.borrow().settings) {
@@ -891,12 +1206,12 @@ fn plan_route(w: &FerrisNavWindow, state: &SharedState) {
     match planned {
         Some(r) => {
             let pts: Vec<(f64, f64)> = r.points.iter().copied().collect();
-            let text = format!("路线：地图中心 → {}\n{:.1} km · {:.0} 分钟 · {}",
-                dest_name, r.total_distance / 1000.0, r.total_time / 60.0, r.source);
+            let text = format!("路线：{} → {}\n{:.1} km · {:.0} 分钟 · {}",
+                from_label, dest_name, r.total_distance / 1000.0, r.total_time / 60.0, r.source);
             {
                 let mut st = state.borrow_mut();
                 st.route_points = pts.clone();
-                st.selected_favorite = Some(idx);
+                if let Some(i) = idx { st.selected_favorite = Some(i); }
             }
             w.set_route_text(text.into());
             w.set_hint(format!("已规划到 {}（{} 点）", dest_name, pts.len()).into());
@@ -910,7 +1225,7 @@ fn plan_route(w: &FerrisNavWindow, state: &SharedState) {
                 Vec::new()
             };
             w.set_route_text("路线：本地路网规划失败（起终点不在同一路网）".into());
-            w.set_hint("A* 未找到路径，请换一个收藏点".into());
+            w.set_hint("A* 未找到路径，请换一个目的地".into());
             render_map_frame(w, &pts);
         }
     }

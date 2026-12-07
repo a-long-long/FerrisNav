@@ -197,7 +197,7 @@ cargo run -- probe-transport "E:/Osmand/nav-desktop/build/navdesktop-win/map_dat
     - `ui/main.slint` 用 `@image-url` 加载 9 个 OsmAnd 官方 SVG 图标替换 emoji/ASCII；
     - 交互按手机版重建：左侧抽屉（`animate x` 200ms 滑入 + 配置文件切换）、Bottom Sheet 三态（56/360/736px，`animate height/y` 220ms）、Dashboard 8 卡网格、四角 HUD；
     - 测试 141 → 152，0 告警；`.github/workflows/ci.yml` 跨平台 CI 已接入；
-14. **Slint 版业务与体验回填**：抽屉/Bottom Sheet/Dashboard 的导航、收藏、轨迹、设置已接回真实业务——Bottom Sheet 五页签可点选/删除收藏、载入 GPX 轨迹、二级设置写回 `settings.properties`；导航从地图中心用本地 OBF 路网 A* 规划到选中收藏并把折线喂给离屏渲染；长按地图中心弹六向 QuickActions 轮盘。实时定位已接入：设置页第五类可选自动探测/模拟/TCP/GPX 回放，200ms 定时器非阻塞消费 NMEA，地图红点、HUD 状态与跟随开关使用真实坐标（无定位时回退视野中心）。本地搜索复用 OBF POI/地址/公交索引缓存，顶部输入关键词后合并结果，点击行即定位。`<apply_if>` / GTFS 日历 / Vello 离屏渲染已随远端提交合入并通过测试；图层/瓦片/地图下载等 egui 时代大面板尚未在 Slint 中重建；152 个库测试 + 1 个定位源 bin 测试 + CI 门禁。
+14. **Slint 版业务与体验回填**：抽屉/Bottom Sheet/Dashboard 的导航、收藏、轨迹、设置已接回真实业务——Bottom Sheet 五页签可点选/删除收藏、载入 GPX 轨迹、二级设置写回 `settings.properties`；导航从地图中心用本地 OBF 路网 A* 规划到选中收藏并把折线喂给离屏渲染；长按地图中心弹六向 QuickActions 轮盘。实时定位已接入：设置页第五类可选自动探测/模拟/TCP/GPX 回放，200ms 定时器非阻塞消费 NMEA，地图红点、HUD 状态与跟随开关使用真实坐标（无定位时回退视野中心）。本地搜索复用 OBF POI/地址/公交索引缓存，关键词少于 8 条结果时异步用 Photon 补齐，行点击定位、「规划」按钮直接把结果作为 A* 目的地，起点优先取有效定位。设置页新增「图层」（内置瓦片源切换、自定义 XYZ、缓存清理）与「下载」（OsmAnd 索引 + 断点续传/解压），均走后台线程非阻塞轮询。`<apply_if>` / GTFS 日历 / Vello 离屏渲染已随远端提交合入并通过测试；离屏地图帧仍未合成瓦片图层，`<apply_if>` / GTFS 开关尚未在 Slint UI 暴露；152 个库测试 + 1 个定位源 bin 测试 + CI 门禁。
 
 ## 构建
 

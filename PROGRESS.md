@@ -276,8 +276,28 @@ image::RgbaImage → PNG 文件
 | GUI 冒烟 | 进程存活 8s，窗口正常渲染 |
 | 远端 | 本轮提交推送至 `origin/main` |
 
+### 6. 搜索规划、在线兜底与图层下载（本轮）
+
+- 搜索结果行新增「规划」按钮：`src/main.rs` 的 `route_target` 让任意 POI/地址/公交/在线结果直接作为
+  A* 目的地；起点优先用有效 GPS 坐标，否则回退地图中心。`plan_route()` 不再限定收藏点。
+- `run_search()` 在本地结果不足 8 条时异步调用 Photon 在线地理编码；`poll_online_search()` 由
+  200ms 定时器非阻塞取回并合并结果，搜索页可一键开关在线补齐。
+- 设置页新增第六类「图层」：内置 6 个 XYZ 源列表、自定义 XYZ 模板校验、瓦片/地形缓存清理，
+  写入 `tile.source` / `tile.custom.*`。
+- 设置页新增第七类「下载」：后台拉取 `get_indexes.php`，只显示 map 类型并支持下载入队；
+  `poll_downloads()` 非阻塞回显进度/完成/失败，复用 `DownloadManager` 的断点续传与 zip 解压。
+
+### 验证
+
+| 项目 | 结果 |
+|---|---|
+| `python tools/check.py` | PASS（152 passed / 0 failed，0 告警） |
+| `cargo test --bin ferrisnav` | 1 passed / 0 failed |
+| GUI 冒烟 | 进程存活 8s，窗口正常渲染 |
+| 远端 | 本轮提交推送至 `origin/main` |
+
 ### 仍存差距
 
-- 图层/瓦片源、地图下载、在线地理编码等 egui 时代大面板尚未在 Slint 中重建（核心库已具备）。
-- 搜索结果目前仅用于定位地图中心，尚未作为 A* 目的地直接规划。
+- 图层页已能选择瓦片源并清理缓存，但当前离屏地图帧仍未合成瓦片图层（只画网格/GPS/路线）。
 - `<apply_if>` / GTFS 日历等核心能力已随远端提交合入并由库测试覆盖；Slint UI 尚未暴露对应开关。
+- 实时车辆位置仍依赖用户选择数据源，默认无硬件时不会自动连上。
