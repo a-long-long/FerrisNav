@@ -63,17 +63,27 @@ export component FerrisNavWindow inherits Window {
     in-out property <string> settings-text: "";
     in-out property <[string]> favorite-lines: [];
     in-out property <[string]> track-lines: [];
+    in-out property <[string]> search-lines: [];
+    in-out property <string> search-summary: "";
 
     // ---- UI 状态 ----
     in-out property <bool> drawer-open: false;
     in-out property <bool> dashboard-open: false;
     in-out property <int> sheet-state: 1; // 0=折叠 1=半屏 2=全屏
-    in-out property <int> sheet-tab: 0;   // 0=路线 1=收藏 2=轨迹 3=设置
+    in-out property <int> sheet-tab: 0;   // 0=路线 1=收藏 2=轨迹 3=设置 4=搜索
     in-out property <int> settings-page: 0; // 0=目录 1=配置文件 2=单位 3=地图 4=语音
     in-out property <int> selected-favorite: -1;
     in-out property <int> selected-track: -1;
     in-out property <bool> quick-open: false;
     in-out property <string> search-text: "";
+    // 实时定位（Rust 注入 + HUD 显示）
+    in-out property <float> gps-lat: 31.23;
+    in-out property <float> gps-lon: 121.47;
+    in-out property <bool> gps-valid: false;
+    in-out property <bool> gps-follow: true;
+    in-out property <string> gps-text: "定位未连接";
+    in-out property <string> gps-host: "127.0.0.1";
+    in-out property <string> gps-port: "10110";
 
     // ---- 回调（Rust 侧实现）----
     callback locate-pressed();
@@ -92,6 +102,10 @@ export component FerrisNavWindow inherits Window {
     callback settings-changed(string, string);
     callback sheet-state-changed(int);
     callback quick-action(string);
+    callback gps-source(string);
+    callback gps-tick();
+    callback search-submitted();
+    callback search-selected(int);
 
     // 计算属性
     out property <color> card-fill: root.night ? Palette.card-dark : Palette.card-light;
@@ -118,6 +132,13 @@ export component FerrisNavWindow inherits Window {
             root.quick-action("open");
             self.running = false;
         }
+    }
+
+    // 200ms 非阻塞轮询 GPS 后台线程（Rust 侧 try_drain）
+    gps-timer := Timer {
+        interval: 200ms;
+        running: true;
+        triggered => { root.gps-tick(); }
     }
     Rectangle {
         x: root.width / 2 - 80px;
@@ -147,15 +168,39 @@ export component FerrisNavWindow inherits Window {
             x: 14px; y: 13px; colorize: root.hud-icon;
         }
         Text {
-            text: root.search-text == "" ? "搜索目的地…" : root.search-text;
-            color: root.search-text == "" ? #9aa3af : root.text-fill;
+            text: "搜索目的地 / POI / 地址 / 公交…";
+            color: #9aa3af;
             vertical-alignment: center;
             horizontal-alignment: left;
-            x: 44px;
-            width: root.width - 90px;
+            x: 44px; y: 12px;
+            width: root.width - 140px;
+            visible: root.search-text == "";
         }
-        TouchArea {
-            clicked => { root.search-text = "搜索…"; }
+        TextInput {
+            x: 44px; y: 12px; width: root.width - 140px; height: 24px;
+            text <=> root.search-text;
+            color: root.text-fill;
+            font-size: 14px;
+            accepted => { root.search-submitted(); }
+        }
+        Rectangle {
+            x: root.width - 86px; y: 7px; width: 72px; height: 34px;
+            background: Palette.accent; border-radius: 8px;
+            Text {
+                text: "搜索"; color: white; font-size: 12px;
+                vertical-alignment: center; horizontal-alignment: center;
+            }
+            TouchArea { clicked => { root.search-submitted(); } }
+        }
+    }
+
+    // 定位状态条（有有效定位时显示）
+    if root.gps-valid : Rectangle {
+        y: 122px; x: 12px; width: root.width - 24px; height: 26px;
+        background: #00000099; border-radius: 6px;
+        Text {
+            text: root.gps-text; color: #e8eaed; font-size: 11px;
+            vertical-alignment: center; horizontal-alignment: left; x: 10px;
         }
     }
 
@@ -284,7 +329,7 @@ export component FerrisNavWindow inherits Window {
         HorizontalLayout {
             y: 38px; x: 8px; width: parent.width - 16px; height: 32px;
             spacing: 4px;
-            for tab[i] in ["路线", "收藏", "轨迹", "设置"] : Rectangle {
+            for tab[i] in ["路线", "收藏", "轨迹", "设置", "搜索"] : Rectangle {
                 background: root.sheet-tab == i ? Palette.accent : root.row-fill;
                 border-radius: 8px;
                 Text {
@@ -442,7 +487,7 @@ export component FerrisNavWindow inherits Window {
                 }
                 if root.settings-page == 0 : VerticalLayout {
                     y: 40px; x: 12px; width: root.width - 24px; spacing: 4px;
-                    for page in ["配置文件", "单位制", "地图", "语音"] : Rectangle {
+                    for page in ["配置文件", "单位制", "地图", "语音", "定位"] : Rectangle {
                         height: 46px;
                         background: root.row-fill; border-radius: 8px;
                         Text {
@@ -457,7 +502,8 @@ export component FerrisNavWindow inherits Window {
                             clicked => {
                                 root.settings-page = page == "配置文件" ? 1 :
                                                      page == "单位制" ? 2 :
-                                                     page == "地图" ? 3 : 4;
+                                                     page == "地图" ? 3 :
+                                                     page == "语音" ? 4 : 5;
                             }
                         }
                     }
@@ -567,10 +613,130 @@ export component FerrisNavWindow inherits Window {
                         }
                     }
                 }
+                if root.settings-page == 5 : Rectangle {
+                    y: 78px; x: 12px; width: root.width - 24px; height: 440px;
+                    Text {
+                        y: 0; text: "定位数据源"; color: #9aa3af; font-size: 12px;
+                    }
+                    VerticalLayout {
+                        y: 28px; width: 100%; spacing: 4px;
+                        Rectangle {
+                            height: 40px; background: root.row-fill; border-radius: 8px;
+                            Text {
+                                text: "自动探测（UDP 10110 / 串口 / 系统）"; color: root.text-fill;
+                                font-size: 12px; vertical-alignment: center; horizontal-alignment: left; x: 12px;
+                            }
+                            TouchArea { clicked => { root.gps-source("auto"); } }
+                        }
+                        Rectangle {
+                            height: 40px; background: root.row-fill; border-radius: 8px;
+                            Text {
+                                text: "模拟定位（上海陆家嘴）"; color: root.text-fill;
+                                font-size: 12px; vertical-alignment: center; horizontal-alignment: left; x: 12px;
+                            }
+                            TouchArea { clicked => { root.gps-source("simulated"); } }
+                        }
+                        Rectangle {
+                            height: 40px; background: root.row-fill; border-radius: 8px;
+                            Text {
+                                text: "GPX 轨迹回放（选中轨迹）"; color: root.text-fill;
+                                font-size: 12px; vertical-alignment: center; horizontal-alignment: left; x: 12px;
+                            }
+                            TouchArea { clicked => { root.gps-source("track"); } }
+                        }
+                        Rectangle {
+                            height: 40px;
+                            background: root.gps-follow ? Palette.accent : root.row-fill;
+                            border-radius: 8px;
+                            Text {
+                                text: root.gps-follow ? "跟随定位：开" : "跟随定位：关";
+                                color: white; font-size: 12px;
+                                vertical-alignment: center; horizontal-alignment: left; x: 12px;
+                            }
+                            TouchArea { clicked => { root.gps-source("follow"); } }
+                        }
+                        Rectangle {
+                            height: 40px; background: #7a3b3b; border-radius: 8px;
+                            Text {
+                                text: "停止定位"; color: white; font-size: 12px;
+                                vertical-alignment: center; horizontal-alignment: left; x: 12px;
+                            }
+                            TouchArea { clicked => { root.gps-source("stop"); } }
+                        }
+                    }
+                    Text {
+                        y: 238px; text: "TCP 主机"; color: #9aa3af; font-size: 11px;
+                    }
+                    Rectangle {
+                        y: 258px; x: 0; width: parent.width; height: 34px;
+                        background: root.row-fill; border-radius: 8px;
+                        TextInput {
+                            x: 10px; y: 7px; width: parent.width - 20px;
+                            text <=> root.gps-host; color: root.text-fill; font-size: 12px;
+                        }
+                    }
+                    Text {
+                        y: 300px; text: "TCP 端口"; color: #9aa3af; font-size: 11px;
+                    }
+                    Rectangle {
+                        y: 320px; x: 0; width: 140px; height: 34px;
+                        background: root.row-fill; border-radius: 8px;
+                        TextInput {
+                            x: 10px; y: 7px; width: parent.width - 20px;
+                            text <=> root.gps-port; color: root.text-fill; font-size: 12px;
+                        }
+                    }
+                    Rectangle {
+                        y: 320px; x: 152px; width: 120px; height: 34px;
+                        background: Palette.accent; border-radius: 8px;
+                        Text {
+                            text: "连接 TCP"; color: white; font-size: 12px;
+                            vertical-alignment: center; horizontal-alignment: center;
+                        }
+                        TouchArea { clicked => { root.gps-source("tcp"); } }
+                    }
+                    Text {
+                        y: 370px; width: 100%; text: root.gps-text;
+                        color: root.text-fill; font-size: 11px; wrap: TextWrap.word-wrap;
+                    }
+                }
                 Text {
                     x: 16px; y: 510px; width: root.width - 32px;
                     text: root.settings-text;
                     color: #9aa3af; font-size: 11px; wrap: TextWrap.word-wrap;
+                }
+            }
+
+            if root.sheet-tab == 4 : Rectangle {
+                width: 100%; height: 560px;
+                Text {
+                    x: 16px; y: 6px; width: root.width - 32px;
+                    text: "本地搜索 · " + root.search-summary;
+                    color: root.text-fill; font-size: 14px; font-weight: 600;
+                    wrap: TextWrap.word-wrap;
+                }
+                Text {
+                    x: 16px; y: 42px; width: root.width - 32px;
+                    text: "在顶部输入关键词，点「搜索」或回车；结果按来源合并，点击行定位到地图中心。";
+                    color: #9aa3af; font-size: 11px; wrap: TextWrap.word-wrap;
+                }
+                VerticalLayout {
+                    y: 76px; x: 12px; width: root.width - 24px; spacing: 4px;
+                    for line[i] in root.search-lines : Rectangle {
+                        height: 44px;
+                        background: root.row-fill; border-radius: 8px;
+                        Text {
+                            x: 10px; width: parent.width - 20px;
+                            text: line; color: root.text-fill; font-size: 11px;
+                            vertical-alignment: center; wrap: TextWrap.word-wrap;
+                        }
+                        TouchArea { clicked => { root.search-selected(i); } }
+                    }
+                }
+                if root.search-lines.length == 0 : Text {
+                    x: 16px; y: 96px; width: root.width - 32px;
+                    text: root.search-summary == "" ? "尚未搜索" : root.search-summary;
+                    color: #9aa3af; font-size: 12px; wrap: TextWrap.word-wrap;
                 }
             }
         }

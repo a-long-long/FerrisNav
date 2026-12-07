@@ -80,10 +80,22 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         route_points: Vec::new(),
         measure_points: Vec::new(),
         graph: None,
+        gps: None,
+        gps_info: Default::default(),
+        gps_label: "未连接".into(),
+        gps_error: String::new(),
+        follow_gps: true,
+        poi_index: None,
+        address_index: None,
+        transit_index: None,
+        search_results: Vec::new(),
+        search_summary: String::new(),
     }));
     {
         let mut st = state.borrow_mut();
         st.tracks = load_track_list(&st.settings);
+        st.follow_gps = st.settings.get_bool("gps.follow", true);
+        window.set_gps_follow(st.follow_gps);
         let night = st.settings.get_bool(ferrisnav::core::settings::K_DAYNIGHT, true);
         window.set_night(night);
     }
@@ -94,9 +106,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // 按钮回调
     let w_handle = window.as_weak();
+    let s = state.clone();
     window.on_locate_pressed(move || {
         if let Some(w) = w_handle.upgrade() {
-            w.set_hint("定位到当前 GPS（视野中心即定位点）".into());
+            if center_on_gps(&w, &s) {
+                let g = s.borrow().gps_info.clone();
+                w.set_hint(format!("定位到 {:.5},{:.5}", g.latitude, g.longitude).into());
+            } else {
+                w.set_hint("暂无有效定位（设置 → 定位 可连接数据源）".into());
+            }
         }
     });
     let w_handle = window.as_weak();
@@ -173,7 +191,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             if key.as_str() == "open" {
                 w.set_sheet_tab(3);
                 w.set_settings_page(0);
-                w.set_hint("设置 · 配置文件 / 单位制 / 地图 / 语音".into());
+                w.set_hint("设置 · 配置文件 / 单位制 / 地图 / 语音 / 定位".into());
                 return;
             }
             let (msg, night_changed, night) = {
@@ -318,7 +336,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     w.set_hint(msg.into());
                     render_map_frame(&w, &pts);
                 }
-                "locate" => w.set_hint("定位到当前 GPS（视野中心）".into()),
+                "locate" => {
+                    if !center_on_gps(&w, &s) {
+                        w.set_hint("暂无有效定位（设置 → 定位 可连接数据源）".into());
+                    }
+                }
                 "daynight" => {
                     let night = !w.get_night();
                     {
@@ -339,6 +361,47 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         }
     });
+    let w_handle = window.as_weak();
+    let s = state.clone();
+    window.on_gps_source(move |action| {
+        if let Some(w) = w_handle.upgrade() {
+            start_gps_source(&w, &s, action.as_str());
+        }
+    });
+    let w_handle = window.as_weak();
+    let s = state.clone();
+    window.on_gps_tick(move || {
+        if let Some(w) = w_handle.upgrade() {
+            poll_gps(&w, &s);
+        }
+    });
+    let w_handle = window.as_weak();
+    let s = state.clone();
+    window.on_search_submitted(move || {
+        if let Some(w) = w_handle.upgrade() {
+            run_search(&w, &s);
+        }
+    });
+    let w_handle = window.as_weak();
+    let s = state.clone();
+    window.on_search_selected(move |idx| {
+        if let Some(w) = w_handle.upgrade() {
+            let hit = {
+                let st = s.borrow();
+                st.search_results.get(idx as usize).cloned()
+            };
+            match hit {
+                Some(h) => {
+                    w.set_view_lat(h.lat as f32);
+                    w.set_view_lon(h.lon as f32);
+                    let pts = s.borrow().route_points.clone();
+                    render_map_frame(&w, &pts);
+                    w.set_hint(format!("定位：{} ({:.5},{:.5})", h.label, h.lat, h.lon).into());
+                }
+                None => w.set_hint("搜索结果序号无效".into()),
+            }
+        }
+    });
 
     window.run()?;
     Ok(())
@@ -346,7 +409,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 type SharedState = std::rc::Rc<std::cell::RefCell<AppState>>;
 
-/// Slint 版业务状态（收藏 / 设置 / 轨迹 / 路线）
+#[derive(Clone, Debug)]
+struct SearchHit {
+    label: String,
+    lat: f64,
+    lon: f64,
+    source: String,
+}
+
+/// Slint 版业务状态（收藏 / 设置 / 轨迹 / 路线 / 搜索）
 struct AppState {
     settings: ferrisnav::core::settings::Settings,
     favorites: ferrisnav::data::favorites::Favorites,
@@ -357,6 +428,16 @@ struct AppState {
     route_points: Vec<(f64, f64)>,
     measure_points: Vec<(f64, f64)>,
     graph: Option<ferrisnav::route::astar::RoadGraph>,
+    gps: Option<ferrisnav::gps::connection::GpsReader>,
+    gps_info: ferrisnav::gps::nmea::GpsInfo,
+    gps_label: String,
+    gps_error: String,
+    follow_gps: bool,
+    poi_index: Option<ferrisnav::map::obf_poi::PoiIndex>,
+    address_index: Option<ferrisnav::map::obf_address::AddressIndex>,
+    transit_index: Option<ferrisnav::map::obf_transport::TransitIndex>,
+    search_results: Vec<SearchHit>,
+    search_summary: String,
 }
 
 fn string_model(lines: Vec<String>) -> slint::ModelRc<slint::SharedString> {
@@ -387,6 +468,171 @@ fn load_track_list(settings: &ferrisnav::core::settings::Settings) -> Vec<String
     };
     out.sort();
     out
+}
+
+/// 读取指定（或当前选中）GPX 轨迹的定位点，供轨迹回放使用
+fn read_track_points(state: &SharedState, idx: Option<usize>) -> Result<(String, Vec<ferrisnav::data::gpx::GpxPoint>), String> {
+    use ferrisnav::data::gpx::GpxFile;
+    let st = state.borrow();
+    let idx = idx.or(st.selected_track)
+        .or_else(|| if st.tracks.is_empty() { None } else { Some(0) })
+        .ok_or_else(|| "请先扫描 GPX 轨迹".to_string())?;
+    let name = st.tracks.get(idx).cloned().ok_or_else(|| "轨迹序号无效".to_string())?;
+    let path = track_dir(&st.settings).join(&name);
+    let g = GpxFile::load(path.to_str().unwrap_or(""))?;
+    if g.points.is_empty() { return Err("轨迹无定位点".into()); }
+    Ok((name, g.points))
+}
+
+fn install_gps_reader(w: &FerrisNavWindow, state: &SharedState,
+                      reader: ferrisnav::gps::connection::GpsReader) {
+    let label = reader.label.clone();
+    {
+        let mut st = state.borrow_mut();
+        st.gps = Some(reader);
+        st.gps_info = Default::default();
+        st.gps_error.clear();
+        st.gps_label = label.clone();
+    }
+    w.set_gps_valid(false);
+    w.set_gps_text(format!("{} · 等待定位", label).into());
+    w.set_hint(format!("定位源：{}", label).into());
+    let pts = state.borrow().route_points.clone();
+    render_map_frame(w, &pts);
+}
+
+/// 选择定位源：自动 / 模拟 / TCP / GPX 回放 / 停止 / 跟随开关
+fn start_gps_source(w: &FerrisNavWindow, state: &SharedState, action: &str) {
+    use ferrisnav::gps::connection as gps_conn;
+    use ferrisnav::gps::track::{start_track_playback, TrackPlayOptions};
+
+    match action {
+        "auto" => match ferrisnav::gps::serial::auto_locate() {
+            Some(r) => install_gps_reader(w, state, r),
+            None => w.set_hint("自动探测未找到定位源（可试模拟或 TCP）".into()),
+        },
+        "simulated" => install_gps_reader(w, state, gps_conn::start_simulated()),
+        "tcp" => {
+            let host = w.get_gps_host().to_string();
+            let port_text = w.get_gps_port().to_string();
+            match port_text.parse::<u16>() {
+                Ok(port) => match gps_conn::connect_tcp(&host, port) {
+                    Ok(r) => install_gps_reader(w, state, r),
+                    Err(e) => w.set_hint(format!("TCP 连接失败: {}", e).into()),
+                },
+                Err(_) => w.set_hint("TCP 端口无效（1-65535）".into()),
+            }
+        }
+        "track" => match read_track_points(state, None) {
+            Ok((name, points)) => {
+                let reader = start_track_playback(points, TrackPlayOptions {
+                    loop_track: true,
+                    ..Default::default()
+                });
+                install_gps_reader(w, state, reader);
+                w.set_hint(format!("轨迹回放：{}", name).into());
+            }
+            Err(e) => w.set_hint(format!("轨迹回放不可用: {}", e).into()),
+        },
+        "stop" => {
+            {
+                let mut st = state.borrow_mut();
+                st.gps = None;
+                st.gps_info = Default::default();
+                st.gps_error.clear();
+                st.gps_label = "未连接".into();
+            }
+            w.set_gps_valid(false);
+            w.set_gps_text("定位未连接".into());
+            w.set_hint("定位已停止".into());
+            let pts = state.borrow().route_points.clone();
+            render_map_frame(w, &pts);
+        }
+        "follow" => {
+            let follow = {
+                let mut st = state.borrow_mut();
+                let v = !st.follow_gps;
+                st.settings.put_bool("gps.follow", v);
+                st.settings.save();
+                v
+            };
+            w.set_gps_follow(follow);
+            w.set_hint(if follow { "地图跟随定位" } else { "已停止跟随定位" }.into());
+        }
+        _ => {}
+    }
+}
+
+/// 200ms 定时轮询：非阻塞消费 NMEA 行并刷新 HUD/地图红点
+fn poll_gps(w: &FerrisNavWindow, state: &SharedState) {
+    use ferrisnav::gps::connection::GpsEvent;
+    use ferrisnav::gps::nmea::parse_nmea;
+
+    let mut changed = false;
+    let mut source_error = None;
+    let mut snapshot = None;
+    {
+        let mut st = state.borrow_mut();
+        if let Some(reader) = st.gps.as_ref() {
+            for ev in reader.try_drain() {
+                match ev {
+                    GpsEvent::Line(line) => {
+                        parse_nmea(&line, &mut st.gps_info);
+                        changed = true;
+                    }
+                    GpsEvent::Error(e) => source_error = Some(e),
+                }
+            }
+            snapshot = Some((st.gps_label.clone(), st.gps_info.clone()));
+        }
+    }
+    if let Some(e) = source_error {
+        state.borrow_mut().gps_error = e.clone();
+        w.set_hint(format!("定位源: {}", e).into());
+    }
+    let (label, info) = match snapshot { Some(v) => v, None => return };
+    let valid = (info.fix_valid || info.fix_quality > 0)
+        && info.latitude.abs() > 0.0001 && info.longitude.abs() > 0.0001;
+    if valid {
+        w.set_gps_lat(info.latitude as f32);
+        w.set_gps_lon(info.longitude as f32);
+        w.set_gps_valid(true);
+        if state.borrow().follow_gps {
+            w.set_view_lat(info.latitude as f32);
+            w.set_view_lon(info.longitude as f32);
+        }
+        let status = format!("{} · {:.5},{:.5} · {:.0}km/h · 星{} · HDOP {:.1}",
+            label, info.latitude, info.longitude, info.speed_kmh,
+            info.satellites_used, info.hdop);
+        w.set_gps_text(status.into());
+    } else {
+        w.set_gps_valid(false);
+        w.set_gps_text(format!("{} · 等待有效定位", label).into());
+    }
+    if changed && valid {
+        let pts = state.borrow().route_points.clone();
+        render_map_frame(w, &pts);
+    }
+}
+
+/// 定位按钮 / 快捷轮盘：把视野中心移到当前定位点
+fn center_on_gps(w: &FerrisNavWindow, state: &SharedState) -> bool {
+    let fix = {
+        let st = state.borrow();
+        if st.gps_info.fix_valid || st.gps_info.fix_quality > 0 {
+            Some((st.gps_info.latitude, st.gps_info.longitude))
+        } else { None }
+    };
+    match fix {
+        Some((lat, lon)) => {
+            w.set_view_lat(lat as f32);
+            w.set_view_lon(lon as f32);
+            let pts = state.borrow().route_points.clone();
+            render_map_frame(w, &pts);
+            true
+        }
+        None => false,
+    }
 }
 
 /// 把业务状态同步到 Slint 属性
@@ -427,6 +673,11 @@ fn render_map_frame(window: &FerrisNavWindow, route_points: &[(f64, f64)]) {
     let lon = window.get_view_lon() as f64;
     let zoom = window.get_zoom() as f64;
     let night = window.get_night();
+    let gps_point = if window.get_gps_valid() {
+        (Some(window.get_gps_lat() as f64), Some(window.get_gps_lon() as f64))
+    } else {
+        (Some(lat), Some(lon))
+    };
     let input = ferrisnav::core::offscreen_map::OffscreenMapInput {
         view_lat: lat,
         view_lon: lon,
@@ -435,8 +686,8 @@ fn render_map_frame(window: &FerrisNavWindow, route_points: &[(f64, f64)]) {
         height: 800,
         obf_file: None,
         obf_objects: &[],
-        gps_lat: Some(lat), // 视野中心即当前定位（后续接 GPS 源）
-        gps_lon: Some(lon),
+        gps_lat: gps_point.0, // 有效定位优先，否则回退到视野中心
+        gps_lon: gps_point.1,
         route_points,
         night,
     };
@@ -468,6 +719,119 @@ fn find_obf_path(settings: &ferrisnav::core::settings::Settings) -> Option<Strin
         }
     }
     None
+}
+
+/// 首次搜索时加载并缓存本地 POI / 地址 / 公交索引
+fn ensure_search_indexes(state: &SharedState) -> Result<String, String> {
+    use ferrisnav::map::obf_address::read_address_index;
+    use ferrisnav::map::obf_poi::read_poi_index;
+    use ferrisnav::map::obf_transport::read_transport_index;
+
+    {
+        let st = state.borrow();
+        if st.poi_index.is_some() && st.address_index.is_some() && st.transit_index.is_some() {
+            return Ok("索引已缓存".into());
+        }
+    }
+    let path = find_obf_path(&state.borrow().settings)
+        .ok_or_else(|| "未找到本地 .obf（设置 obf.dir / FERRISNAV_OBF）".to_string())?;
+    let f = ObfFile::open(&path)?;
+    let poi = read_poi_index(&f, None).ok();
+    let addr = read_address_index(&f, None).ok();
+    let transit = read_transport_index(&f, None).ok();
+    if poi.is_none() && addr.is_none() && transit.is_none() {
+        return Err("OBF 中没有 POI / 地址 / 公交索引".into());
+    }
+    let summary = format!("{} POI={} 地址={} 公交={}/{}",
+        std::path::Path::new(&path).file_name().and_then(|s| s.to_str()).unwrap_or(path.as_str()),
+        poi.as_ref().map(|i| i.pois.len()).unwrap_or(0),
+        addr.as_ref().map(|i| i.entries.len()).unwrap_or(0),
+        transit.as_ref().map(|i| i.stops.len()).unwrap_or(0),
+        transit.as_ref().map(|i| i.routes.len()).unwrap_or(0));
+    {
+        let mut st = state.borrow_mut();
+        if st.poi_index.is_none() { st.poi_index = poi; }
+        if st.address_index.is_none() { st.address_index = addr; }
+        if st.transit_index.is_none() { st.transit_index = transit; }
+    }
+    Ok(summary)
+}
+
+/// 关键词搜索：合并本地 POI / 地址 / 公交站线，设置结果页数据
+fn run_search(w: &FerrisNavWindow, state: &SharedState) {
+    let query = w.get_search_text().trim().to_string();
+    w.set_sheet_tab(4);
+    w.set_sheet_state(2);
+    if query.is_empty() {
+        w.set_search_lines(string_model(Vec::new()));
+        w.set_search_summary("请输入关键词".into());
+        w.set_hint("请输入搜索关键词".into());
+        return;
+    }
+    let index_info = match ensure_search_indexes(state) {
+        Ok(s) => s,
+        Err(e) => {
+            w.set_search_lines(string_model(Vec::new()));
+            w.set_search_summary(e.clone().into());
+            w.set_hint(e.into());
+            return;
+        }
+    };
+
+    let mut hits: Vec<SearchHit> = Vec::new();
+    {
+        let st = state.borrow();
+        if let Some(idx) = st.poi_index.as_ref() {
+            for p in idx.search_by_name(&query, 12) {
+                let name = p.display_name().to_string();
+                if name.is_empty() { continue; }
+                hits.push(SearchHit {
+                    label: format!("{} · {}", name, p.kind()),
+                    lat: p.lat, lon: p.lon, source: "POI".into(),
+                });
+            }
+        }
+        if let Some(idx) = st.address_index.as_ref() {
+            for e in idx.search(&query, 12) {
+                let label = if e.city.is_empty() { e.name.clone() }
+                            else { format!("{} · {}", e.city, e.name) };
+                hits.push(SearchHit {
+                    label, lat: e.lat, lon: e.lon, source: e.kind.label().into(),
+                });
+            }
+        }
+        if let Some(idx) = st.transit_index.as_ref() {
+            for s in idx.search_stops(&query, 8) {
+                hits.push(SearchHit {
+                    label: s.name.clone(), lat: s.lat, lon: s.lon, source: "公交站".into(),
+                });
+            }
+            for r in idx.search_routes(&query, 8) {
+                if let Some(stop) = r.stops.first() {
+                    let label = if r.ref_no.is_empty() { r.name.clone() }
+                                else { format!("{} {}", r.ref_no, r.name) };
+                    hits.push(SearchHit {
+                        label, lat: stop.lat, lon: stop.lon,
+                        source: format!("公交{}", r.route_type),
+                    });
+                }
+            }
+        }
+    }
+    hits.truncate(40);
+    let count = hits.len();
+    let summary = format!("「{}」→ {} 条 · {}", query, count, index_info);
+    let lines: Vec<String> = hits.iter()
+        .map(|h| format!("[{}] {}  {:.4},{:.4}", h.source, h.label, h.lat, h.lon))
+        .collect();
+    {
+        let mut st = state.borrow_mut();
+        st.search_results = hits;
+        st.search_summary = summary.clone();
+    }
+    w.set_search_lines(string_model(lines));
+    w.set_search_summary(summary.into());
+    w.set_hint(format!("搜索完成：{} 条结果", count).into());
 }
 
 /// 从地图中心 A* 规划到选中收藏点（首次按需建路网图并缓存）
@@ -1103,5 +1467,31 @@ fn probe_obf(path: Option<&str>) {
             }
         }
         Err(e) => eprintln!("解析失败: {}", e),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use ferrisnav::gps::connection::GpsEvent;
+    use ferrisnav::gps::nmea::{parse_nmea, GpsInfo};
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn simulated_gps_stream_produces_valid_fix() {
+        let reader = ferrisnav::gps::connection::start_simulated();
+        let mut info = GpsInfo::default();
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while Instant::now() < deadline && !(info.fix_valid && info.latitude != 0.0) {
+            for ev in reader.try_drain() {
+                if let GpsEvent::Line(line) = ev {
+                    parse_nmea(&line, &mut info);
+                }
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(info.fix_valid, "RMC 应给出有效定位");
+        assert!((info.latitude - 31.2397).abs() < 0.01);
+        assert!((info.longitude - 121.4998).abs() < 0.01);
+        assert!(info.speed_kmh > 0.0);
     }
 }

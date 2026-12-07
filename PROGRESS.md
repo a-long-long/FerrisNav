@@ -255,8 +255,29 @@ image::RgbaImage → PNG 文件
 | GUI 冒烟 | 进程存活 8s，窗口正常渲染 |
 | 远端 | 本轮提交推送至 `origin/main` |
 
+### 5. 实时定位与本地搜索（本轮）
+
+- `ui/main.slint`：设置页新增第五类「定位」，可选自动探测（UDP 10110 / 串口 / Windows 系统定位）、
+  模拟定位、TCP 主机端口、GPX 轨迹回放、停止与跟随开关；顶部新增定位状态条。
+- Bottom Sheet 增为五页签，`搜索` 页展示本地结果；顶部搜索栏换成 `TextInput`，回车或点「搜索」触发。
+- `src/main.rs`：200ms Slint Timer → `poll_gps()` 非阻塞 `try_drain()` NMEA 行，
+  `GpsInfo` 驱动地图红点（替代“视野中心即定位点”）、HUD 坐标/速度/卫星数；
+  定位按钮与快捷轮盘的「定位」把视野移到真实坐标。
+- `ensure_search_indexes()` 首次搜索时加载并缓存 OBF POI/地址/公交索引；`run_search()` 合并三类结果，
+  结果行点击后定位地图中心。路网图和索引都按需加载，不拖慢启动。
+- 新增 bin 测试 `simulated_gps_stream_produces_valid_fix`，验证模拟源后台 NMEA 能解出有效坐标与速度。
+
+### 验证
+
+| 项目 | 结果 |
+|---|---|
+| `python tools/check.py` | PASS（152 passed / 0 failed，0 告警） |
+| `cargo test --bin ferrisnav` | 1 passed / 0 failed |
+| GUI 冒烟 | 进程存活 8s，窗口正常渲染 |
+| 远端 | 本轮提交推送至 `origin/main` |
+
 ### 仍存差距
 
-- 实时车辆位置尚未接入：当前用地图中心兼作 GPS 点。
-- 搜索联想、图层/瓦片、地图下载、测量面板等 egui 时代的大面板尚未在 Slint 中重建。
-- `<apply_if>` / GTFS 日历等核心能力已随远端提交合入，152 个测试覆盖；Slint UI 尚未暴露对应开关。
+- 图层/瓦片源、地图下载、在线地理编码等 egui 时代大面板尚未在 Slint 中重建（核心库已具备）。
+- 搜索结果目前仅用于定位地图中心，尚未作为 A* 目的地直接规划。
+- `<apply_if>` / GTFS 日历等核心能力已随远端提交合入并由库测试覆盖；Slint UI 尚未暴露对应开关。
