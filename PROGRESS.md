@@ -191,3 +191,50 @@ image::RgbaImage → PNG 文件
 - 迁移成本：UI 层 ~3000-4000 行 egui 翻成 .slint + Rust glue 约 2-3 天，功能不会变多，只是"看起来更顺"
 
 **真要换 Slint 的唯一时机**：将来上 ARM 车载板子（无 GPU），Slint 软件渲染器是纯 Rust 依赖最轻的方案——那时把 UI 层整体迁过去，地图渲染层不动。
+
+---
+
+## 2026-12-07 续篇：Slint 迁移后的功能回填
+
+> 背景：另一台机器在远端把 UI 从 egui 全量迁移到 Slint 1.19（`9fcb0b0`），本机快进合并后继续推进。
+> 迁移初态是骨架：地图帧是纯色+红点（`let _ = input` 丢弃真实渲染输入），按钮多为「待接入」占位，
+> egui 版已实现的抽屉/Bottom Sheet/Dashboard 全部丢失。本轮回填最大的三处缺口。
+
+### 1. 真实离屏地图渲染接入（`8e805d4`）
+
+- `core/offscreen_map.rs`：把 `render_to_png` 的渲染核心抽成 `render_to_image`，
+  新增 `render_to_rgba` 直接返回 RGBA 字节，Slint `SharedPixelBuffer` 零 PNG 往返消费。
+- `main.rs::render_map_frame`：从纯色+红点占位改为调用真实管线，输入当前视野 / 缩放 / 中心 GPS / 昼夜。
+- `ui/main.slint`：加 `night` 属性与昼夜按钮，切换时重渲染地图帧。
+- 顺手清掉迁移遗留告警：`offscreen_map.rs` 未用导入、`gtfs.rs` 未用变量、`Cargo.toml` 未用 tokio/futures。
+- 测试 151 → 152（`renders_rgba_for_gui`），0 告警。
+
+### 2. 官方 SVG 图标替换 emoji（`cb1887c`）
+
+- 用 Slint `@image-url("../res/icons/ui/ic_*.svg")` 加载 9 个 OsmAnd 官方图标，
+  替换菜单/定位/导航/缩放/搜索/路线卡的 ☰🎯🧭🔍 emoji 与 +/- 文本。
+- `colorize` 按日夜主题着色，保持 OsmAnd 色板一致。
+
+### 3. 抽屉 / Bottom Sheet / Dashboard 重建（`b4fa1e5`）
+
+- 左侧抽屉 300px：`animate x` 200ms 滑入，配置文件切换行（汽车/自行车/步行/公交），
+  8 项菜单带官方图标。
+- Bottom Sheet 三态：56px（折叠）/ 360px（半屏）/ 736px（全屏），把手点击循环，
+  `animate height/y` 220ms ease-out——比 egui 手写更贴近手机版手感。
+- Dashboard 8 卡网格（GridLayout），独立覆盖层 + 关闭按钮。
+- 新增 `vehicle-changed` / `dashboard-pressed` 回调，Rust 侧写回 hint。
+
+### 验证
+
+| 项目 | 结果 |
+|---|---|
+| `cargo test --lib` | 152 passed / 0 failed |
+| `cargo check` | 0 warning |
+| GUI 冒烟 | 进程存活（Slint 窗口正常渲染） |
+| 远端 | `origin/main` == `b4fa1e5` |
+| 工作区 | 干净 |
+
+### 仍存占位
+
+Slint 版抽屉/Bottom Sheet/Dashboard 中的导航、收藏、轨迹、设置等条目多数只写 hint，
+尚未接回 A*、收藏、GPX、设置业务；QuickActions 长按轮盘等由远端后续提交实现，待逐项验证。

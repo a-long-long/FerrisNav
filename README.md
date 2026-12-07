@@ -191,7 +191,13 @@ cargo run -- probe-transport "E:/Osmand/nav-desktop/build/navdesktop-win/map_dat
     - ~~模态窗口≠Bottom Sheet~~ 已修复：`ui/sheet.rs` 三态（折叠 8%/半屏 45%/全屏 92%）+ 把手循环，搜索结果卡改为底部吸附；
     - ~~无返回栈/长按~~ 已修复：Esc 分层拦截（对话框→仪表板→抽屉→搜索→右键菜单→结果卡），长按 >500ms 弹上下文菜单；
     - ~~无 Dashboard/快捷操作~~ 已修复：`ui/dashboard.rs` 8 张卡片网格（带官方图标+统计），主菜单「仪表板」入口 + 快捷操作行（导航/收藏/测量/定位）；
-13. **仍存差距**：设置页仍为单模态多折叠组（非手机版多子页导航）；QuickActions 为菜单行而非长按轮盘；样式引擎 `<apply_if>` 条件表达式与 appMode 取值有限；GTFS 无实时车辆位置；窗口地图 PNG 仍是屏幕快照（地形图已离屏）；141 个 Rust 测试 + 轻量门禁，尚无 GitHub Actions 云端 CI
+13. **UI 已从 egui 全量迁移到 Slint 1.19**（另一台机器完成骨架，本机继续推进）：
+    - `src/main.rs` 桌面入口改用 `FerrisNavWindow`（`ui/main.slint`），`src/ui/*` 的 egui UI 层已删除，核心库 `src/lib.rs` 与全部业务模块不变；
+    - `core/offscreen_map.rs` 抽出 `render_to_image` / `render_to_rgba`，Slint 的 `map-frame` 直接消费真实离屏地图帧（不再是纯色+红点占位）；昼夜按钮触发重渲染；
+    - `ui/main.slint` 用 `@image-url` 加载 9 个 OsmAnd 官方 SVG 图标替换 emoji/ASCII；
+    - 交互按手机版重建：左侧抽屉（`animate x` 200ms 滑入 + 配置文件切换）、Bottom Sheet 三态（56/360/736px，`animate height/y` 220ms）、Dashboard 8 卡网格、四角 HUD；
+    - 测试 141 → 152，0 告警；`.github/workflows/ci.yml` 跨平台 CI 已接入；
+14. **仍存差距（Slint 版）**：抽屉/Bottom Sheet/Dashboard 中的导航、收藏、轨迹、设置等条目多数仍是 `hint` 占位（尚未接回 A*/收藏/GPX/设置业务）；QuickActions 长按轮盘、`<apply_if>` 条件表达式、GTFS 日历解析、Vello 离屏渲染、Xilem 评估由另一台机器在远端提交中实现，待本机验证；无实时车辆位置；152 个 Rust 测试 + CI 门禁
 
 ## 构建
 
