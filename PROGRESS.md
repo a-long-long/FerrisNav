@@ -164,4 +164,30 @@ image::RgbaImage → PNG 文件
 
 ### ③ Xilem / Slint：仅当遇到 egui 天花板时再评估
 
+#### Xilem
+
 已评估留档：[Xilem](https://github.com/linebender/xilem) 是 experimental，MSRV 1.96，生态薄；当前 egui 已打磨到 OsmAnd 级别，重写 ROI 为负。
+
+#### Slint 复刻 OsmAnd 界面效果评估（2026-12-07）
+
+**结论：UI 外壳能复刻且天生对味；地图画布 Slint 帮不上忙。不值得现在换。**
+
+逐组件对比：
+
+| OsmAnd 界面元素 | 当前 egui 实现 | Slint 可行性 |
+|---|---|---|
+| 圆角卡片 + 阴影 | 已做（egui Frame） | ✅ 原生内置：border-radius + box-shadow + blur 是 .slint 一等公民 |
+| Bottom Sheet 三态吸附 | 已做（手写拖动） | ⚠️ Flickable 能做，三态吸附状态机要自己写 |
+| 左侧抽屉 280dp | 已做 | ✅ `states` + 滑动动画一行声明 |
+| 四角 HUD 图标按钮 | 已做（resvg + 官方 SVG） | ✅ Slint 原生支持 SVG |
+| Dashboard 8 卡网格 | 已做 | ✅ GridLayout + Flickable |
+| 长按轮盘 | 已做（painter 画圆） | ⚠️ 要用 rendering 回调自己画，约 150 行 |
+| **地图画布（OBF 矢量直画）** | 自己画 OBF（1000+ 行） | ❌ Slint 没有地图 widget，还是把渲染帧当 texture 喂进去 |
+| 平滑过渡动画 | egui 基本没有 | ✅ Slint `animate` 曲线声明式，缩放/旋转过渡更顺 |
+
+**关键判断**：
+- Slint 的设计目标就是车载 HMI（官方示例：电动车仪表盘、充电桩界面），OsmAnd 那种深色底图 + 大卡片 + 手势的气质正是它的菜
+- 但 OsmAnd 90% 的视觉重量在地图上——OBF 矢量实时渲染这部分两边都一样要自己写，Slint 只是"贴一张图"
+- 迁移成本：UI 层 ~3000-4000 行 egui 翻成 .slint + Rust glue 约 2-3 天，功能不会变多，只是"看起来更顺"
+
+**真要换 Slint 的唯一时机**：将来上 ARM 车载板子（无 GPU），Slint 软件渲染器是纯 Rust 依赖最轻的方案——那时把 UI 层整体迁过去，地图渲染层不动。
