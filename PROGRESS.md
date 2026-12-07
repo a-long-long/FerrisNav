@@ -118,17 +118,49 @@
 ### ② Vello：离屏地图渲染升级路径
 
 现状：[core/offscreen_map.rs](src/core/offscreen_map.rs) 手写 Bresenham + scanline 光栅化，矢量密集时慢、抗锯齿差。
-观察 [Vello](https://github.com/linebender/vello)（Linebender GPU 矢量渲染器）：
-- wgpu 后端，GPU 光栅化，抗锯齿完美
-- 输入是 `Scene`（矢量路径 + 填充规则），输出是纹理
-- 独立 crate，不绑定 Xilem/Masonry UI 框架（可单独用）
 
-升级路径（渐进、不重写 UI）：
-- 把 `render_to_png()` 内部光栅化从手写换成 Vello `Scene` 构造
-- 输入 API 不变（仍是 `OffscreenMapInput`），用户无感
-- 顺带解决：离屏 PNG 导出的"道路锯齿"问题 + 大图（4096×4096）性能
+观察 [Vello](https://github.com/linebender/vello)（当前 v0.12.0）：
+- **GPU 后端**：wgpu + compute shader，MSAA16 抗锯齿
+- **CPU 后端**：[vello_cpu](https://crates.io/crates/vello_cpu)（alpha）专为无 GPU 设备设计，SIMD 加速
+- 输入：`vello::Scene`（fill/stroke/layer，PostScript 风格）
+- 输出：渲染到 wgpu Texture → 转 `image::RgbaImage`
 
-触发条件：离屏导出实测 < 30fps 或抗锯齿肉眼可见时再上。当前 1024×1024 输出手写光栅够用。
+**升级架构**（双后端并行）：
+
+```
+OffscreenMapInput (不变)
+    ↓
+Scene 构造层（新增，把 OBF 矢量 / 路线 / GPS 点 转 Scene）
+    ↓
+┌────────────────────┬─────────────────────┐
+│ vello::Renderer   │ vello_cpu::Renderer  │
+│ (桌面，wgpu)      │ (车载 ARM，纯 CPU)   │
+│ MSAA16 抗锯齿     │ spatial 抗锯齿       │
+└────────────────────┴─────────────────────┘
+    ↓
+image::RgbaImage → PNG 文件
+```
+
+**触发条件**（任一）：
+1. 离屏导出 4096×4096 时手写光栅 > 1 秒
+2. 1024×1024 输出道路边缘锯齿肉眼可见
+3. 要在导出图里画中文路名（手写不支持文字）
+4. 要做"导出 PDF 矢量图"（Vello Scene 可序列化）
+
+**升级工作量预估**：
+- OBF 矢量 → Scene 转换层：1 天
+- 接入 vello::Renderer（桌面）：0.5 天
+- 接入 vello_cpu::Renderer（车载）：0.5 天
+- 双后端 cfg feature 切换：0.5 天
+- 测试 + 性能对比：0.5 天
+- **总计约 3 天**
+
+**分阶段路径**：
+- 短期（本周）：保持手写光栅，1024×1024 够用
+- 中期（遇到瓶颈）：先引入 `vello_cpu`（无 GPU 依赖），抽出 Scene 构造层
+- 长期：桌面再加 `vello` GPU 后端做性能优化
+
+**当前不升级的理由**：手写光栅 < 100ms 够用 + 引入 vello/vello_cpu 会让二进制 +10MB、依赖 +5-10 个 crate。
 
 ### ③ Xilem / Slint：仅当遇到 egui 天花板时再评估
 
