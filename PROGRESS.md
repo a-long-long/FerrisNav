@@ -337,3 +337,23 @@ image::RgbaImage → PNG 文件
 | `RUSTC_WRAPPER= cargo build` | 成功；仅已知 `ferrisnav.pdb` 文件名冲突提示 |
 | GUI 冒烟 | 进程存活 10s，无异常输出 |
 | 工作区 | 本轮改动未提交 |
+
+### 9. 官方 OBF 样本渲染基线（本轮）
+
+- 使用本机 OsmAnd 官方数据目录 `F:\net.osmand.plus\files`，选中 `Macao_asia.obf`（14 MB，v2）。
+- `probe-obf`：1 个 mapIndex / 924 条规则 / 4 个 zoom root；zoom 15..22 root 读出 47,905 对象，中文、葡文名称与编码规则完整。
+- `src/main.rs` 新增 `probe-frame` 子命令：用 Slint 帧同源的离屏管线渲染指定视野，输出选层、对象数、绘制像素数与 PNG。
+- 真实样本证据：
+  - zoom 15：root (0,0) zoom 15..22，视野内 22,829 对象，`obf_pixels=352221`（480×800），截图中道路网与多边形清晰；
+  - zoom 13：root (0,1) zoom 13..14，视野内 11,518 对象，`obf_pixels=228020`，验证跨 zoom level 选层。
+- `tools/check.py`：设置 `FERRISNAV_OBF` 后自动运行该回归（可用 `FERRISNAV_OBF_LAT` / `FERRISNAV_OBF_LON` / `FERRISNAV_OBF_ZOOM` 改样本中心），断言 `visible > 0` 且 `obf_pixels >= 1000`；未设置则跳过，不阻断普通 CI。
+
+#### 验证
+
+| 项目 | 结果 |
+|---|---|
+| `RUSTC_WRAPPER= cargo check --message-format short` | 0 error / 0 warning |
+| `FERRISNAV_OBF=F:/net.osmand.plus/files/Macao_asia.obf RUSTC_WRAPPER= python tools/check.py` | PASS；153 库测试 + OBF 帧回归（visible=22829 / obf_pixels=352221） |
+| `RUSTC_WRAPPER= cargo build` | 成功；仅已知 `ferrisnav.pdb` 文件名冲突提示 |
+| 截图 | 手工验证截图已清理；门禁输出改为 `target/check-obf-frame.png`（`target/` 已忽略） |
+| 工作区 | 本轮改动未提交 |

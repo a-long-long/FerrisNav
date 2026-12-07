@@ -25,7 +25,7 @@
 
 | 功能 | OsmAnd 基线（相对 `/e/Osmand/OsmAnd`） | FerrisNav 当前 | 目标状态 | 验收标准 | 优先级 |
 |---|---|---|---|---|---|
-| OBF mapIndex / 几何读取 | `OsmAnd-java/src/main/java/net/osmand/binary/BinaryMapIndexReader.java` | `src/map/obf.rs`：mapIndex、encoding rules、几何可读 | 部分 | 官方多版本 `.obf` 样本可打开、对象不丢失 | P0 |
+| OBF mapIndex / 几何读取 | `OsmAnd-java/src/main/java/net/osmand/binary/BinaryMapIndexReader.java` | `src/map/obf.rs`：mapIndex、encoding rules、几何可读；官方 `Macao_asia.obf` v2 实测 4 个 zoom level / 47,905 对象 | 部分 | 官方多版本 `.obf` 样本可打开、对象不丢失；当前仅 v2 样本有回归证据 | P0 |
 | POI 索引 | `.../binary/BinaryMapPoiReaderAdapter.java` | `src/map/obf_poi.rs`：类别/空间索引已有，POI nameIndex 首版跳过 | 部分 | 官方 POI 名称、类别、坐标与 OsmAnd 一致 | P0 |
 | 地址索引 | `.../binary/BinaryMapAddressReaderAdapter.java` | `src/map/obf_address.rs`：城市/街道/门牌可用 | 部分 | 官方地址索引搜索结果与 OsmAnd 对照 | P0 |
 | 公交索引 | `.../binary/BinaryMapTransportReaderAdapter.java` | `src/map/obf_transport.rs`：站点/线路/跨分块可用 | 部分 | 站点、线路、换乘关系完整读出 | P0 |
@@ -45,7 +45,7 @@
 | 功能 | OsmAnd 基线 | FerrisNav 当前 | 目标状态 | 验收标准 | 优先级 |
 |---|---|---|---|---|---|
 | 样式引擎全语义 | `OsmAnd-java/.../render/RenderingRulesStorage.java`、`RenderingRule.java` | `src/map/style_engine.rs`、`src/map/apply_if.rs` 已实现条件与优先级 | 部分 | 官方 `default.render.xml` 全规则求值一致 | P0 |
-| OBF 矢量进入地图帧 | `OsmAnd/src/net/osmand/plus/render/OsmandRenderer.java` | `src/main.rs` 已按需加载 mapIndex、按 zoom 选层、按视野裁剪后喂给 `OffscreenMapInput`；`src/core/offscreen_map.rs` 消费同一管线 | 部分 | 当前视野 OBF 道路/多边形/POI 真实绘制；已补选层/裁剪单测，待真实官方样本截图对照 | P0 |
+| OBF 矢量进入地图帧 | `OsmAnd/src/net/osmand/plus/render/OsmandRenderer.java` | `src/main.rs` 按需加载/选层/裁剪；`probe-frame` 对官方 `Macao_asia.obf` 输出 PNG 与统计，zoom 15 可见 22,829 对象 / 352,221 绘制像素，zoom 13 切换 root 1 | 已对齐 | 当前视野 OBF 道路/多边形真实绘制；注记与 POI 图标见 P0 #4；证据：`tools/check.py` + `FERRISNAV_OBF` | P0 |
 | 线宽 / 描边 / 抗锯齿 | `OsmandRenderer.java`、`TextRenderer.java` | 手写 Bresenham/scanline，无线宽与抗锯齿 | 缺失 | 与官方基准截图可接受差异内一致 | P0 |
 | 文字注记与避让 | `OsmandRenderer.java`、`TextRenderer.java` | 缺失 | 缺失 | 中文/英文路名、POI 名、重叠避让可用 | P0 |
 | 官方 SVG 图标 | `res/poi/poi_types.xml` + 图标资源 | `src/map/svg_icons.rs` 仅解析/定位路径，无光栅化依赖 | 部分 | 5106 个官方图标可解码并落到地图 | P1 |
@@ -135,9 +135,9 @@
 
 ## 首版 P0 清单
 
-1. OBF 全索引读取与官方样本兼容测试
+1. OBF 全索引读取与官方样本兼容测试（mapIndex/几何基线已建；POI/地址/公交/路由样本待补）
 2. 资源管理器 + 官方下载器 + 最小随包资源
-3. OBF 矢量进入 Slint 地图帧（已接线，待官方样本截图回归）
+3. ~~OBF 矢量进入 Slint 地图帧~~（已完成：`probe-frame` + Macao 官方样本回归）
 4. 样式全语义 + 注记 + 图标落地
 5. 导航状态机与语音闭环
 6. Android 平台层：定位、权限、前台服务、通知、存储

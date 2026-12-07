@@ -18,6 +18,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         probe_obf(args.get(2).map(|s| s.as_str()));
         return Ok(());
     }
+    if args.get(1).map(|s| s.as_str()) == Some("probe-frame") {
+        probe_frame(&args[2..]);
+        return Ok(());
+    }
     if args.get(1).map(|s| s.as_str()) == Some("probe-route") {
         probe_route(args.get(2).map(|s| s.as_str()));
         return Ok(());
@@ -2146,6 +2150,112 @@ fn probe_route(path: Option<&str>) {
         },
         Err(e) => eprintln!("打开失败: {}", e),
     }
+}
+
+/// OBF 渲染探针：用 Slint 帧同源的离屏管线渲染指定视野，输出可复现统计与 PNG。
+/// 用法: ferrisnav probe-frame <file.obf> <lat> <lon> <zoom> <output.png> [width] [height]
+fn probe_frame(args: &[String]) {
+    if args.len() < 5 {
+        eprintln!("用法: ferrisnav probe-frame <file.obf> <lat> <lon> <zoom> <output.png> [width] [height]");
+        return;
+    }
+    let path = &args[0];
+    let lat = match args[1].parse::<f64>() {
+        Ok(v) => v,
+        Err(e) => { eprintln!("lat 解析失败: {}", e); return; }
+    };
+    let lon = match args[2].parse::<f64>() {
+        Ok(v) => v,
+        Err(e) => { eprintln!("lon 解析失败: {}", e); return; }
+    };
+    let zoom = match args[3].parse::<f64>() {
+        Ok(v) => v,
+        Err(e) => { eprintln!("zoom 解析失败: {}", e); return; }
+    };
+    let png = &args[4];
+    let width = args.get(5).and_then(|s| s.parse::<u32>().ok()).unwrap_or(480);
+    let height = args.get(6).and_then(|s| s.parse::<u32>().ok()).unwrap_or(800);
+
+    let file = match ObfFile::open(path) {
+        Ok(f) => f,
+        Err(e) => { eprintln!("打开 OBF 失败: {}", e); return; }
+    };
+    let key = match select_map_root(&file.map_indexes, zoom) {
+        Some(k) => k,
+        None => { eprintln!("OBF 中没有可选 mapIndex level"); return; }
+    };
+    let objects = match file.read_objects(key.0, key.1) {
+        Ok(o) => o,
+        Err(e) => { eprintln!("读取 mapIndex 对象失败: {}", e); return; }
+    };
+    let visible = visible_map_objects(&objects, lat, lon, zoom, width, height);
+
+    let style_path = ferrisnav::map::style_engine::RenderStyle::builtin_dir()
+        .join("default.render.xml");
+    let style = match ferrisnav::map::style_engine::RenderStyle::open(&style_path) {
+        Ok(s) => s,
+        Err(e) => { eprintln!("加载默认样式失败: {}", e); return; }
+    };
+    let mut style_ctx = ferrisnav::map::style_engine::RenderContext::default();
+    style_ctx.road_style = "default".into();
+    style_ctx.app_mode = "car".into();
+
+    let input = ferrisnav::core::offscreen_map::OffscreenMapInput {
+        view_lat: lat,
+        view_lon: lon,
+        zoom,
+        width,
+        height,
+        obf_file: Some(&file),
+        obf_objects: &visible,
+        gps_lat: None,
+        gps_lon: None,
+        route_points: &[],
+        tiles: &[],
+        style: Some(&style),
+        style_ctx,
+        night: false,
+    };
+    let image = match ferrisnav::core::offscreen_map::render_to_image(&input) {
+        Ok(img) => img,
+        Err(e) => { eprintln!("渲染失败: {}", e); return; }
+    };
+
+    let bg = (242u8, 239u8, 232u8);
+    let mut drawn = 0usize;
+    for (x, y, p) in image.enumerate_pixels() {
+        let _ = x;
+        if y == 0 || y == height - 1 { continue; }
+        if p[0] != bg.0 || p[1] != bg.1 || p[2] != bg.2 { drawn += 1; }
+    }
+
+    if let Some(parent) = std::path::Path::new(png).parent() {
+        if !parent.as_os_str().is_empty() {
+            if let Err(e) = std::fs::create_dir_all(parent) {
+                eprintln!("创建输出目录失败: {}", e);
+                return;
+            }
+        }
+    }
+    if let Err(e) = image.save(png) {
+        eprintln!("保存 PNG 失败: {}", e);
+        return;
+    }
+
+    println!("OBF 帧探针: {}", file.path);
+    println!("  version={} date={}", file.version, file.date_created);
+    println!("  map_indexes={}", file.map_indexes.len());
+    if let Some(root) = file.map_indexes.get(key.0).and_then(|m| m.roots.get(key.1)) {
+        println!("  selected root=({},{}) zoom={}..{} blocks={} rules={}",
+                 key.0, key.1, root.min_zoom, root.max_zoom, root.blocks.len(),
+                 file.map_indexes[key.0].rules.len());
+    }
+    println!("  objects total={} visible={}", objects.len(), visible.len());
+    println!("  style={} rules={}", style.name, style.rules.len());
+    let total_px = (width as usize) * (height as usize);
+    println!("  image={}x{} obf_pixels={} ratio={:.4}%",
+             width, height, drawn, drawn as f64 * 100.0 / total_px as f64);
+    println!("  png={}", png);
 }
 
 fn probe_obf(path: Option<&str>) {
