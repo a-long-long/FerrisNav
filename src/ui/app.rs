@@ -58,6 +58,7 @@ pub struct App {
     search_history: Vec<String>,
     menu_open: bool,
     dialog: Option<Dialog>,
+    settings_nav: crate::ui::settings::NavState,
     menu_state: MenuState,
     show_skyplot: bool,
     navigating: bool,
@@ -177,6 +178,7 @@ impl Default for App {
             search_history: Vec::new(),
             menu_open: false,
             dialog: None,
+            settings_nav: crate::ui::settings::NavState::default(),
             menu_state: MenuState { orientation: "北朝上".into() },
             show_skyplot: false,
             navigating: false,
@@ -1925,7 +1927,24 @@ impl eframe::App for App {
             });
 
         // 9. 对话框
-        if dialogs::show(ctx, &mut self.dialog, &mut self.settings) { self.need_save = true; }
+        //    - Dialog::Settings 走新的多子页导航窗口 (ui::settings)
+        //    - 其它对话框走老的 dialogs::show
+        if self.dialog == Some(Dialog::Settings) {
+            let (close, dirty) = crate::ui::settings::show_settings_window(
+                ctx,
+                &mut self.settings_nav,
+                &mut self.settings,
+            );
+            if close {
+                self.dialog = None;
+                self.settings_nav = crate::ui::settings::NavState::default();
+            }
+            if dirty {
+                self.need_save = true;
+            }
+        } else if dialogs::show(ctx, &mut self.dialog, &mut self.settings) {
+            self.need_save = true;
+        }
 
         if self.need_save {
             self.settings.save();

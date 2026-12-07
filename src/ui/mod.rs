@@ -10,5 +10,6 @@ pub mod dashboard;
 pub mod icons;
 pub mod theme;
 pub mod panels;
+pub mod settings;
 
 pub use app::App;

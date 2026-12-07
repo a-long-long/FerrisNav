@@ -58,7 +58,10 @@ pub fn show(
             ui.set_min_width(400.0);
             ui.set_max_width(560.0);
             match &d {
-                Dialog::Settings => settings_tab(ui, settings, &mut dirty),
+                // Dialog::Settings 已迁移到 ui::settings.rs（多子页导航），App 层拦截
+                Dialog::Settings => {
+                    ui.label("（设置已迁移到多子页导航）");
+                }
                 Dialog::RoutePrefs => route_prefs(ui, settings, &mut dirty),
                 Dialog::MapPrefs => map_prefs(ui, settings, &mut dirty),
                 Dialog::Style => style_dialog(ui, settings, &mut dirty),
