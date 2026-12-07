@@ -23,6 +23,7 @@ pub mod render;
 pub mod terrain;
 pub mod terrain_export;
 pub mod tiles;
+pub mod apply_if;
 
 pub use layers::LayerRenderer;
 

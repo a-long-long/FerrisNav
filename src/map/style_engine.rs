@@ -8,6 +8,7 @@ use quick_xml::events::Event;
 use quick_xml::reader::Reader;
 use std::collections::HashMap;
 use std::path::Path;
+use crate::map::apply_if::ApplyIfExpr;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum RuleKind { Line, Polygon, Text, Point }
@@ -27,6 +28,9 @@ pub struct StyleRule {
     pub night_mode: Option<bool>,
     pub road_style: Option<String>,
     pub app_mode: Option<String>,
+    /// 由 <apply_if> 注入的条件表达式。
+    /// None 表示普通规则；Some(...) 表示只有表达式评估为真时这条规则才生效。
+    pub apply_if_cond: Option<ApplyIfExpr>,
 }
 
 /// 规则匹配上下文：昼夜 / 道路风格 / 出行方式
@@ -77,9 +81,27 @@ impl RenderStyle {
                     let mut merged = stack.last().cloned().unwrap_or_default();
                     for (k, v) in &attrs { merged.insert(k.clone(), v.clone()); }
                     let is_empty = matches!(&ev, Event::Empty(_));
-                    // <apply>/<apply_if> 给父 case 追加属性，不另起栈帧
-                    if matches!(tag.as_str(), "apply" | "apply_if") {
+                    // <apply> 无条件追加属性到父 case
+                    // <apply_if> 若含条件 → 生成带 apply_if_cond 的影子规则；否则等同 <apply>
+                    if tag == "apply" {
                         if let Some(parent) = stack.last_mut() {
+                            for (k, v) in attrs { parent.insert(k, v); }
+                        }
+                        continue;
+                    }
+                    if tag == "apply_if" {
+                        let cond = ApplyIfExpr::from_night_attrs(&attrs)
+                            .or_else(|| ApplyIfExpr::from_attrs(&attrs));
+                        if let (Some(cond), Some(parent)) = (cond, stack.last()) {
+                            // 影子规则：基于父 case 当前属性 + apply_if 属性
+                            let mut shadow_attrs = parent.clone();
+                            for (k, v) in &attrs { shadow_attrs.insert(k.clone(), v.clone()); }
+                            // 仅当父 case 已确定 section（即已进入 line/polygon/text/point）时才生成
+                            if let Some(kind) = section {
+                                push_rule_with_cond(&mut rules, kind, &shadow_attrs, &constants, Some(cond));
+                            }
+                        } else if let Some(parent) = stack.last_mut() {
+                            // 无有效条件 → 退化为普通 apply
                             for (k, v) in attrs { parent.insert(k, v); }
                         }
                         continue;
@@ -194,6 +216,7 @@ impl RenderStyle {
                         else { continue };
             // 条件明确的规则优先（nightMode=true 优先于不区分昼夜的通用规则）
             if r.night_mode.is_some() || r.road_style.is_some() || r.app_mode.is_some() { score += 3; }
+            if r.apply_if_cond.is_some() { score += 2; }
             let better = if score > best_score {
                 true
             } else if score == best_score {
@@ -218,6 +241,12 @@ impl RenderStyle {
 /// 从合并后的 case 属性生成一条样式规则
 fn push_rule(rules: &mut Vec<StyleRule>, kind: RuleKind, attrs: &HashMap<String, String>,
              constants: &HashMap<String, String>) {
+    push_rule_with_cond(rules, kind, attrs, constants, None);
+}
+
+/// 从合并后的 case 属性生成一条样式规则；可选附带 apply_if 条件
+fn push_rule_with_cond(rules: &mut Vec<StyleRule>, kind: RuleKind, attrs: &HashMap<String, String>,
+                       constants: &HashMap<String, String>, apply_if: Option<ApplyIfExpr>) {
     let (t, v) = match (attrs.get("tag"), attrs.get("value")) {
         (Some(t), Some(v)) if !t.is_empty() => (t, v),
         _ => return,
@@ -240,6 +269,7 @@ fn push_rule(rules: &mut Vec<StyleRule>, kind: RuleKind, attrs: &HashMap<String,
         }),
         road_style: attrs.get("roadStyle").cloned(),
         app_mode: attrs.get("appMode").cloned(),
+        apply_if_cond: apply_if,
     });
 }
 
@@ -253,6 +283,13 @@ fn condition_matches(r: &StyleRule, ctx: &RenderContext) -> bool {
     }
     if let Some(mode) = &r.app_mode {
         if mode != &ctx.app_mode { return false; }
+    }
+    // apply_if 条件（目前只支持能从上下文评估的：NightMode）
+    if let Some(cond) = &r.apply_if_cond {
+        // 空对象标签表：意味着只评估能从上下文推导的条件
+        // 依赖对象 tag 的 Eq/Greater/Less/Has 在 object_tags=None 时一律不匹配
+        let empty_tags: HashMap<String, String> = HashMap::new();
+        if !cond.eval(&empty_tags, ctx.night) { return false; }
     }
     true
 }
@@ -417,5 +454,72 @@ mod tests {
         assert!(motor.color.is_some(), "motorway 颜色应解析成功，实际={:?}", motor.color);
         assert!(st.lookup("highway", "residential", 15).is_some());
         assert!(st.lookup("building", "yes", 15).is_some() || st.lookup("building", "*", 15).is_some());
+    }
+
+    #[test]
+    fn apply_if_night_color_selects_distinct_style() {
+        // OsmAnd 常见写法：基础规则 + apply_if any_night_color=true 生成夜间版本
+        let xml = r##"<renderingStyle name="t">
+          <line>
+            <case tag="highway" value="residential" color="#dddddd">
+              <apply_if any_night_color="true" color="#222222"/>
+            </case>
+          </line>
+        </renderingStyle>"##;
+        let st = RenderStyle::parse(xml).unwrap();
+        // 应有 2 条规则：基础 + 影子
+        let (base, shadow) = {
+            let mut base = None;
+            let mut shadow = None;
+            for r in &st.rules {
+                if r.apply_if_cond.is_some() { shadow = Some(r.clone()); }
+                else { base = Some(r.clone()); }
+            }
+            (base.unwrap(), shadow.expect("apply_if 应生成影子规则"))
+        };
+        assert_eq!(base.color, Some(Color32::from_rgb(0xDD, 0xDD, 0xDD)));
+        assert_eq!(shadow.color, Some(Color32::from_rgb(0x22, 0x22, 0x22)));
+        // 日间：基础规则生效（base 无 apply_if，能命中；shadow 是 NightMode(true)，不命中）
+        let day = st.lookup_with("highway", "residential", 15, &RenderContext::default()).unwrap();
+        assert_eq!(day.color, Some(Color32::from_rgb(0xDD, 0xDD, 0xDD)));
+        // 夜间：shadow 优先
+        let night = st.lookup_with("highway", "residential", 15,
+            &RenderContext { night: true, ..Default::default() }).unwrap();
+        assert_eq!(night.color, Some(Color32::from_rgb(0x22, 0x22, 0x22)));
+    }
+
+    #[test]
+    fn apply_if_tag_condition_generates_shadow_rule() {
+        // 含 tag 条件的 apply_if 生成影子规则；目前无 object_tags 注入，依赖 tag 的条件不命中
+        let xml = r##"<renderingStyle name="t">
+          <line>
+            <case tag="highway" value="residential" color="#dddddd">
+              <apply_if tag="bridge" equals="yes" color="#ff0000"/>
+            </case>
+          </line>
+        </renderingStyle>"##;
+        let st = RenderStyle::parse(xml).unwrap();
+        // 应有 2 条规则：base + shadow
+        let shadow_count = st.rules.iter().filter(|r| r.apply_if_cond.is_some()).count();
+        assert_eq!(shadow_count, 1, "apply_if tag=bridge equals=yes 应生成 1 条影子规则");
+        // 不传 object_tags 时：依赖 tag 的 shadow 不命中，基础规则生效
+        let day = st.lookup_with("highway", "residential", 15, &RenderContext::default()).unwrap();
+        assert_eq!(day.color, Some(Color32::from_rgb(0xDD, 0xDD, 0xDD)));
+    }
+
+    #[test]
+    fn plain_apply_still_overrides_without_shadow() {
+        // 不带条件的 <apply> 仍按旧行为：直接覆盖父 case 属性，不生成影子规则
+        let xml = r##"<renderingStyle name="t">
+          <line>
+            <case tag="highway" value="residential" color="#dddddd">
+              <apply color="#ff0000"/>
+            </case>
+          </line>
+        </renderingStyle>"##;
+        let st = RenderStyle::parse(xml).unwrap();
+        assert_eq!(st.rules.len(), 1, "plain <apply> 不应生成额外影子规则");
+        let r = st.lookup("highway", "residential", 15).unwrap();
+        assert_eq!(r.color, Some(Color32::from_rgb(0xFF, 0, 0)));
     }
 }
