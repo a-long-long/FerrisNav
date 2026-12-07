@@ -296,8 +296,26 @@ image::RgbaImage → PNG 文件
 | GUI 冒烟 | 进程存活 8s，窗口正常渲染 |
 | 远端 | 本轮提交推送至 `origin/main` |
 
-### 仍存差距
+### 7. 瓦片合成、样式条件 / GTFS 暴露与 GPS 自动回退（本轮）
 
-- 图层页已能选择瓦片源并清理缓存，但当前离屏地图帧仍未合成瓦片图层（只画网格/GPS/路线）。
-- `<apply_if>` / GTFS 日历等核心能力已随远端提交合入并由库测试覆盖；Slint UI 尚未暴露对应开关。
-- 实时车辆位置仍依赖用户选择数据源，默认无硬件时不会自动连上。
+- `core/offscreen_map.rs` 新增 `TileFragment`：离屏帧在 OBF/路线/GPS 之前按 `Proj` 投影解码并叠加当前视野
+  5×5 缓存瓦片，夜间统一压暗；UI 线程只读缓存，缺失瓦片交给 4 线程 `Downloader`，`done_count` 变化时
+  200ms 定时器自动重绘。新增合成单测用红色 PNG 验证瓦片真实覆盖到画布中心。
+- `map/style_engine.rs` 让 `RenderContext` 携带 apply_if 开关与 OBF 编码规则还原的对象标签；修正
+  `<apply_if tag="...">` 影子规则误把条件标签覆盖主标签的缺陷，tag/equals/greater/less 条件现在能命中，
+  关闭开关则整体剔除影子规则。离屏 OBF 绘制同步消费 `RenderStyle`/`RenderContext`。
+- Slint 地图设置页新增「条件样式 `<apply_if>`」「GTFS 公交时刻表」「GTFS 数据源」入口：
+  支持 zip/解压目录载入、状态回显；配置文件切到「公交」后 `plan_route()` 走 OBF 公交索引 +
+  `plan_with_gtfs()`，按真实日历/下一班时间估算候车，未配置 GTFS 时回退固定间隔。
+- 启动时自动执行 `auto_locate()`（UDP 10110 → Linux 串口 → Windows 系统定位）；若 6 秒内没有
+  有效 NMEA fix，则自动切换到模拟定位源，不再停在“等待定位”。用户手动选源会取消自动回退。
+
+### 验证
+
+| 项目 | 结果 |
+|---|---|
+| `RUSTC_WRAPPER= python tools/check.py` | PASS（153 passed / 0 failed，0 告警） |
+| `RUSTC_WRAPPER= cargo test --bin ferrisnav` | 2 passed / 0 failed |
+| `RUSTC_WRAPPER= cargo build` | 成功；仅 Cargo 已知 `ferrisnav.pdb` 文件名冲突提示 |
+| GUI 冒烟 | 进程存活 8s（`ALIVE=True`） |
+| 远端 | 本轮提交推送至 `origin/main` |

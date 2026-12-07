@@ -79,6 +79,28 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             std::path::PathBuf::from(d)
         }
     };
+    let tile_source = boot_settings.get(ferrisnav::core::settings::K_TILE, "esri");
+    let tile_custom = boot_settings.get(ferrisnav::core::settings::K_TILE_CUSTOM, "");
+    let mut tile_cache = ferrisnav::map::tiles::TileCache::new();
+    if tile_source == "custom" && !tile_custom.is_empty() {
+        tile_cache.set_custom_source(&tile_custom);
+    }
+    let (style, style_status) = load_render_style(&boot_settings);
+    let (gtfs, gtfs_status) = {
+        let enabled = boot_settings.get_bool(ferrisnav::core::settings::K_GTFS_ENABLED, true);
+        let path = boot_settings.get(ferrisnav::core::settings::K_GTFS_PATH, "");
+        if !enabled || path.is_empty() {
+            (None, if enabled { "GTFS：未设置数据源".to_string() } else { "GTFS：已关闭".to_string() })
+        } else {
+            match load_gtfs(&path) {
+                Ok(g) => {
+                    let label = gtfs_label(&path, Some(&g));
+                    (Some(g), label)
+                }
+                Err(e) => (None, format!("GTFS 加载失败：{}", e)),
+            }
+        }
+    };
     let state = std::rc::Rc::new(std::cell::RefCell::new(AppState {
         settings: boot_settings,
         favorites: ferrisnav::data::favorites::Favorites::load(),
@@ -107,6 +129,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         download_items: Vec::new(),
         download_index_rx: None,
         download_status: "未刷新索引".into(),
+        tile_cache,
+        tile_downloader: ferrisnav::map::tiles::Downloader::new(),
+        tile_done: 0,
+        style,
+        style_status,
+        gtfs,
+        gtfs_status,
+        gps_auto_probe_until: None,
     }));
     {
         let mut st = state.borrow_mut();
@@ -118,7 +148,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
 
     // 初始地图帧 + 业务数据
-    render_map_frame(&window, &[]);
+    render_map_frame(&window, &state, &[]);
     refresh_business_text(&window, &state);
 
     // 按钮回调
@@ -141,7 +171,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let z = w.get_zoom().min(18.0);
             w.set_zoom(z + 1.0);
             let pts = s.borrow().route_points.clone();
-            render_map_frame(&w, &pts);
+            render_map_frame(&w, &s, &pts);
         }
     });
     let w_handle = window.as_weak();
@@ -151,7 +181,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let z = w.get_zoom().max(2.0);
             w.set_zoom(z - 1.0);
             let pts = s.borrow().route_points.clone();
-            render_map_frame(&w, &pts);
+            render_map_frame(&w, &s, &pts);
         }
     });
     let w_handle = window.as_weak();
@@ -227,6 +257,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         st.settings.put_bool(ferrisnav::core::settings::K_HILLSHADE,
                             val == "1" || val == "true");
                     }
+                    ferrisnav::core::settings::K_APPLY_IF |
+                    ferrisnav::core::settings::K_GTFS_ENABLED => {
+                        st.settings.put_bool(key.as_str(), val == "1" || val == "true");
+                    }
                     "voice.enabled" => {
                         st.settings.put_bool("voice.enabled", val == "1" || val == "true");
                     }
@@ -242,8 +276,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
             refresh_business_text(&w, &s);
             w.set_hint(msg.into());
+            if key.as_str() == ferrisnav::core::settings::K_GTFS_ENABLED {
+                sync_gtfs(&w, &s);
+            }
             let pts = s.borrow().route_points.clone();
-            render_map_frame(&w, &pts);
+            render_map_frame(&w, &s, &pts);
         }
     });
     let w_handle = window.as_weak();
@@ -259,7 +296,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             w.set_night(night);
             w.set_hint(if night { "夜间地图" } else { "日间地图" }.into());
             let pts = s.borrow().route_points.clone();
-            render_map_frame(&w, &pts);
+            render_map_frame(&w, &s, &pts);
             refresh_business_text(&w, &s);
         }
     });
@@ -351,7 +388,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         "测量：已落第一个点，再次触发轮盘落第二个点".to_string()
                     };
                     w.set_hint(msg.into());
-                    render_map_frame(&w, &pts);
+                    render_map_frame(&w, &s, &pts);
                 }
                 "locate" => {
                     if !center_on_gps(&w, &s) {
@@ -368,7 +405,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     w.set_night(night);
                     w.set_hint(if night { "夜间地图" } else { "日间地图" }.into());
                     let pts = s.borrow().route_points.clone();
-                    render_map_frame(&w, &pts);
+                    render_map_frame(&w, &s, &pts);
                 }
                 "speak" => {
                     ferrisnav::voice::tts::VoicePlayer::new().say("前方300米右转");
@@ -392,6 +429,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             poll_gps(&w, &s);
             poll_online_search(&w, &s);
             poll_downloads(&w, &s);
+            poll_tiles(&w, &s);
         }
     });
     let w_handle = window.as_weak();
@@ -414,7 +452,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     w.set_view_lat(h.lat as f32);
                     w.set_view_lon(h.lon as f32);
                     let pts = s.borrow().route_points.clone();
-                    render_map_frame(&w, &pts);
+                    render_map_frame(&w, &s, &pts);
                     w.set_hint(format!("定位：{} ({:.5},{:.5})", h.label, h.lat, h.lon).into());
                 }
                 None => w.set_hint("搜索结果序号无效".into()),
@@ -459,8 +497,34 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         if let Some(w) = w_handle.upgrade() {
             let tiles = ferrisnav::map::tiles::clear_tile_cache();
             let terrain = ferrisnav::map::tiles::clear_terrain_cache();
+            {
+                let mut st = s.borrow_mut();
+                st.tile_cache = ferrisnav::map::tiles::TileCache::new();
+                let src = st.settings.get(ferrisnav::core::settings::K_TILE, "esri");
+                let custom = st.settings.get(ferrisnav::core::settings::K_TILE_CUSTOM, "");
+                if src == "custom" && !custom.is_empty() { st.tile_cache.set_custom_source(&custom); }
+                st.tile_downloader.reset();
+                st.tile_done = 0;
+            }
+            let pts = s.borrow().route_points.clone();
+            render_map_frame(&w, &s, &pts);
             w.set_hint(format!("已清理 {} 瓦片 / {} 地形缓存文件", tiles, terrain).into());
-            let _ = &s;
+        }
+    });
+    let w_handle = window.as_weak();
+    let s = state.clone();
+    window.on_gtfs_load(move || {
+        if let Some(w) = w_handle.upgrade() {
+            let path = w.get_gtfs_path().trim().to_string();
+            {
+                let mut st = s.borrow_mut();
+                st.settings.put(ferrisnav::core::settings::K_GTFS_PATH, &path);
+                if !path.is_empty() {
+                    st.settings.put_bool(ferrisnav::core::settings::K_GTFS_ENABLED, true);
+                }
+                st.settings.save();
+            }
+            sync_gtfs(&w, &s);
         }
     });
     let w_handle = window.as_weak();
@@ -477,6 +541,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             start_download(&w, &s, idx as usize);
         }
     });
+
+    // 启动即自动探测定位源；无硬件时 6 秒后由 poll_gps 回退到模拟流
+    start_gps_source(&window, &state, "auto");
 
     window.run()?;
     Ok(())
@@ -521,6 +588,105 @@ struct AppState {
     download_items: Vec<ferrisnav::data::downloader::DownloadItem>,
     download_index_rx: Option<std::sync::mpsc::Receiver<Result<Vec<ferrisnav::data::downloader::DownloadItem>, String>>>,
     download_status: String,
+    tile_cache: ferrisnav::map::tiles::TileCache,
+    tile_downloader: ferrisnav::map::tiles::Downloader,
+    tile_done: usize,
+    style: Option<ferrisnav::map::style_engine::RenderStyle>,
+    style_status: String,
+    gtfs: Option<ferrisnav::route::gtfs::Gtfs>,
+    gtfs_status: String,
+    /// 自动探测中：到时仍无有效 NMEA 定位则回退模拟源
+    gps_auto_probe_until: Option<std::time::Instant>,
+}
+
+impl AppState {
+    fn collect_tiles(&mut self, src: &str, z: u32, cx: i64, cy: i64)
+                     -> Vec<ferrisnav::core::offscreen_map::TileFragment> {
+        use ferrisnav::core::offscreen_map::TileFragment;
+        let n = 1u64 << z;
+        let mut out = Vec::new();
+        for dy in -2i64..=2 {
+            for dx in -2i64..=2 {
+                let x = (cx + dx).rem_euclid(n as i64) as u32;
+                let y = cy + dy;
+                if y < 0 || y >= n as i64 { continue; }
+                let y = y as u32;
+                if let Some(data) = self.tile_cache.get_cached(src, z, x, y) {
+                    out.push(TileFragment { data, z, x, y });
+                } else if let Some((data, pz, px, py)) = self.tile_cache.parent_cached(src, z, x, y) {
+                    out.push(TileFragment { data, z: pz, x: px, y: py });
+                }
+                self.tile_cache.queue(&mut self.tile_downloader, src, z, x, y);
+            }
+        }
+        out
+    }
+}
+
+fn load_render_style(settings: &ferrisnav::core::settings::Settings)
+                     -> (Option<ferrisnav::map::style_engine::RenderStyle>, String) {
+    use ferrisnav::core::settings::K_STYLE;
+    use ferrisnav::map::style_engine::RenderStyle;
+
+    let configured = settings.get(K_STYLE, "");
+    let path = if configured.is_empty() {
+        RenderStyle::builtin_dir().join("default.render.xml")
+    } else {
+        std::path::PathBuf::from(configured)
+    };
+    match RenderStyle::open(&path) {
+        Ok(style) => {
+            let label = format!("样式：{}（{} 条规则）", style.name, style.rules.len());
+            (Some(style), label)
+        }
+        Err(e) => (None, format!("样式加载失败：{}", e)),
+    }
+}
+
+fn load_gtfs(path: &str) -> Result<ferrisnav::route::gtfs::Gtfs, String> {
+    let p = std::path::Path::new(path);
+    if p.is_dir() {
+        ferrisnav::route::gtfs::Gtfs::open_dir(p)
+    } else {
+        ferrisnav::route::gtfs::Gtfs::open_zip(p)
+    }
+}
+
+fn gtfs_label(path: &str, gtfs: Option<&ferrisnav::route::gtfs::Gtfs>) -> String {
+    match gtfs {
+        Some(g) => format!("GTFS：{} · {} · {} 班次", path, g.agency, g.trips.len()),
+        None => format!("GTFS：未设置数据源（{}）", path),
+    }
+}
+
+/// 按当前“启用 + 路径”设置重载 GTFS，并同步状态栏
+fn sync_gtfs(w: &FerrisNavWindow, state: &SharedState) {
+    use ferrisnav::core::settings::{K_GTFS_ENABLED, K_GTFS_PATH};
+
+    let (enabled, path) = {
+        let st = state.borrow();
+        (st.settings.get_bool(K_GTFS_ENABLED, true), st.settings.get(K_GTFS_PATH, ""))
+    };
+    let (gtfs, status) = if !enabled {
+        (None, "GTFS：已关闭（公交规划用固定间隔）".to_string())
+    } else if path.is_empty() {
+        (None, "GTFS：未设置数据源（公交规划用固定间隔）".to_string())
+    } else {
+        match load_gtfs(&path) {
+            Ok(g) => {
+                let label = gtfs_label(&path, Some(&g));
+                (Some(g), label)
+            }
+            Err(e) => (None, format!("GTFS 加载失败：{}", e)),
+        }
+    };
+    {
+        let mut st = state.borrow_mut();
+        st.gtfs = gtfs;
+        st.gtfs_status = status.clone();
+    }
+    refresh_business_text(w, state);
+    w.set_hint(status.into());
 }
 
 fn string_model(lines: Vec<String>) -> slint::ModelRc<slint::SharedString> {
@@ -581,7 +747,7 @@ fn install_gps_reader(w: &FerrisNavWindow, state: &SharedState,
     w.set_gps_text(format!("{} · 等待定位", label).into());
     w.set_hint(format!("定位源：{}", label).into());
     let pts = state.borrow().route_points.clone();
-    render_map_frame(w, &pts);
+    render_map_frame(w, state, &pts);
 }
 
 /// 选择定位源：自动 / 模拟 / TCP / GPX 回放 / 停止 / 跟随开关
@@ -589,10 +755,22 @@ fn start_gps_source(w: &FerrisNavWindow, state: &SharedState, action: &str) {
     use ferrisnav::gps::connection as gps_conn;
     use ferrisnav::gps::track::{start_track_playback, TrackPlayOptions};
 
+    if matches!(action, "simulated" | "tcp" | "track" | "stop") {
+        state.borrow_mut().gps_auto_probe_until = None;
+    }
     match action {
         "auto" => match ferrisnav::gps::serial::auto_locate() {
-            Some(r) => install_gps_reader(w, state, r),
-            None => w.set_hint("自动探测未找到定位源（可试模拟或 TCP）".into()),
+            Some(r) => {
+                install_gps_reader(w, state, r);
+                state.borrow_mut().gps_auto_probe_until =
+                    Some(std::time::Instant::now() + std::time::Duration::from_secs(6));
+                w.set_hint("自动探测定位源中（6 秒无有效定位将回退模拟）".into());
+            }
+            None => {
+                install_gps_reader(w, state, gps_conn::start_simulated());
+                state.borrow_mut().gps_auto_probe_until = None;
+                w.set_hint("未找到 GPS 硬件，已自动使用模拟定位".into());
+            }
         },
         "simulated" => install_gps_reader(w, state, gps_conn::start_simulated()),
         "tcp" => {
@@ -629,7 +807,7 @@ fn start_gps_source(w: &FerrisNavWindow, state: &SharedState, action: &str) {
             w.set_gps_text("定位未连接".into());
             w.set_hint("定位已停止".into());
             let pts = state.borrow().route_points.clone();
-            render_map_frame(w, &pts);
+            render_map_frame(w, state, &pts);
         }
         "follow" => {
             let follow = {
@@ -644,6 +822,11 @@ fn start_gps_source(w: &FerrisNavWindow, state: &SharedState, action: &str) {
         }
         _ => {}
     }
+}
+
+/// 自动探测到期且仍无有效 fix 时，才回退模拟源（有 fix 不抢用户硬件）
+fn gps_fallback_due(deadline: Option<std::time::Instant>, now: std::time::Instant, valid: bool) -> bool {
+    deadline.map(|d| now >= d && !valid).unwrap_or(false)
 }
 
 /// 200ms 定时轮询：非阻塞消费 NMEA 行并刷新 HUD/地图红点
@@ -676,6 +859,20 @@ fn poll_gps(w: &FerrisNavWindow, state: &SharedState) {
     let (label, info) = match snapshot { Some(v) => v, None => return };
     let valid = (info.fix_valid || info.fix_quality > 0)
         && info.latitude.abs() > 0.0001 && info.longitude.abs() > 0.0001;
+    // 自动探测虽然拿到了 UDP/串口/系统定位句柄，但 6 秒内没有有效 NMEA fix
+    // 说明没有真实硬件在线 —— 自动切到模拟流，保证桌面演示不会卡在“等待定位”。
+    let probe_expired = gps_fallback_due(
+        state.borrow().gps_auto_probe_until, std::time::Instant::now(), valid);
+    if probe_expired {
+        state.borrow_mut().gps_auto_probe_until = None;
+        install_gps_reader(w, state, ferrisnav::gps::connection::start_simulated());
+        w.set_hint("未检测到 GPS 硬件，已回退模拟定位".into());
+        return;
+    }
+    if valid {
+        let had_probe = state.borrow().gps_auto_probe_until.is_some();
+        if had_probe { state.borrow_mut().gps_auto_probe_until = None; }
+    }
     if valid {
         w.set_gps_lat(info.latitude as f32);
         w.set_gps_lon(info.longitude as f32);
@@ -694,7 +891,7 @@ fn poll_gps(w: &FerrisNavWindow, state: &SharedState) {
     }
     if changed && valid {
         let pts = state.borrow().route_points.clone();
-        render_map_frame(w, &pts);
+        render_map_frame(w, state, &pts);
     }
 }
 
@@ -711,7 +908,7 @@ fn center_on_gps(w: &FerrisNavWindow, state: &SharedState) -> bool {
             w.set_view_lat(lat as f32);
             w.set_view_lon(lon as f32);
             let pts = state.borrow().route_points.clone();
-            render_map_frame(w, &pts);
+            render_map_frame(w, state, &pts);
             true
         }
         None => false,
@@ -766,6 +963,11 @@ fn refresh_business_text(w: &FerrisNavWindow, state: &SharedState) {
         .collect();
     w.set_download_lines(string_model(download_lines));
     w.set_download_text(s.download_status.clone().into());
+    w.set_capability_text(format!("条件样式 <apply_if>：{} · {}",
+        if s.settings.get_bool(ferrisnav::core::settings::K_APPLY_IF, true) { "开" } else { "关" },
+        s.style_status).into());
+    w.set_gtfs_path(s.settings.get(ferrisnav::core::settings::K_GTFS_PATH, "").into());
+    w.set_gtfs_text(s.gtfs_status.clone().into());
 }
 
 fn select_tile_source(w: &FerrisNavWindow, state: &SharedState, idx: usize) {
@@ -775,6 +977,8 @@ fn select_tile_source(w: &FerrisNavWindow, state: &SharedState, idx: usize) {
                 let mut st = state.borrow_mut();
                 st.settings.put(ferrisnav::core::settings::K_TILE, &src.id);
                 st.settings.save();
+                st.tile_downloader.reset();
+                st.tile_done = 0;
                 st.download_status = format!("瓦片源已切换：{}", src.name);
             }
             refresh_business_text(w, state);
@@ -793,6 +997,9 @@ fn apply_custom_tile(w: &FerrisNavWindow, state: &SharedState) {
             if st.settings.get(ferrisnav::core::settings::K_TILE, "") == "custom" {
                 st.settings.put(ferrisnav::core::settings::K_TILE, "esri");
             }
+            st.tile_cache = ferrisnav::map::tiles::TileCache::new();
+            st.tile_downloader.reset();
+            st.tile_done = 0;
             st.settings.save();
         }
         ("已清除自定义 XYZ，回到 esri".to_string(), true)
@@ -801,6 +1008,9 @@ fn apply_custom_tile(w: &FerrisNavWindow, state: &SharedState) {
             let mut st = state.borrow_mut();
             st.settings.put(ferrisnav::core::settings::K_TILE_CUSTOM, &url);
             st.settings.put(ferrisnav::core::settings::K_TILE, "custom");
+            st.tile_cache.set_custom_source(&url);
+            st.tile_downloader.reset();
+            st.tile_done = 0;
             st.settings.save();
         }
         ("自定义 XYZ 已保存".to_string(), true)
@@ -906,16 +1116,26 @@ fn poll_downloads(w: &FerrisNavWindow, state: &SharedState) {
 }
 
 /// 用真实离屏渲染管线生成一帧地图，喂给 Slint Image
-/// 渲染输入：当前视野中心 + 缩放 + GPS 中心红点 + 路线/轨迹折线 + 昼夜
-fn render_map_frame(window: &FerrisNavWindow, route_points: &[(f64, f64)]) {
+/// 渲染输入：当前视野中心 + 缩放 + 缓存瓦片 + GPS 红点 + 路线/轨迹折线 + 昼夜
+fn render_map_frame(window: &FerrisNavWindow, state: &SharedState, route_points: &[(f64, f64)]) {
     let lat = window.get_view_lat() as f64;
     let lon = window.get_view_lon() as f64;
     let zoom = window.get_zoom() as f64;
     let night = window.get_night();
+    let tiles = collect_tiles(state, lat, lon, zoom);
     let gps_point = if window.get_gps_valid() {
         (Some(window.get_gps_lat() as f64), Some(window.get_gps_lon() as f64))
     } else {
         (Some(lat), Some(lon))
+    };
+    let st = state.borrow();
+    let style = st.style.as_ref();
+    let style_ctx = ferrisnav::map::style_engine::RenderContext {
+        night,
+        road_style: st.settings.get("render.roadStyle", "default"),
+        app_mode: st.settings.get(ferrisnav::core::settings::K_VEHICLE, "car"),
+        apply_if_enabled: st.settings.get_bool(ferrisnav::core::settings::K_APPLY_IF, true),
+        object_tags: None,
     };
     let input = ferrisnav::core::offscreen_map::OffscreenMapInput {
         view_lat: lat,
@@ -928,6 +1148,9 @@ fn render_map_frame(window: &FerrisNavWindow, route_points: &[(f64, f64)]) {
         gps_lat: gps_point.0, // 有效定位优先，否则回退到视野中心
         gps_lon: gps_point.1,
         route_points,
+        tiles: &tiles,
+        style,
+        style_ctx,
         night,
     };
     match ferrisnav::core::offscreen_map::render_to_rgba(&input) {
@@ -938,6 +1161,27 @@ fn render_map_frame(window: &FerrisNavWindow, route_points: &[(f64, f64)]) {
         }
         Err(e) => window.set_hint(format!("地图渲染失败: {}", e).into()),
     }
+}
+
+/// 收集当前视野 5×5 瓦片：只读缓存，缺失的入队后台下载，父瓦片兜底
+fn collect_tiles(state: &SharedState, lat: f64, lon: f64, zoom: f64) -> Vec<ferrisnav::core::offscreen_map::TileFragment> {
+    use ferrisnav::map::tiles::{lat_to_tile_y, lon_to_tile_x};
+
+    let z = zoom.round().max(0.0).min(19.0) as u32;
+    let cx = lon_to_tile_x(lon, z).floor() as i64;
+    let cy = lat_to_tile_y(lat, z).floor() as i64;
+    let src = state.borrow().settings.get(ferrisnav::core::settings::K_TILE, "esri");
+    if src.is_empty() || src == "none" { return Vec::new(); }
+    state.borrow_mut().collect_tiles(&src, z, cx, cy)
+}
+
+/// 瓦片下载完成后自动重绘
+fn poll_tiles(w: &FerrisNavWindow, state: &SharedState) {
+    let done = state.borrow().tile_downloader.done_count();
+    if done == state.borrow().tile_done { return; }
+    state.borrow_mut().tile_done = done;
+    let pts = state.borrow().route_points.clone();
+    render_map_frame(w, state, &pts);
 }
 
 /// 找本地 .obf：FERRISNAV_OBF 环境变量 → obf.dir → mapDir
@@ -1173,6 +1417,58 @@ fn plan_route(w: &FerrisNavWindow, state: &SharedState) {
         }
     };
 
+    // 公交配置：用 OBF 公交索引 + 可选 GTFS 时刻表，而不是 A* 路网
+    if state.borrow().settings.get(ferrisnav::core::settings::K_VEHICLE, "car") == "public_transport" {
+        if let Err(e) = ensure_search_indexes(state) {
+            w.set_hint(format!("公交索引不可用：{}", e).into());
+            w.set_route_text("公交：缺少本地 OBF 公交索引".into());
+            return;
+        }
+        let (plan, used_gtfs) = {
+            let st = state.borrow();
+            let gtfs = if st.settings.get_bool(ferrisnav::core::settings::K_GTFS_ENABLED, true) {
+                st.gtfs.as_ref()
+            } else { None };
+            let used = gtfs.is_some();
+            (st.transit_index.as_ref().and_then(|idx|
+                ferrisnav::route::transit_planner::plan_with_gtfs(idx, from, to, 800.0, gtfs)), used)
+        };
+        match plan {
+            Some(p) => {
+                let pts: Vec<(f64, f64)> = p.legs.iter()
+                    .flat_map(|l| [(l.from_lat, l.from_lon), (l.to_lat, l.to_lon)])
+                    .collect();
+                let detail = p.legs.iter().take(10)
+                    .map(|l| format!("{}：{}→{} {:.0}分", l.route, l.from_stop, l.to_stop, l.time_sec / 60.0))
+                    .collect::<Vec<_>>().join("\n");
+                let text = format!("公交：{} → {}\n步行 {:.0}m / {:.0}m · {:.0} 分钟 · {}\n{}",
+                    from_label, dest_name, p.walk_from_m, p.walk_to_m, p.total_time_sec / 60.0,
+                    if used_gtfs { "GTFS 时刻表" } else { "固定间隔" }, detail);
+                {
+                    let mut st = state.borrow_mut();
+                    st.route_points = pts.clone();
+                    if let Some(i) = idx { st.selected_favorite = Some(i); }
+                }
+                w.set_route_text(text.into());
+                w.set_hint(format!("公交已规划（{}，{} 段）",
+                    if used_gtfs { "GTFS" } else { "固定间隔" }, p.legs.len()).into());
+                refresh_business_text(w, state);
+                render_map_frame(w, state, &pts);
+            }
+            None => {
+                let pts = {
+                    let mut st = state.borrow_mut();
+                    st.route_points.clear();
+                    Vec::new()
+                };
+                w.set_route_text("公交：800m 内未找到可用站点或线路".into());
+                w.set_hint("公交规划失败：请检查站点/线路或缩短起终点距离".into());
+                render_map_frame(w, state, &pts);
+            }
+        }
+        return;
+    }
+
     if state.borrow().graph.is_none() {
         let path = match find_obf_path(&state.borrow().settings) {
             Some(p) => p,
@@ -1216,7 +1512,7 @@ fn plan_route(w: &FerrisNavWindow, state: &SharedState) {
             w.set_route_text(text.into());
             w.set_hint(format!("已规划到 {}（{} 点）", dest_name, pts.len()).into());
             refresh_business_text(w, state);
-            render_map_frame(w, &pts);
+            render_map_frame(w, state, &pts);
         }
         None => {
             let pts = {
@@ -1226,7 +1522,7 @@ fn plan_route(w: &FerrisNavWindow, state: &SharedState) {
             };
             w.set_route_text("路线：本地路网规划失败（起终点不在同一路网）".into());
             w.set_hint("A* 未找到路径，请换一个目的地".into());
-            render_map_frame(w, &pts);
+            render_map_frame(w, state, &pts);
         }
     }
 }
@@ -1264,7 +1560,7 @@ fn load_selected_track(w: &FerrisNavWindow, state: &SharedState, idx: usize) {
     w.set_route_text(format!("轨迹：{}", detail).into());
     w.set_hint(format!("已载入 {}", name).into());
     refresh_business_text(w, state);
-    render_map_frame(w, &pts);
+    render_map_frame(w, state, &pts);
 }
 
 fn add_favorite_at_center(w: &FerrisNavWindow, state: &SharedState, prefix: &str, group: &str) {
@@ -1310,6 +1606,16 @@ fn toggle_setting(st: &mut AppState, key: &str) -> String {
         sk::K_HILLSHADE => {
             let v = !st.settings.get_bool(sk::K_HILLSHADE, false);
             st.settings.put_bool(sk::K_HILLSHADE, v);
+            v.to_string()
+        }
+        sk::K_APPLY_IF => {
+            let v = !st.settings.get_bool(sk::K_APPLY_IF, true);
+            st.settings.put_bool(sk::K_APPLY_IF, v);
+            v.to_string()
+        }
+        sk::K_GTFS_ENABLED => {
+            let v = !st.settings.get_bool(sk::K_GTFS_ENABLED, true);
+            st.settings.put_bool(sk::K_GTFS_ENABLED, v);
             v.to_string()
         }
         "voice.enabled" => {
@@ -1808,5 +2114,16 @@ mod tests {
         assert!((info.latitude - 31.2397).abs() < 0.01);
         assert!((info.longitude - 121.4998).abs() < 0.01);
         assert!(info.speed_kmh > 0.0);
+    }
+
+    #[test]
+    fn gps_auto_probe_falls_back_only_without_fix() {
+        use super::gps_fallback_due;
+
+        let now = Instant::now();
+        assert!(!gps_fallback_due(None, now, false));
+        assert!(!gps_fallback_due(Some(now + Duration::from_secs(1)), now, false));
+        assert!(!gps_fallback_due(Some(now), now, true));
+        assert!(gps_fallback_due(Some(now), now, false));
     }
 }

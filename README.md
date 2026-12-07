@@ -89,6 +89,7 @@ res/routing/        # OsmAnd routing.xml（32 项路线参数参考）
 | nameIndex 后缀词典 | ✅ `map/obf_nameindex.rs`：解析 IndexedStringTable（key/val 走 OBF readInt 大端、父 key 作前缀）+ 后缀 delta 字典（U+E100 公共前缀 / U+E000 转义）+ atom 位集（偶数为词典索引、奇数为数字），还原名称并过滤 `altnamecommon*` 标记、按名称+类型去重；天津地图实测还原 48133 个名称、`probe-address` 搜索「天津」命中天津大道/天津出口加工区等 |
 | 跨分块公交线 | ✅ `map/obf_transport.rs`：解析 `incompleteRoutes` 的 routeRef / missingStops / 字符串表编号，提供 `search_incomplete`；天津单文件地图实测 0 条（符合预期），单元测试覆盖解析 |
 | 移动端入口 | ✅ `src/mobile.rs` C ABI（`mobile/mobile.h`）：`fnav_init/load_obf/plan/tick/state_json/poll_voice/free`，无 GUI、无平台 TTS，播报走文本队列交宿主；`Cargo.toml` 产出 rlib/cdylib/staticlib，`mobile/android-jni.c` 为 Android JNI 桥接示例；本机 `cargo build` 三类库产物均已生成，6 个 FFI 测试通过；目标平台真机未编译（本机无 NDK/iOS SDK） |
+| Slint 桌面补齐 | ✅ `core/offscreen_map.rs` 合成当前视野 5×5 缓存瓦片（父瓦片兜底、后台下载完成自动重绘），不再只有网格/GPS/路线；`ui/main.slint` 地图设置页暴露 `<apply_if>` 条件样式开关、GTFS 启用与 zip/目录数据源载入，`plan_route()` 在公交配置文件下调用 `plan_with_gtfs()` 按真实日历与下一班时间估算候车；启动时自动探测 GPS，无有效 fix 6 秒后回退模拟源；153 个库测试 + 2 个入口测试全绿 |
 
 ## 运行
 

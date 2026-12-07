@@ -33,12 +33,23 @@ pub struct StyleRule {
     pub apply_if_cond: Option<ApplyIfExpr>,
 }
 
-/// 规则匹配上下文：昼夜 / 道路风格 / 出行方式
-#[derive(Clone, Debug, Default)]
+/// 规则匹配上下文：昼夜 / 道路风格 / 出行方式 / apply_if 对象标签
+#[derive(Clone, Debug)]
 pub struct RenderContext {
     pub night: bool,
     pub road_style: String,
     pub app_mode: String,
+    /// 关闭后所有 `<apply_if>` 影子规则都不参与匹配（UI 开关）
+    pub apply_if_enabled: bool,
+    /// OBF 编码规则还原出的对象标签，供 Eq/Greater/Less/Has 条件求值
+    pub object_tags: Option<std::collections::HashMap<String, String>>,
+}
+
+impl Default for RenderContext {
+    fn default() -> Self {
+        Self { night: false, road_style: String::new(), app_mode: String::new(),
+               apply_if_enabled: true, object_tags: None }
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -93,9 +104,15 @@ impl RenderStyle {
                         let cond = ApplyIfExpr::from_night_attrs(&attrs)
                             .or_else(|| ApplyIfExpr::from_attrs(&attrs));
                         if let (Some(cond), Some(parent)) = (cond, stack.last()) {
-                            // 影子规则：基于父 case 当前属性 + apply_if 属性
+                            // 影子规则：主 tag/value 继承父 case；apply_if 的 tag/equals/greater/less
+                            // 只属于条件表达式，不能覆盖规则匹配字段，否则影子规则永远匹配不到。
                             let mut shadow_attrs = parent.clone();
-                            for (k, v) in &attrs { shadow_attrs.insert(k.clone(), v.clone()); }
+                            for (k, v) in &attrs {
+                                if matches!(k.as_str(), "tag" | "equals" | "greater" | "less" | "any_night_color") {
+                                    continue;
+                                }
+                                shadow_attrs.insert(k.clone(), v.clone());
+                            }
                             // 仅当父 case 已确定 section（即已进入 line/polygon/text/point）时才生成
                             if let Some(kind) = section {
                                 push_rule_with_cond(&mut rules, kind, &shadow_attrs, &constants, Some(cond));
@@ -208,6 +225,7 @@ impl RenderStyle {
         let mut best: Option<&StyleRule> = None;
         let mut best_score = -1i32;
         for r in &self.rules {
+            if !ctx.apply_if_enabled && r.apply_if_cond.is_some() { continue; }
             if !condition_matches(r, ctx) { continue; }
             if (zoom as i32) < r.minzoom as i32 || (zoom as f64) > r.maxzoom as f64 + 0.5 { continue; }
             let mut score = if r.tag == tag && r.value == value { 2 }
@@ -284,12 +302,11 @@ fn condition_matches(r: &StyleRule, ctx: &RenderContext) -> bool {
     if let Some(mode) = &r.app_mode {
         if mode != &ctx.app_mode { return false; }
     }
-    // apply_if 条件（目前只支持能从上下文评估的：NightMode）
+    // apply_if 条件：NightMode 从上下文取，对象条件从 OBF 编码规则还原的标签表取
     if let Some(cond) = &r.apply_if_cond {
-        // 空对象标签表：意味着只评估能从上下文推导的条件
-        // 依赖对象 tag 的 Eq/Greater/Less/Has 在 object_tags=None 时一律不匹配
         let empty_tags: HashMap<String, String> = HashMap::new();
-        if !cond.eval(&empty_tags, ctx.night) { return false; }
+        let tags = ctx.object_tags.as_ref().unwrap_or(&empty_tags);
+        if !cond.eval(tags, ctx.night) { return false; }
     }
     true
 }
@@ -505,6 +522,16 @@ mod tests {
         // 不传 object_tags 时：依赖 tag 的 shadow 不命中，基础规则生效
         let day = st.lookup_with("highway", "residential", 15, &RenderContext::default()).unwrap();
         assert_eq!(day.color, Some(Color::from_rgb(0xDD, 0xDD, 0xDD)));
+        // 注入对象标签后：apply_if 影子规则命中
+        let mut tags = HashMap::new();
+        tags.insert("bridge".to_string(), "yes".to_string());
+        let ctx = RenderContext { object_tags: Some(tags.clone()), ..Default::default() };
+        let bridge = st.lookup_with("highway", "residential", 15, &ctx).unwrap();
+        assert_eq!(bridge.color, Some(Color::from_rgb(0xFF, 0, 0)));
+        // UI 关闭条件样式后：影子规则整体剔除，回到基础样式
+        let off = RenderContext { apply_if_enabled: false, object_tags: Some(tags), ..Default::default() };
+        let plain = st.lookup_with("highway", "residential", 15, &off).unwrap();
+        assert_eq!(plain.color, Some(Color::from_rgb(0xDD, 0xDD, 0xDD)));
     }
 
     #[test]

@@ -10,8 +10,21 @@
 // 这是"真地图"而非"截图"——屏幕大小的导出图永远清晰，不依赖窗口是否被遮挡。
 
 use crate::map::obf::{MapObject, ObfFile};
+use crate::map::style_engine::{RenderContext, RenderStyle};
+use crate::map::tiles::{tile_x_to_lon, tile_y_to_lat};
 use crate::model::proj::Proj;
+use image::imageops::{overlay, resize, FilterType};
 use image::{Rgba, RgbaImage};
+use std::collections::HashMap;
+
+/// 一块已缓存的瓦片片段（PNG/JPG 字节 + 原始 z/x/y）
+#[derive(Clone, Debug)]
+pub struct TileFragment {
+    pub data: Vec<u8>,
+    pub z: u32,
+    pub x: u32,
+    pub y: u32,
+}
 
 /// 离屏渲染所需输入
 #[derive(Clone, Debug)]
@@ -26,6 +39,9 @@ pub struct OffscreenMapInput<'a> {
     pub gps_lat: Option<f64>,
     pub gps_lon: Option<f64>,
     pub route_points: &'a [(f64, f64)], // (lat, lon)
+    pub tiles: &'a [TileFragment],     // 已缓存瓦片（UI 线程只读合成）
+    pub style: Option<&'a RenderStyle>,
+    pub style_ctx: RenderContext,      // 昼夜 / 道路风格 / apply_if 开关与对象标签
     pub night: bool,
 }
 
@@ -65,21 +81,19 @@ pub fn render_to_image(input: &OffscreenMapInput) -> Result<RgbaImage, String> {
 
     let proj = Proj::new(input.view_lat, input.view_lon, input.zoom, 0.0, w as f32, h as f32);
 
-    // 2. OBF 对象绘制
-    if !input.obf_objects.is_empty() {
-        // 按 OBF index 拿到 encoding rules
-        if let Some(obf) = input.obf_file {
-            for idx in &obf.map_indexes {
-                // 找匹配的 encoding rule
-                for obj in input.obf_objects {
-                    // types[0] 对应 encoding rule id；我们简化：用 points 描边，area 多边形
-                    if obj.area {
-                        fill_polygon(&mut img, &obj.points, &proj, bg_color(input.night));
-                    } else if !obj.points.is_empty() {
-                        draw_polyline(&mut img, &obj.points, &proj, road_color(input.night));
-                    }
-                }
-                let _ = idx; // placeholder 避免未用
+    // 2a. 瓦片底图（缓存片段按投影缩放叠加）
+    draw_tiles(&mut img, input.tiles, &proj, input.night);
+
+    // 2b. OBF 对象绘制（样式规则可命中 nightMode / roadStyle / appMode / <apply_if>）
+    if let Some(obf) = input.obf_file {
+        let zoom8 = input.zoom.round().max(0.0).min(22.0) as u8;
+        for obj in input.obf_objects {
+            let color = object_style_color(input.style, &input.style_ctx, obf, obj, zoom8)
+                .unwrap_or_else(|| if obj.area { bg_color(input.night) } else { road_color(input.night) });
+            if obj.area {
+                fill_polygon(&mut img, &obj.points, &proj, color);
+            } else if !obj.points.is_empty() {
+                draw_polyline(&mut img, &obj.points, &proj, color);
             }
         }
     }
@@ -102,6 +116,66 @@ pub fn render_to_image(input: &OffscreenMapInput) -> Result<RgbaImage, String> {
     }
 
     Ok(img)
+}
+
+/// 把缓存瓦片投影到当前视野。瓦片字节由 UI 线程从 TileCache 读取，
+/// 这里只做解码/缩放/叠加，绝不触发网络 IO。
+fn draw_tiles(img: &mut RgbaImage, tiles: &[TileFragment], proj: &Proj, night: bool) {
+    for t in tiles {
+        let decoded = match image::load_from_memory(&t.data) {
+            Ok(v) => v.to_rgba8(),
+            Err(_) => continue,
+        };
+        let lon_left = tile_x_to_lon(t.x as f64, t.z);
+        let lon_right = tile_x_to_lon((t.x + 1) as f64, t.z);
+        let lat_top = tile_y_to_lat(t.y as f64, t.z);
+        let lat_bottom = tile_y_to_lat((t.y + 1) as f64, t.z);
+        let tl = proj.from_latlon(lat_top, lon_left);
+        let br = proj.from_latlon(lat_bottom, lon_right);
+        let tw = (br.0 - tl.0).round().max(1.0) as u32;
+        let th = (br.1 - tl.1).round().max(1.0) as u32;
+        if tw > 4096 || th > 4096 { continue; }
+        let mut tile = resize(&decoded, tw, th, FilterType::Triangle);
+        if night { darken(&mut tile); }
+        overlay(img, &tile, tl.0 as i64, tl.1 as i64);
+    }
+}
+
+fn darken(img: &mut RgbaImage) {
+    for px in img.pixels_mut() {
+        px[0] = px[0] * 3 / 5;
+        px[1] = px[1] * 3 / 5;
+        px[2] = px[2] * 3 / 5;
+    }
+}
+
+/// 从 OBF encoding rules 还原对象标签，供 <apply_if> 的 tag 条件求值
+fn object_tags(obf: &ObfFile, obj: &MapObject) -> HashMap<String, String> {
+    let mut tags = HashMap::new();
+    for idx in &obf.map_indexes {
+        for ty in &obj.types {
+            if let Some(rule) = idx.rules.iter().find(|r| r.id == *ty) {
+                if !rule.tag.is_empty() {
+                    tags.entry(rule.tag.clone()).or_insert_with(|| rule.value.clone());
+                }
+            }
+        }
+    }
+    tags
+}
+
+/// 按渲染样式查一个 OBF 对象的颜色；无样式/无匹配规则时返回 None 由调用方兜底
+fn object_style_color(style: Option<&RenderStyle>, ctx: &RenderContext,
+                      obf: &ObfFile, obj: &MapObject, zoom: u8) -> Option<(u8, u8, u8)> {
+    let style = style?;
+    let idx = obf.map_indexes.first()?;
+    let primary = obj.types.first()
+        .and_then(|ty| idx.rules.iter().find(|r| r.id == *ty))?;
+    if primary.tag.is_empty() || primary.value.is_empty() { return None; }
+    let mut ctx = ctx.clone();
+    ctx.object_tags = Some(object_tags(obf, obj));
+    let rule = style.lookup_with(&primary.tag, &primary.value, zoom, &ctx)?;
+    rule.color.or(rule.fill_color).map(|c| (c.r, c.g, c.b))
 }
 
 fn bg_color(night: bool) -> (u8, u8, u8) {
@@ -201,6 +275,9 @@ mod tests {
             gps_lat: Some(31.23),
             gps_lon: Some(121.47),
             route_points: &[(31.23, 121.47), (31.24, 121.48)],
+            tiles: &[],
+            style: None,
+            style_ctx: RenderContext::default(),
             night: false,
         };
         render_to_png(p.to_str().unwrap(), &input).unwrap();
@@ -220,7 +297,8 @@ mod tests {
             width: 64, height: 48,
             obf_file: None, obf_objects: &[],
             gps_lat: Some(31.23), gps_lon: Some(121.47),
-            route_points: &[], night: true,
+            route_points: &[], tiles: &[], style: None,
+            style_ctx: RenderContext::default(), night: true,
         };
         let (w, h, rgba) = render_to_rgba(&input).unwrap();
         assert_eq!((w, h), (64, 48));
@@ -230,13 +308,48 @@ mod tests {
     }
 
     #[test]
+    fn composites_cached_tile_fragment() {
+        use crate::map::tiles::{tile_x_to_lon, tile_y_to_lat};
+        use std::io::Cursor;
+
+        let (z, x, y) = (4u32, 8u32, 8u32);
+        let red = RgbaImage::from_pixel(256, 256, Rgba([255, 0, 0, 255]));
+        let mut png = Vec::new();
+        image::DynamicImage::ImageRgba8(red)
+            .write_to(&mut Cursor::new(&mut png), image::ImageFormat::Png)
+            .unwrap();
+        let input = OffscreenMapInput {
+            view_lat: tile_y_to_lat(y as f64 + 0.5, z),
+            view_lon: tile_x_to_lon(x as f64 + 0.5, z),
+            zoom: z as f64,
+            width: 64,
+            height: 64,
+            obf_file: None,
+            obf_objects: &[],
+            gps_lat: None,
+            gps_lon: None,
+            route_points: &[],
+            tiles: &[TileFragment { data: png, z, x, y }],
+            style: None,
+            style_ctx: RenderContext::default(),
+            night: false,
+        };
+        let (w, h, rgba) = render_to_rgba(&input).unwrap();
+        assert_eq!((w, h), (64, 64));
+        let center = (32 * 64 + 32) * 4;
+        assert!(rgba[center] > 200 && rgba[center + 1] < 50 && rgba[center + 2] < 50,
+                "tile should cover center pixel, got {:?}", &rgba[center..center + 4]);
+    }
+
+    #[test]
     fn rejects_zero_size() {
         let input = OffscreenMapInput {
             view_lat: 31.0, view_lon: 121.0, zoom: 14.0,
             width: 0, height: 256,
             obf_file: None, obf_objects: &[],
             gps_lat: None, gps_lon: None,
-            route_points: &[], night: false,
+            route_points: &[], tiles: &[], style: None,
+            style_ctx: RenderContext::default(), night: false,
         };
         assert!(render_to_png("/tmp/x.png", &input).is_err());
     }
