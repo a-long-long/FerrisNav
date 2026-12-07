@@ -1263,12 +1263,31 @@ impl eframe::App for App {
                 Err(e) => self.hint = format!("地形图导出失败: {}", e),
             }
         }
-        // 导出地图 PNG 路径提交
+        // 导出地图 PNG 路径提交（离屏渲染，不依赖屏幕快照）
         let png_path = self.settings.get("__export_png", "");
         if !png_path.is_empty() {
             self.settings.remove("__export_png");
-            match crate::core::export::export_png(&png_path) {
-                Ok(_) => self.hint = format!("已导出 PNG: {}", png_path),
+            let gps = self.gps.clone();
+            let route_points: Vec<(f64, f64)> = self.route.as_ref()
+                .map(|r| r.points.iter().map(|p| (p.0, p.1)).collect())
+                .unwrap_or_default();
+            let input = crate::core::offscreen_map::OffscreenMapInput {
+                view_lat: self.view_lat,
+                view_lon: self.view_lon,
+                zoom: self.zoom,
+                width: 1024,
+                height: 1024,
+                obf_file: None,
+                obf_objects: &self.obf_loaded,
+                gps_lat: if gps.fix_valid { Some(gps.latitude) } else { None },
+                gps_lon: if gps.fix_valid { Some(gps.longitude) } else { None },
+                route_points: &route_points,
+                night: crate::core::daynight::is_night(
+                    &self.settings.get(settings::K_DAYNIGHT, "auto"),
+                    self.settings.get_int("map.timezone", 8)),
+            };
+            match crate::core::offscreen_map::render_to_png(&png_path, &input) {
+                Ok(_) => self.hint = format!("已导出离屏地图 PNG: {}", png_path),
                 Err(e) => self.hint = format!("导出失败: {}", e),
             }
         }
