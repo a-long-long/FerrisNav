@@ -36,9 +36,9 @@
 | wiki / travel / depth 索引 | `IndexConstants.java` 定义的文件族 | 缺失 | 缺失 | 官方扩展包可安装与读取 | P2 |
 | 区域树 | `OsmAnd-java/src/main/java/net/osmand/map/OsmandRegions.java` | `src/map/region_tree.rs` + `res/regions.ocbf` | 部分 | 下载页按官方区域树搜索、下载、更新 | P1 |
 | MBTiles | `OsmAnd/src/net/osmand/map/TileSourceManager.java` | `src/map/mbtiles.rs` 库层完整，Slint 无入口 | 部分 | PC/Android 可加载官方/自建 MBTiles | P2 |
-| 官方资源集 | `render.xml`、`rendering_types.xml`、`routing.xml`、`poi_types.xml`、字体、SVG、语音包 | `res/` 已有部分资源；`src/data/resources.rs` 可登记/校验，仍缺版本/许可页 | 部分 | 官方资源原样可用，版本可追踪、署名合规 | P1 |
-| 资源管理器 | `OsmAnd/src/net/osmand/plus/resources/ResourceManager.java` | `src/data/resources.rs` 已实现清单/状态机/CRC32 校验/原子安装/卸载/本地扫描；Slint 未接入 | 部分 | 随包 + 下载统一 registry，安装/卸载/更新/校验；核心 7 项单测已过，待接 UI 与随包清单 | P0 |
-| 官方下载器 | `OsmAnd/src/net/osmand/plus/download/DownloadService.java` | `src/data/downloader.rs` 支持索引与断点续传；`resources.rs` 提供校验/原子安装接口但下载线程尚未接入 | 部分 | 官方索引 XML、Range 续传、后台服务、校验和、增量更新 | P1 |
+| 官方资源集 | `render.xml`、`rendering_types.xml`、`routing.xml`、`poi_types.xml`、字体、SVG、语音包 | `res/` 已有资源；`resources.rs` 定义最小随包清单（regions/render/routing/poi/字体/5107 SVG），世界底图仍缺、许可页未做 | 部分 | 官方资源原样可用，版本可追踪、署名合规 | P1 |
+| 资源管理器 | `OsmAnd/src/net/osmand/plus/resources/ResourceManager.java` | `resources.rs` 支持来源区分/CRC32/原子安装/卸载/扫描；`src/main.rs` 已接索引/入队/完成/失败事件与最小随包清单；10 项单测 | 部分 | 随包 + 下载统一 registry，安装/卸载/更新/校验；世界底图随包资源与许可页待补 | P0 |
+| 官方下载器 | `OsmAnd/src/net/osmand/plus/download/DownloadService.java` | `src/data/downloader.rs` 支持索引与断点续传；Done/Failed 事件已接入 `ResourceManager` 校验登记 | 部分 | 官方索引 XML、Range 续传、后台服务、校验和、增量更新（增量更新待做） | P1 |
 
 ## 2. 地图渲染
 
@@ -136,7 +136,7 @@
 ## 首版 P0 清单
 
 1. OBF 全索引读取与官方样本兼容测试（mapIndex/几何基线已建；POI/地址/公交/路由样本待补）
-2. 资源管理器 + 官方下载器 + 最小随包资源（核心清单/状态机已建，UI 与随包清单待接）
+2. 资源管理器 + 官方下载器 + 最小随包资源（清单/状态机/下载事件已接；世界底图随包资源与许可页待补）
 3. ~~OBF 矢量进入 Slint 地图帧~~（已完成：`probe-frame` + Macao 官方样本回归）
 4. 样式全语义 + 注记 + 图标落地
 5. 导航状态机与语音闭环

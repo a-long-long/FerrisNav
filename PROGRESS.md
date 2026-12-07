@@ -374,3 +374,20 @@ image::RgbaImage → PNG 文件
 | `RUSTC_WRAPPER= cargo test --lib data::resources` | 7 passed / 0 failed |
 | `FERRISNAV_OBF=F:/net.osmand.plus/files/Macao_asia.obf RUSTC_WRAPPER= python tools/check.py` | PASS；160 库测试 + OBF 帧回归（visible=22829 / obf_pixels=352221） |
 | 工作区 | 本轮改动未提交 |
+
+### 11. P0 #2 第二步：下载事件接线 + 最小随包清单（本轮）
+
+- `AppState` 持有 `ResourceManager`：索引加载 → `upsert_available_items()`；入队 → `mark_downloading()`；Done → `adopt_installed()`（含 `.zip` 解压后的 `.obf`，校验失败标 `Corrupt`）；Failed → `mark_corrupt()`。
+- `ResourceRecord` 新增 `origin`（bundled/download/local），`ResourceManager` 增加 `bundle_dir`：随包文件从 `res/` 解析路径，卸载只删下载/本地资源，不误删随包文件。
+- 最小随包清单：8 个必需/官方文件（`regions.ocbf`、`default.render.xml`、`rendering_types.xml`、`routing.xml`、`poi_types.xml`、2 个字体、世界底图）+ 2 个资源集合（5107 个 SVG 图标、34 个 UI 图标），启动时登记并在下载页状态栏显示汇总。
+- 世界底图 `res/world/World_basemap.obf` 当前仓库缺失，状态栏会显示“缺失必需 1 项”；许可/署名页仍待做。
+
+#### 验证
+
+| 项目 | 结果 |
+|---|---|
+| `RUSTC_WRAPPER= cargo test --lib data::resources` | 10 passed / 0 failed |
+| `FERRISNAV_OBF=F:/net.osmand.plus/files/Macao_asia.obf RUSTC_WRAPPER= python tools/check.py` | PASS；163 库测试 + OBF 帧回归（visible=22829 / obf_pixels=352221） |
+| `RUSTC_WRAPPER= cargo test --bin ferrisnav` | 4 passed / 0 failed |
+| GUI 冒烟 | 进程存活 13s，无异常输出 |
+| 工作区 | 本轮改动未提交 |

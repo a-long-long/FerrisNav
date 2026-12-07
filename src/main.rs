@@ -106,6 +106,21 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         }
     };
+    let res_root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("res");
+    let mut resources = ferrisnav::data::resources::ResourceManager::load(map_dir.clone())
+        .unwrap_or_else(|_| ferrisnav::data::resources::ResourceManager::new(map_dir.clone()))
+        .with_bundle_dir(res_root.clone());
+    let _ = resources.scan_installed();
+    let resource_status = match resources.register_minimal_bundled(&res_root) {
+        Ok(report) => {
+            let first_missing = report.missing_required.first().cloned().unwrap_or_default();
+            format!("随包资源 {} 项 · 缺失必需 {} 项{}",
+                    report.registered, report.missing_required.len(),
+                    if first_missing.is_empty() { String::new() } else { format!("：{}", first_missing) })
+        }
+        Err(e) => format!("随包资源登记失败：{}", e),
+    };
+
     let state = std::rc::Rc::new(std::cell::RefCell::new(AppState {
         settings: boot_settings,
         favorites: ferrisnav::data::favorites::Favorites::load(),
@@ -132,10 +147,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         search_query: String::new(),
         geo_pending: false,
         route_target: None,
-        download: ferrisnav::data::downloader::DownloadManager::new(map_dir),
+        download: ferrisnav::data::downloader::DownloadManager::new(map_dir.clone()),
         download_items: Vec::new(),
         download_index_rx: None,
         download_status: "未刷新索引".into(),
+        resources,
+        resource_status,
         tile_cache,
         tile_downloader: ferrisnav::map::tiles::Downloader::new(),
         tile_done: 0,
@@ -598,6 +615,8 @@ struct AppState {
     download_items: Vec<ferrisnav::data::downloader::DownloadItem>,
     download_index_rx: Option<std::sync::mpsc::Receiver<Result<Vec<ferrisnav::data::downloader::DownloadItem>, String>>>,
     download_status: String,
+    resources: ferrisnav::data::resources::ResourceManager,
+    resource_status: String,
     tile_cache: ferrisnav::map::tiles::TileCache,
     tile_downloader: ferrisnav::map::tiles::Downloader,
     tile_done: usize,
@@ -972,7 +991,7 @@ fn refresh_business_text(w: &FerrisNavWindow, state: &SharedState) {
         .map(|i| format!("{} · {:.0}MB · {}", i.display_name(), i.size_mb, i.country()))
         .collect();
     w.set_download_lines(string_model(download_lines));
-    w.set_download_text(s.download_status.clone().into());
+    w.set_download_text(format!("{}\n{}", s.resource_status, s.download_status).into());
     w.set_capability_text(format!("条件样式 <apply_if>：{} · {}",
         if s.settings.get_bool(ferrisnav::core::settings::K_APPLY_IF, true) { "开" } else { "关" },
         s.style_status).into());
@@ -1061,8 +1080,14 @@ fn start_download(w: &FerrisNavWindow, state: &SharedState, idx: usize) {
     match item {
         Some(i) => {
             let name = i.name.clone();
-            state.borrow().download.download(i);
-            state.borrow_mut().download_status = format!("已入队：{}", name);
+            {
+                let mut st = state.borrow_mut();
+                if let Err(e) = st.resources.mark_downloading(&name) {
+                    eprintln!("标记资源下载中失败 {}: {}", name, e);
+                }
+                st.download.download(i);
+                st.download_status = format!("已入队：{}", name);
+            }
             refresh_business_text(w, state);
             w.set_hint(format!("开始下载 {}", name).into());
         }
@@ -1090,6 +1115,10 @@ fn poll_downloads(w: &FerrisNavWindow, state: &SharedState) {
                 let dir = state.borrow().download.dir().to_string_lossy().to_string();
                 {
                     let mut st = state.borrow_mut();
+                    st.resources.upsert_available_items(&items);
+                    if let Err(e) = st.resources.save() {
+                        eprintln!("保存资源清单失败: {}", e);
+                    }
                     st.download_items = items;
                     st.download_status = format!("索引已加载 {} 个地图区域 · 目录 {}", count, dir);
                 }
@@ -1114,8 +1143,18 @@ fn poll_downloads(w: &FerrisNavWindow, state: &SharedState) {
                 let pct = if total > 0 { done as f64 * 100.0 / total as f64 } else { 0.0 };
                 format!("下载 {} · {:.0}% ({}/{})", name, pct, done, total)
             }
-            DownloadEvent::Done { name, path } => format!("已安装 {} → {}", name, path.display()),
-            DownloadEvent::Failed { name, error } => format!("下载 {} 失败: {}", name, error),
+            DownloadEvent::Done { name, path } => {
+                let mut st = state.borrow_mut();
+                match st.resources.adopt_installed(&name, &path) {
+                    Ok(()) => format!("已安装并登记 {} → {}", name, path.display()),
+                    Err(e) => format!("{} 已下载但登记失败: {}", name, e),
+                }
+            }
+            DownloadEvent::Failed { name, error } => {
+                let mut st = state.borrow_mut();
+                let _ = st.resources.mark_corrupt(&name);
+                format!("下载 {} 失败: {}", name, error)
+            }
         };
         state.borrow_mut().download_status = status;
         changed = true;

@@ -9,5 +9,8 @@ pub mod resources;
 pub use favorites::{FavoriteEntry, Favorites, Group};
 pub use markers::{MapMarker, MapMarkers};
 pub use parking::{Parking, ParkingSpot};
-pub use resources::{ResourceKind, ResourceManager, ResourceManifest, ResourceRecord, ResourceState};
+pub use resources::{
+    minimal_bundled_files, minimal_bundled_sets, BundledFile, BundledReport, BundledSet,
+    ResourceKind, ResourceManager, ResourceManifest, ResourceOrigin, ResourceRecord, ResourceState,
+};
 pub use gpx::{GpxFile, GpxPoint, GpxStats, TrackRecorder};

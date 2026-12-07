@@ -23,6 +23,8 @@ pub enum ResourceKind {
     Routing,
     Poi,
     Voice,
+    Font,
+    Icon,
     Wiki,
     Travel,
     Depth,
@@ -45,6 +47,8 @@ impl ResourceKind {
             Self::Routing => "routing",
             Self::Poi => "poi",
             Self::Voice => "voice",
+            Self::Font => "font",
+            Self::Icon => "icon",
             Self::Wiki => "wiki",
             Self::Travel => "travel",
             Self::Depth => "depth",
@@ -68,6 +72,8 @@ impl ResourceKind {
             "routing" => Self::Routing,
             "poi" => Self::Poi,
             "voice" => Self::Voice,
+            "font" => Self::Font,
+            "icon" => Self::Icon,
             "wiki" => Self::Wiki,
             "travel" => Self::Travel,
             "depth" => Self::Depth,
@@ -91,8 +97,56 @@ impl ResourceKind {
         if lower.contains("routing") && lower.ends_with(".xml") { return Self::Routing; }
         if lower.contains("poi_types") && lower.ends_with(".xml") { return Self::Poi; }
         if lower.ends_with(".wav") || lower.ends_with(".ogg") { return Self::Voice; }
+        if lower.ends_with(".ttf") || lower.ends_with(".otf") { return Self::Font; }
+        if lower.ends_with(".svg") { return Self::Icon; }
         Self::Other
     }
+}
+
+/// 随包资源清单项：官方资源路径相对 res/ 根目录
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BundledFile {
+    pub path: &'static str,
+    pub kind: ResourceKind,
+    pub required: bool,
+}
+
+/// 随包资源集合：图标等数量大、命名有规律的资源按目录登记
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BundledSet {
+    pub dir: &'static str,
+    pub kind: ResourceKind,
+    pub extensions: &'static [&'static str],
+    pub required_min: usize,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct BundledReport {
+    pub registered: usize,
+    pub missing_required: Vec<String>,
+}
+
+/// 最小随包资源：世界底图 + 基础官方资源；其余区域/扩展包一律 App 内下载。
+/// 注意：World_basemap.obf 是官方世界底图，当前仓库尚未放入 res/world/，
+/// 登记时会作为缺失必需项报出，不静默跳过。
+pub fn minimal_bundled_files() -> &'static [BundledFile] {
+    &[
+        BundledFile { path: "world/World_basemap.obf", kind: ResourceKind::Basemap, required: true },
+        BundledFile { path: "regions.ocbf", kind: ResourceKind::Regions, required: true },
+        BundledFile { path: "styles/net/osmand/render/default.render.xml", kind: ResourceKind::Render, required: true },
+        BundledFile { path: "xml/rendering_types.xml", kind: ResourceKind::Render, required: true },
+        BundledFile { path: "routing/routing.xml", kind: ResourceKind::Routing, required: true },
+        BundledFile { path: "poi/poi_types.xml", kind: ResourceKind::Poi, required: true },
+        BundledFile { path: "fonts/Roboto-Regular.ttf", kind: ResourceKind::Font, required: true },
+        BundledFile { path: "fonts/DroidSansFallback.ttf", kind: ResourceKind::Font, required: true },
+    ]
+}
+
+pub fn minimal_bundled_sets() -> &'static [BundledSet] {
+    &[
+        BundledSet { dir: "icons/ui", kind: ResourceKind::Icon, extensions: &["svg"], required_min: 30 },
+        BundledSet { dir: "icons/svg", kind: ResourceKind::Icon, extensions: &["svg"], required_min: 5000 },
+    ]
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -121,6 +175,19 @@ impl ResourceState {
     }
 }
 
+/// 资源来源：随包资源在 bundle_dir，下载/本地资源在资源根目录
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ResourceOrigin {
+    Bundled,
+    Download,
+    Local,
+}
+
+impl Default for ResourceOrigin {
+    fn default() -> Self { Self::Local }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ResourceRecord {
     /// 官方下载名或资源文件名，作为唯一 ID
@@ -134,8 +201,10 @@ pub struct ResourceRecord {
     pub size: u64,
     /// CRC32（8 位十六进制）；空串表示未知（校验时跳过）
     pub checksum: String,
-    /// 相对资源根目录的路径，便于随包整体搬迁
+    /// 相对来源根目录的路径，便于整体搬迁
     pub file_name: String,
+    #[serde(default)]
+    pub origin: ResourceOrigin,
     pub state: ResourceState,
     /// 官方下载 URL；随包资源为空
     pub source_url: String,
@@ -202,6 +271,7 @@ impl ResourceManifest {
 
 pub struct ResourceManager {
     pub dir: PathBuf,
+    pub bundle_dir: Option<PathBuf>,
     pub manifest_path: PathBuf,
     pub manifest: ResourceManifest,
 }
@@ -209,13 +279,18 @@ pub struct ResourceManager {
 impl ResourceManager {
     pub fn new(dir: PathBuf) -> Self {
         let manifest_path = dir.join(MANIFEST_NAME);
-        Self { dir, manifest_path, manifest: ResourceManifest::new() }
+        Self { dir, bundle_dir: None, manifest_path, manifest: ResourceManifest::new() }
+    }
+
+    pub fn with_bundle_dir(mut self, bundle_dir: PathBuf) -> Self {
+        self.bundle_dir = Some(bundle_dir);
+        self
     }
 
     pub fn load(dir: PathBuf) -> Result<Self, String> {
         let manifest_path = dir.join(MANIFEST_NAME);
         let manifest = ResourceManifest::load(&manifest_path)?;
-        Ok(Self { dir, manifest_path, manifest })
+        Ok(Self { dir, bundle_dir: None, manifest_path, manifest })
     }
 
     pub fn save(&self) -> Result<(), String> { self.manifest.save(&self.manifest_path) }
@@ -223,6 +298,16 @@ impl ResourceManager {
     pub fn get(&self, id: &str) -> Option<&ResourceRecord> { self.manifest.get(id) }
 
     pub fn list(&self) -> &[ResourceRecord] { &self.manifest.entries }
+
+    /// 按资源来源解析实际路径：随包资源在 bundle_dir，其余在资源根目录
+    pub fn record_path(&self, record: &ResourceRecord) -> PathBuf {
+        if record.origin == ResourceOrigin::Bundled {
+            if let Some(root) = &self.bundle_dir {
+                return root.join(&record.file_name);
+            }
+        }
+        self.dir.join(&record.file_name)
+    }
 
     /// 把官方下载索引转换成 Available 记录；官方索引不提供校验和，size 为近似值
     pub fn available_from_download_items(items: &[DownloadItem]) -> Vec<ResourceRecord> {
@@ -234,6 +319,7 @@ impl ResourceManager {
             size: (item.size_mb * 1024.0 * 1024.0).round().max(0.0) as u64,
             checksum: String::new(),
             file_name: item.name.clone(),
+            origin: ResourceOrigin::Download,
             state: ResourceState::Available,
             source_url: item.download_url(),
         }).collect()
@@ -283,6 +369,7 @@ impl ResourceManager {
                 size,
                 checksum,
                 file_name,
+                origin: ResourceOrigin::Local,
                 state: ResourceState::Installed,
                 source_url: String::new(),
             };
@@ -299,9 +386,13 @@ impl ResourceManager {
         Ok(added)
     }
 
-    /// 注册一个随包文件；已存在则刷新校验信息
-    pub fn register_bundled(&mut self, file_name: &str, kind: ResourceKind) -> Result<(), String> {
-        let path = self.dir.join(file_name);
+    fn register_bundled_unsaved(
+        &mut self,
+        source_root: &Path,
+        file_name: &str,
+        kind: ResourceKind,
+    ) -> Result<(), String> {
+        let path = source_root.join(file_name);
         let size = fs::metadata(&path)
             .map_err(|e| format!("随包资源不存在 {}: {}", path.display(), e))?.len();
         let checksum = Self::checksum_file(&path)?;
@@ -313,10 +404,68 @@ impl ResourceManager {
             size,
             checksum,
             file_name: file_name.to_string(),
+            origin: ResourceOrigin::Bundled,
             state: ResourceState::Installed,
             source_url: String::new(),
         });
+        Ok(())
+    }
+
+    /// 注册资源目录下的随包文件；已存在则刷新校验信息
+    pub fn register_bundled(&mut self, file_name: &str, kind: ResourceKind) -> Result<(), String> {
+        let root = self.dir.clone();
+        self.register_bundled_unsaved(&root, file_name, kind)?;
         self.save()
+    }
+
+    /// 注册仓库/安装包中的随包文件，清单里仍记录相对资源根目录的路径
+    pub fn register_bundled_from(
+        &mut self,
+        source_root: &Path,
+        file_name: &str,
+        kind: ResourceKind,
+    ) -> Result<(), String> {
+        self.register_bundled_unsaved(source_root, file_name, kind)?;
+        self.save()
+    }
+
+    /// 按最小随包清单登记官方资源；缺失的必需项显式返回，不静默跳过
+    pub fn register_minimal_bundled(&mut self, source_root: &Path) -> Result<BundledReport, String> {
+        let mut report = BundledReport::default();
+        for item in minimal_bundled_files() {
+            if !source_root.join(item.path).is_file() {
+                if item.required { report.missing_required.push(item.path.to_string()); }
+                continue;
+            }
+            self.register_bundled_unsaved(source_root, item.path, item.kind)?;
+            report.registered += 1;
+        }
+        for set in minimal_bundled_sets() {
+            let dir = source_root.join(set.dir);
+            let mut count = 0usize;
+            if let Ok(rd) = fs::read_dir(&dir) {
+                for entry in rd.flatten() {
+                    let path = entry.path();
+                    if !path.is_file() { continue; }
+                    let ext = path.extension().and_then(|s| s.to_str()).unwrap_or("");
+                    if !set.extensions.iter().any(|e| e.eq_ignore_ascii_case(ext)) { continue; }
+                    let name = match path.file_name().and_then(|s| s.to_str()) {
+                        Some(n) => n,
+                        None => continue,
+                    };
+                    let rel = format!("{}/{}", set.dir, name);
+                    self.register_bundled_unsaved(source_root, &rel, set.kind)?;
+                    count += 1;
+                    report.registered += 1;
+                }
+            }
+            if count < set.required_min {
+                report.missing_required.push(
+                    format!("{} ({} < {})", set.dir, count, set.required_min));
+            }
+        }
+        self.save()?;
+        Ok(report)
     }
 
     pub fn mark_downloading(&mut self, id: &str) -> Result<(), String> {
@@ -366,15 +515,67 @@ impl ResourceManager {
         self.save()
     }
 
+    /// 登记下载器已完成安装的文件（DownloadManager 负责 .part → 最终路径 / zip 解压）。
+    /// .zip 下载项以解压后的 .obf 为登记目标；校验失败标 Corrupt。
+    pub fn adopt_installed(&mut self, id: &str, path: &Path) -> Result<(), String> {
+        let existing = self.manifest.get(id).cloned();
+        let target = if path.is_file() {
+            path.to_path_buf()
+        } else {
+            let file_name = existing.as_ref().map(|r| r.file_name.as_str()).unwrap_or(id);
+            let installed_name = file_name.strip_suffix(".zip").unwrap_or(file_name);
+            self.dir.join(installed_name)
+        };
+        if !target.is_file() {
+            let _ = self.mark_corrupt(id);
+            return Err(format!("已下载文件不存在: {}", target.display()));
+        }
+        let size = fs::metadata(&target).map_err(|e| e.to_string())?.len();
+        let checksum = Self::checksum_file(&target)?;
+        if let Some(rec) = existing.as_ref() {
+            if rec.size > 0 && rec.size != size {
+                let _ = self.mark_corrupt(id);
+                return Err(format!("已下载文件大小不符: 期望 {}，实际 {}", rec.size, size));
+            }
+            if !rec.checksum.is_empty() && !checksum.eq_ignore_ascii_case(&rec.checksum) {
+                let _ = self.mark_corrupt(id);
+                return Err(format!("已下载文件校验和不符: {} / {}", rec.checksum, checksum));
+            }
+        }
+        let file_name = target.strip_prefix(&self.dir)
+            .unwrap_or(&target)
+            .to_string_lossy().replace('\\', "/");
+        let kind = ResourceKind::from_file_name(&file_name);
+        let prior = existing.as_ref();
+        let record = ResourceRecord {
+            id: id.to_string(),
+            kind: if kind == ResourceKind::Other {
+                prior.map(|r| r.kind).unwrap_or(ResourceKind::Map)
+            } else { kind },
+            region: prior.map(|r| r.region.clone()).unwrap_or_default(),
+            version: prior.map(|r| r.version.clone()).unwrap_or_default(),
+            size,
+            checksum,
+            file_name,
+            origin: ResourceOrigin::Download,
+            state: ResourceState::Installed,
+            source_url: prior.map(|r| r.source_url.clone()).unwrap_or_default(),
+        };
+        self.manifest.upsert(record);
+        self.save()
+    }
+
     /// 卸载只删除注册记录指向的文件，状态保留为 Removed 便于审计
     pub fn remove(&mut self, id: &str) -> Result<(), String> {
         let record = self.manifest.get(id)
             .cloned()
             .ok_or_else(|| format!("资源未登记: {}", id))?;
-        let path = record.file_path(&self.dir);
-        if path.is_file() {
-            fs::remove_file(&path)
-                .map_err(|e| format!("删除资源失败 {}: {}", path.display(), e))?;
+        if record.origin != ResourceOrigin::Bundled {
+            let path = self.record_path(&record);
+            if path.is_file() {
+                fs::remove_file(&path)
+                    .map_err(|e| format!("删除资源失败 {}: {}", path.display(), e))?;
+            }
         }
         let removed = ResourceRecord {
             state: ResourceState::Removed,
@@ -493,6 +694,7 @@ mod tests {
             size: bytes.len() as u64,
             checksum: checksum_bytes(bytes),
             file_name: id.to_string(),
+            origin: ResourceOrigin::Local,
             state,
             source_url: String::new(),
         }
@@ -544,6 +746,7 @@ mod tests {
             size: 7,
             checksum,
             file_name: "Test.obf".into(),
+            origin: ResourceOrigin::Download,
             state: ResourceState::Available,
             source_url: "https://example.test/Test.obf".into(),
         });
@@ -576,6 +779,7 @@ mod tests {
             size: 3,
             checksum: "deadbeef".into(),
             file_name: "Bad.obf".into(),
+            origin: ResourceOrigin::Download,
             state: ResourceState::Downloading,
             source_url: String::new(),
         });
@@ -642,5 +846,82 @@ mod tests {
         assert_eq!(records[0].state, ResourceState::Available);
         assert_eq!(records[1].kind, ResourceKind::Hillshade);
         assert!(records[1].source_url.contains("hillshade=yes"));
+    }
+
+    #[test]
+    fn adopt_installed_registers_zip_extracted_obf() {
+        let dir = temp_dir("adopt");
+        fs::write(dir.join("Macao_asia.obf"), b"mapdata").unwrap();
+        let mut mgr = ResourceManager::new(dir.clone());
+        mgr.manifest.upsert(ResourceRecord {
+            id: "Macao_asia.obf.zip".into(),
+            kind: ResourceKind::Map,
+            region: "Macao".into(),
+            version: "2026-12-07".into(),
+            size: 0,
+            checksum: String::new(),
+            file_name: "Macao_asia.obf.zip".into(),
+            origin: ResourceOrigin::Download,
+            state: ResourceState::Downloading,
+            source_url: "https://example.test/Macao_asia.obf.zip".into(),
+        });
+
+        mgr.adopt_installed("Macao_asia.obf.zip", &dir).unwrap();
+        let rec = mgr.get("Macao_asia.obf.zip").unwrap();
+        assert_eq!(rec.state, ResourceState::Installed);
+        assert_eq!(rec.file_name, "Macao_asia.obf");
+        assert_eq!(rec.kind, ResourceKind::Map);
+        assert_eq!(rec.size, 7);
+        assert!(!rec.checksum.is_empty());
+        assert_eq!(rec.region, "Macao");
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn adopt_installed_rejects_size_mismatch() {
+        let dir = temp_dir("adopt-bad");
+        fs::write(dir.join("Test.obf"), b"actual").unwrap();
+        let mut mgr = ResourceManager::new(dir.clone());
+        mgr.manifest.upsert(ResourceRecord {
+            id: "Test.obf".into(),
+            kind: ResourceKind::Map,
+            region: String::new(),
+            version: String::new(),
+            size: 99,
+            checksum: String::new(),
+            file_name: "Test.obf".into(),
+            origin: ResourceOrigin::Download,
+            state: ResourceState::Downloading,
+            source_url: String::new(),
+        });
+
+        let err = mgr.adopt_installed("Test.obf", &dir).unwrap_err();
+        assert!(err.contains("大小不符"), "错误信息: {}", err);
+        assert_eq!(mgr.get("Test.obf").unwrap().state, ResourceState::Corrupt);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn minimal_bundled_manifest_defines_required_resources() {
+        let files = minimal_bundled_files();
+        assert!(files.iter().any(|f| f.path == "world/World_basemap.obf"
+            && f.required && f.kind == ResourceKind::Basemap));
+        assert!(files.iter().any(|f| f.path == "regions.ocbf" && f.required));
+        assert!(files.iter().any(|f| f.path == "styles/net/osmand/render/default.render.xml"));
+        assert!(files.iter().any(|f| f.path == "xml/rendering_types.xml"));
+        assert!(files.iter().any(|f| f.path == "routing/routing.xml"));
+        assert!(files.iter().any(|f| f.path == "poi/poi_types.xml"));
+        assert!(minimal_bundled_sets().iter().any(|s| s.dir == "icons/svg"
+            && s.required_min >= 5000));
+
+        let dir = temp_dir("bundled-missing");
+        let mut mgr = ResourceManager::new(dir.clone());
+        let report = mgr.register_minimal_bundled(&dir).unwrap();
+        assert_eq!(report.registered, 0);
+        assert!(report.missing_required.iter().any(|s| s.starts_with("world/World_basemap.obf")));
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }
