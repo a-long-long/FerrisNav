@@ -133,14 +133,9 @@ pub fn show(
                     menu_section(ui, "主页", |ui| {
                         if ui.button("仪表板").clicked() { action = Action::Dashboard; }
                     });
-                    // 快捷操作（对齐 OsmAnd QuickActionsWidget 轮盘常用项）
+                    // 快捷操作（已迁移到地图中央长按轮盘 quickactions::show_wheel）
                     menu_section(ui, "快捷操作", |ui| {
-                        ui.horizontal_wrapped(|ui| {
-                            if ui.button("导航").clicked() { action = Action::ViaDialog; }
-                            if ui.button("收藏").clicked() { action = Action::FavAddHere; }
-                            if ui.button("测量").clicked() { action = Action::MeasureMode("distance".into()); }
-                            if ui.button("定位").clicked() { action = Action::Simulate; }
-                        });
+                        ui.label(egui::RichText::new("💡 长按地图正中央 0.6 秒弹出轮盘").weak());
                     });
                     // 1. 定位来源
                     menu_section(ui, "定位来源", |ui| {

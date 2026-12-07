@@ -59,6 +59,7 @@ pub struct App {
     menu_open: bool,
     dialog: Option<Dialog>,
     settings_nav: crate::ui::settings::NavState,
+    quickwheel_open: bool,
     menu_state: MenuState,
     show_skyplot: bool,
     navigating: bool,
@@ -179,6 +180,7 @@ impl Default for App {
             menu_open: false,
             dialog: None,
             settings_nav: crate::ui::settings::NavState::default(),
+            quickwheel_open: false,
             menu_state: MenuState { orientation: "北朝上".into() },
             show_skyplot: false,
             navigating: false,
@@ -989,6 +991,7 @@ impl eframe::App for App {
         // OsmAnd 手机版 Back 分层拦截：对话框 → 抽屉 → 搜索 → 右键菜单 → 结果卡 → 退出提示
         if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
             if self.dialog.is_some() { self.dialog = None; }
+            else if self.quickwheel_open { self.quickwheel_open = false; }
             else if self.dashboard_open { self.dashboard_open = false; }
             else if self.menu_open { self.menu_open = false; }
             else if self.search_open { self.search_open = false; }
@@ -1422,13 +1425,26 @@ impl eframe::App for App {
                     .unwrap_or(false);
                 if long_press {
                     if let Some(pos) = resp.interact_pointer_pos() {
-                        let proj = crate::model::proj::Proj::new(self.view_lat, self.view_lon,
-                            self.zoom, 0.0, w as f32, h as f32);
-                        let lat = proj.lat_of(pos.x as f64, pos.y as f64);
-                        let lon = proj.lon_of(pos.x as f64, pos.y as f64);
-                        self.context_menu = Some((pos.x, pos.y, lat, lon));
-                        self.hint = format!("长按选址 {:.5}°N {:.5}°E", lat, lon);
-                        self.long_press_done = true;
+                        // 区分：在地图正中央 100×100 范围长按 → 弹 QuickActions 轮盘；
+                        // 其它位置长按 → 弹选址 context_menu（保持原行为）
+                        let center = screen.center();
+                        let in_center_zone = (pos.x - center.x).abs() < 50.0 && (pos.y - center.y).abs() < 50.0;
+                        let held_600ms = self.press_start
+                            .map(|t| t.elapsed() >= std::time::Duration::from_millis(600))
+                            .unwrap_or(false);
+                        if in_center_zone && held_600ms {
+                            // QuickActions 轮盘
+                            self.quickwheel_open = true;
+                            self.long_press_done = true;
+                        } else {
+                            let proj = crate::model::proj::Proj::new(self.view_lat, self.view_lon,
+                                self.zoom, 0.0, w as f32, h as f32);
+                            let lat = proj.lat_of(pos.x as f64, pos.y as f64);
+                            let lon = proj.lon_of(pos.x as f64, pos.y as f64);
+                            self.context_menu = Some((pos.x, pos.y, lat, lon));
+                            self.hint = format!("长按选址 {:.5}°N {:.5}°E", lat, lon);
+                            self.long_press_done = true;
+                        }
                     }
                 }
                 // 地图点击：测量落点优先，否则拾取起终点
@@ -1540,6 +1556,31 @@ impl eframe::App for App {
             if resp.map(|r| r.response.hovered()).unwrap_or(false)
                 && ctx.input(|i| i.pointer.button_clicked(egui::PointerButton::Secondary)) {
                 self.feature_info = None;
+            }
+        }
+
+        // 1.5 QuickActions 长按轮盘（对齐 OsmAnd QuickActionsWidget）
+        //     触发：在地图正中央 100×100 范围长按 ≥ 600ms
+        if self.quickwheel_open {
+            let items = crate::ui::quickactions::default_items();
+            let r = crate::ui::quickactions::show_wheel(ctx, screen.center(), &items);
+            if let Some(action_id) = r.action_id {
+                // 映射到现有 Action
+                let act = match action_id.as_str() {
+                    "navigate"    => Some(Action::ViaDialog),
+                    "fav"         => Some(Action::FavAddHere),
+                    "measure"     => Some(Action::MeasureMode("distance".into())),
+                    "locate"      => Some(Action::Simulate),
+                    "add_marker"  => Some(Action::AddMarker),
+                    "daynight"    => Some(Action::DayNight(self.settings.get(settings::K_DAYNIGHT, "auto"))),
+                    _             => None,
+                };
+                if let Some(a) = act {
+                    self.handle_action(a);
+                }
+                self.quickwheel_open = false;
+            } else if !r.still_open {
+                self.quickwheel_open = false;
             }
         }
 

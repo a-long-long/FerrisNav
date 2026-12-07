@@ -11,5 +11,6 @@ pub mod icons;
 pub mod theme;
 pub mod panels;
 pub mod settings;
+pub mod quickactions;
 
 pub use app::App;
