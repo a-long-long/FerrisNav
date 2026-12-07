@@ -1,0 +1,64 @@
+# FerrisNav CI：跨平台 Rust 构建 + 测试门禁
+#
+# 矩阵：Linux (bluer 蓝牙依赖) × Windows × macOS
+# 每平台：
+#   1. 安装 Rust toolchain (stable)
+#   2. Linux 额外装 bluetooth 开发库（bluer 需要 libbluetooth.so）
+#   3. 跑 tools/check.py 门禁（cargo check + cargo test 全绿）
+#
+# 触发：push 到 main / PR 到 main
+
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: 1
+
+jobs:
+  build-and-test:
+    name: ${{ matrix.os }} / rust-stable
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os:
+          - ubuntu-22.04
+          - windows-2022
+          - macos-14
+
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+
+      - name: Linux 系统依赖（bluer 需要 libbluetooth-dev）
+        if: matrix.os == 'ubuntu-22.04'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libbluetooth-dev pkg-config libssl-dev
+
+      - name: 安装 Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: stable
+
+      - name: 缓存 Cargo 依赖
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.os }}-cargo
+
+      - name: 跑 cargo check（lib + tests）
+        run: cargo check --lib --tests --message-format short
+
+      - name: 跑 cargo test
+        run: cargo test --lib --no-fail-fast
+
+      - name: 跑门禁脚本 tools/check.py
+        shell: bash
+        run: python tools/check.py --no-warn
+        # --no-warn：跨平台可能有差异告警，先只卡 error + 测试数
