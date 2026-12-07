@@ -151,6 +151,8 @@ pub fn plan_with_gtfs(index: &TransitIndex, from: (f64, f64), to: (f64, f64),
     // 当前时刻（秒，本地时区按 UTC+8 简化；GTFS 表按日重复）
     let now_sec = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
         .unwrap_or_default().as_secs() % 86400;
+    // 当天日期 YYYYMMDD（UTC+8 简化）
+    let today_yyyymmdd = today_yyyymmdd();
     for (n, d) in &starts {
         // 优先 GTFS 实际班次：站点经纬度匹配最近 stop（150m 内），查下一班发车
         let gtfs_wait = gtfs.and_then(|g| {
@@ -159,7 +161,7 @@ pub fn plan_with_gtfs(index: &TransitIndex, from: (f64, f64), to: (f64, f64),
                 .filter(|(_, &(lat, lon))| haversine((p.0, p.1), (lat, lon)) <= 150.0)
                 .min_by(|a, b| haversine((p.0, p.1), *a.1).partial_cmp(&haversine((p.0, p.1), *b.1)).unwrap())
                 .map(|(id, _)| id.as_str())?;
-            g.next_departure(id, now_sec as i32).map(|(w, _, _)| w as f64)
+            g.next_departure_on(id, now_sec as i32, Some(&today_yyyymmdd)).map(|(w, _, _)| w as f64)
         });
         let wait = gtfs_wait.unwrap_or_else(|| headways.get(&n.route).copied().unwrap_or(600.0) * 0.5);
         let cost = d / 1.3 + wait; // 步行 1.3 m/s + 候车
@@ -207,6 +209,33 @@ pub fn plan_with_gtfs(index: &TransitIndex, from: (f64, f64), to: (f64, f64),
 
 fn route_label(r: &TransitRoute) -> String {
     if r.ref_no.is_empty() { r.name.clone() } else { format!("{} {}", r.ref_no, r.name) }
+}
+
+/// 当天日期 YYYYMMDD（UTC+8 简化）
+fn today_yyyymmdd() -> String {
+    use std::time::{SystemTime, UNIX_EPOCH};
+    let secs = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs();
+    // UTC+8
+    let secs8 = secs + 8 * 3600;
+    let days = (secs8 / 86400) as i64;
+    let (y, m, d) = civil_from_days(days);
+    format!("{:04}{:02}{:02}", y, m, d)
+}
+
+/// Unix 日数 → (year, month, day)（Howard Hinnant civil_from_days）
+/// days=0 是 1970-01-01
+fn civil_from_days(days: i64) -> (i32, i32, i32) {
+    let z = days + 719468; // 1970-01-01 → Rata Die 偏移
+    let era = (if z >= 0 { z } else { z - 146096 }) / 146097;
+    let doe = (z - era * 146097) as i64; // [0, 146096]
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365; // [0, 399]
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100); // [0, 365]
+    let mp = (5 * doy + 2) / 153; // [0, 11]
+    let d = (doy - (153 * mp + 2) / 5 + 1) as i32; // [1, 31]
+    let m = (if mp < 10 { mp + 3 } else { mp - 9 }) as i32; // [1, 12]
+    let y = (if m <= 2 { y + 1 } else { y }) as i32;
+    (y, m, d)
 }
 
 #[cfg(test)]
@@ -265,5 +294,22 @@ mod tests {
             ..Default::default()
         });
         assert!(plan(&idx, (0.0, 0.0), (1.0, 1.0), 500.0).is_none());
+    }
+
+    #[test]
+    fn civil_from_days_known_dates() {
+        // 1970-01-01 = days 0
+        assert_eq!(civil_from_days(0), (1970, 1, 1));
+        // 2000-01-01
+        assert_eq!(civil_from_days(10957), (2000, 1, 1));
+        // 2026-12-07
+        assert_eq!(civil_from_days(20794), (2026, 12, 7));
+    }
+
+    #[test]
+    fn today_yyyymmdd_format() {
+        let s = today_yyyymmdd();
+        assert_eq!(s.len(), 8);
+        assert!(s.chars().all(|c| c.is_ascii_digit()));
     }
 }
