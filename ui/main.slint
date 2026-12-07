@@ -1,5 +1,9 @@
-// FerrisNav Slint 主窗口（迁移后）
-// 目标：完整替代 egui 版本。当前：地图离屏渲染 + 四角 HUD + 底部路线卡。
+// FerrisNav Slint 主窗口：对齐 OsmAnd 手机版的全屏地图 + 叠加层形态
+// - 地图：Rust 离屏渲染帧
+// - 四角 HUD：官方 SVG 图标
+// - 左侧抽屉：带滑入动画 + 配置文件切换
+// - Bottom Sheet：三态（折叠/半屏/全屏）
+// - Dashboard：卡片网格
 
 import { Button, VerticalBox } from "std-widgets.slint";
 
@@ -14,13 +18,31 @@ global Icons {
     out property <image> compass: @image-url("../res/icons/ui/ic_action_compass.svg");
     out property <image> layers: @image-url("../res/icons/ui/ic_action_layers.svg");
     out property <image> settings: @image-url("../res/icons/ui/ic_action_settings.svg");
+    out property <image> close: @image-url("../res/icons/ui/ic_action_close.svg");
+    out property <image> favorite: @image-url("../res/icons/ui/ic_action_favorite.svg");
+    out property <image> tracks: @image-url("../res/icons/ui/ic_action_folder_tracks.svg");
+    out property <image> download: @image-url("../res/icons/ui/ic_action_download.svg");
+    out property <image> plan-route: @image-url("../res/icons/ui/ic_action_plan_route.svg");
+    out property <image> dashboard: @image-url("../res/icons/ui/ic_dashboard.svg");
+}
+
+// OsmAnd 色板（日夜）
+global Palette {
+    out property <color> bg-light: #f0f0f0;
+    out property <color> bg-dark: #0d0d0d;
+    out property <color> card-light: #ffffff;
+    out property <color> card-dark: #222526;
+    out property <color> text-light: #1a1a1a;
+    out property <color> text-dark: #e6e6e6;
+    out property <color> accent: #237bff;
+    out property <color> accent-orange: #ff8800;
 }
 
 export component FerrisNavWindow inherits Window {
     width: 480px;
     height: 800px;
     title: "FerrisNav";
-    background: #1e2228;
+    background: Palette.bg-dark;
 
     // ---- Rust 注入的状态 ----
     in property <image> map-frame;
@@ -29,6 +51,13 @@ export component FerrisNavWindow inherits Window {
     in-out property <float> zoom: 14;
     in-out property <string> hint: "";
     in-out property <bool> night: true;
+    in-out property <string> vehicle: "car";
+
+    // ---- UI 状态 ----
+    in-out property <bool> drawer-open: false;
+    in-out property <bool> dashboard-open: false;
+    in-out property <int> sheet-state: 1; // 0=折叠 1=半屏 2=全屏
+    in-out property <string> search-text: "";
 
     // ---- 回调（Rust 侧实现）----
     callback locate-pressed();
@@ -37,6 +66,15 @@ export component FerrisNavWindow inherits Window {
     callback zoom-out-pressed();
     callback menu-pressed();
     callback daynight-pressed();
+    callback vehicle-changed(string);
+    callback dashboard-pressed();
+
+    // 计算属性
+    out property <color> card-fill: root.night ? Palette.card-dark : Palette.card-light;
+    out property <color> text-fill: root.night ? Palette.text-dark : Palette.text-light;
+    out property <color> hud-fill: root.night ? #2a2f38 : #ffffff;
+    out property <color> hud-icon: root.night ? #e8eaed : #666666;
+    out property <length> sheet-height: root.sheet-state == 0 ? 56px : (root.sheet-state == 1 ? 360px : 736px);
 
     // ---- 地图区域（最底层）----
     Image {
@@ -49,97 +87,83 @@ export component FerrisNavWindow inherits Window {
     Rectangle {
         y: 8px;
         height: 48px;
-        background: #2a2f38;
+        background: root.hud-fill;
         border-radius: 12px;
         x: 12px;
         width: root.width - 24px;
         Image {
             source: Icons.search; width: 22px; height: 22px;
-            x: 14px; y: 13px; colorize: #9aa3af;
+            x: 14px; y: 13px; colorize: root.hud-icon;
         }
         Text {
-            text: "搜索目的地…";
-            color: #9aa3af;
+            text: root.search-text == "" ? "搜索目的地…" : root.search-text;
+            color: root.search-text == "" ? #9aa3af : root.text-fill;
             vertical-alignment: center;
             horizontal-alignment: left;
             x: 44px;
+            width: root.width - 90px;
+        }
+        TouchArea {
+            clicked => { root.search-text = "搜索…"; }
         }
     }
 
     // ---- 左上：菜单按钮 ----
     Rectangle {
-        y: 68px;
-        x: 12px;
-        width: 44px;
-        height: 44px;
-        background: #2a2f38;
-        border-radius: 22px;
-        TouchArea {
-            clicked => { root.menu-pressed(); }
-        }
-        Image { source: Icons.menu; width: 26px; height: 26px; x: 9px; y: 9px; colorize: #e8eaed; }
+        y: 68px; x: 12px; width: 44px; height: 44px;
+        background: root.hud-fill; border-radius: 22px;
+        TouchArea { clicked => { root.drawer-open = !root.drawer-open; root.menu-pressed(); } }
+        Image { source: Icons.menu; width: 26px; height: 26px; x: 9px; y: 9px; colorize: root.hud-icon; }
     }
 
     // ---- 左上：昼夜切换 ----
     Rectangle {
-        y: 68px;
-        x: 64px;
-        width: 44px;
-        height: 44px;
-        background: #2a2f38;
-        border-radius: 22px;
-        TouchArea {
-            clicked => { root.daynight-pressed(); }
-        }
+        y: 68px; x: 64px; width: 44px; height: 44px;
+        background: root.hud-fill; border-radius: 22px;
+        TouchArea { clicked => { root.daynight-pressed(); } }
         Text {
             text: root.night ? "☾" : "☀";
-            color: #e8eaed; font-size: 20px;
+            color: root.hud-icon; font-size: 20px;
             vertical-alignment: center; horizontal-alignment: center;
         }
     }
 
     // ---- 右上：定位按钮 ----
     Rectangle {
-        y: 68px;
-        x: root.width - 56px;
-        width: 44px;
-        height: 44px;
-        background: #2a2f38;
-        border-radius: 22px;
-        TouchArea {
-            clicked => { root.locate-pressed(); }
-        }
-        Image { source: Icons.locate; width: 26px; height: 26px; x: 9px; y: 9px; colorize: #e8eaed; }
+        y: 68px; x: root.width - 56px; width: 44px; height: 44px;
+        background: root.hud-fill; border-radius: 22px;
+        TouchArea { clicked => { root.locate-pressed(); } }
+        Image { source: Icons.locate; width: 26px; height: 26px; x: 9px; y: 9px; colorize: root.hud-icon; }
     }
 
     // ---- 左下：路线按钮 ----
     Rectangle {
-        y: root.height - 140px;
-        x: 12px;
-        width: 56px;
-        height: 56px;
-        background: #4c8bf5;
-        border-radius: 28px;
-        TouchArea {
-            clicked => { root.nav-pressed(); }
-        }
+        y: root.height - 140px; x: 12px; width: 56px; height: 56px;
+        background: Palette.accent; border-radius: 28px;
+        TouchArea { clicked => { root.nav-pressed(); } }
         Image { source: Icons.navigate; width: 32px; height: 32px; x: 12px; y: 12px; colorize: white; }
+    }
+
+    // ---- 左下：Dashboard 按钮 ----
+    Rectangle {
+        y: root.height - 200px; x: 12px; width: 44px; height: 44px;
+        background: root.hud-fill; border-radius: 22px;
+        TouchArea { clicked => { root.dashboard-open = true; root.dashboard-pressed(); } }
+        Image { source: Icons.dashboard; width: 24px; height: 24px; x: 10px; y: 10px; colorize: root.hud-icon; }
     }
 
     // ---- 右下：放大/缩小 ----
     VerticalBox {
-        y: root.height - 180px;
-        x: root.width - 64px;
-        spacing: 8px;
+        y: root.height - 180px; x: root.width - 64px; spacing: 8px;
         Rectangle {
-            width: 44px; height: 44px; background: #2a2f38; border-radius: 22px;
+            width: 44px; height: 44px; background: root.hud-fill; border-radius: 22px;
             TouchArea { clicked => { root.zoom-in-pressed(); } }
-            Image { source: Icons.zoom-in; width: 26px; height: 26px; x: 9px; y: 9px; colorize: #e8eaed; }
+            Image { source: Icons.zoom-in; width: 26px; height: 26px; x: 9px; y: 9px; colorize: root.hud-icon; }
         }
         Rectangle {
-            width: 44px; height: 44px; background: #2a2f38; border-radius: 22px;
+            width: 44px; height: 44px; background: root.hud-fill; border-radius: 22px;
             TouchArea { clicked => { root.zoom-out-pressed(); } }
-            Image { source: Icons.zoom-out; width: 26px; height: 26px; x: 9px; y: 9px; colorize: #e8eaed; }
+            Image { source: Icons.zoom-out; width: 26px; height: 26px; x: 9px; y: 9px; colorize: root.hud-icon; }
         }
     }
 
@@ -147,7 +171,7 @@ export component FerrisNavWindow inherits Window {
     Rectangle {
         height: 32px;
         background: #00000088;
-        y: root.height - 128px;
+        y: root.height - root.sheet-height - 40px;
         x: 12px;
         width: root.width - 24px;
         border-radius: 8px;
@@ -160,24 +184,167 @@ export component FerrisNavWindow inherits Window {
         }
     }
 
-    // ---- 底部路线卡 ----
+    // ---- Bottom Sheet 三态面板 ----
     Rectangle {
-        height: 96px;
-        background: #2a2f38;
+        y: root.height - root.sheet-height;
+        width: root.width;
+        height: root.sheet-height;
+        background: root.card-fill;
         border-top-left-radius: 20px;
         border-top-right-radius: 20px;
-        y: root.height - 96px;
-        Image {
-            source: Icons.navigate; width: 28px; height: 28px;
-            x: (root.width - 28px) / 2 - 70px; y: 14px; colorize: #ffffff;
+
+        // 把手：点击循环三态
+        Rectangle {
+            y: 6px; x: (root.width - 60px) / 2;
+            width: 60px; height: 5px;
+            background: #8c8c8c;
+            border-radius: 3px;
+            TouchArea { clicked => { root.sheet-state = Math.mod(root.sheet-state + 1, 3); } }
         }
         Text {
-            text: "准备导航";
-            color: #ffffff;
-            font-size: 18px;
-            vertical-alignment: center;
-            horizontal-alignment: center;
-            x: 34px;
+            y: 16px; x: 16px;
+            text: root.sheet-state == 0 ? "展开" : (root.sheet-state == 1 ? "全屏" : "收起");
+            color: root.text-fill; font-size: 13px;
+            TouchArea { clicked => { root.sheet-state = Math.mod(root.sheet-state + 1, 3); } }
+        }
+        Image {
+            source: Icons.close; width: 18px; height: 18px;
+            x: root.width - 28px; y: 18px; colorize: root.text-fill;
+            TouchArea { clicked => { root.sheet-state = 0; } }
+        }
+        Text {
+            text: "路线 · 搜索结果";
+            color: root.text-fill; font-size: 16px; font-weight: 600;
+            x: 16px; y: 42px;
+        }
+        Text {
+            text: root.sheet-state == 0 ? "" :
+                  "暂无结果\n\n按左下角导航按钮规划路线，或在顶部搜索地点。";
+            color: root.text-fill; font-size: 13px;
+            x: 16px; y: 70px;
+            wrap: TextWrap.word-wrap;
+        }
+
+        animate height { duration: 220ms; easing: ease-out; }
+        animate y { duration: 220ms; easing: ease-out; }
+    }
+
+    // ---- 左侧抽屉（滑入动画）----
+    Rectangle {
+        x: root.drawer-open ? 0px : -300px;
+        y: 0;
+        width: 300px;
+        height: root.height;
+        background: root.card-fill;
+        // 阴影近似：右侧深色边
+        Rectangle {
+            x: parent.width - 2px; width: 2px; height: parent.height;
+            background: #00000044;
+        }
+
+        // 头部：配置文件切换
+        Rectangle {
+            y: 0; width: parent.width; height: 56px;
+            background: root.night ? #2a2f38 : #f0f0f0;
+            Text {
+                x: 16px; y: 16px; text: "FerrisNav";
+                color: root.text-fill; font-size: 18px; font-weight: 700;
+            }
+            Image {
+                source: Icons.close; width: 20px; height: 20px;
+                x: parent.width - 30px; y: 18px; colorize: root.text-fill;
+                TouchArea { clicked => { root.drawer-open = false; } }
+            }
+        }
+        Text {
+            x: 16px; y: 66px; text: "配置文件";
+            color: #9aa3af; font-size: 12px;
+        }
+        HorizontalLayout {
+            y: 86px; x: 12px; width: parent.width - 24px; height: 36px;
+            spacing: 4px;
+            for profile in ["汽车", "自行车", "步行", "公交"] : Rectangle {
+                background: profile == (root.vehicle == "car" ? "汽车" :
+                           root.vehicle == "bicycle" ? "自行车" :
+                           root.vehicle == "pedestrian" ? "步行" : "公交") ? Palette.accent : #3a3f48;
+                border-radius: 8px;
+                Text {
+                    text: profile; color: white; font-size: 12px;
+                    vertical-alignment: center; horizontal-alignment: center;
+                }
+                TouchArea {
+                    clicked => {
+                        root.vehicle = profile == "汽车" ? "car" :
+                                       profile == "自行车" ? "bicycle" :
+                                       profile == "pedestrian" ? "pedestrian" : "public_transport";
+                        root.vehicle-changed(root.vehicle);
+                    }
+                }
+            }
+        }
+
+        // 菜单项
+        VerticalLayout {
+            y: 136px; x: 0; width: parent.width; spacing: 2px;
+            for item in [
+                { name: "仪表板", icon: Icons.dashboard },
+                { name: "搜索", icon: Icons.search },
+                { name: "导航", icon: Icons.navigate },
+                { name: "收藏", icon: Icons.favorite },
+                { name: "轨迹", icon: Icons.tracks },
+                { name: "离线地图", icon: Icons.download },
+                { name: "地图样式", icon: Icons.layers },
+                { name: "设置", icon: Icons.settings },
+            ] : Rectangle {
+                height: 48px;
+                Image { source: item.icon; width: 22px; height: 22px; x: 16px; y: 13px; colorize: root.hud-icon; }
+                Text { x: 50px; y: 14px; text: item.name; color: root.text-fill; font-size: 14px; }
+                TouchArea {
+                    clicked => {
+                        root.drawer-open = false;
+                        if (item.name == "仪表板") { root.dashboard-open = true; }
+                    }
+                }
+            }
+        }
+
+        animate x { duration: 200ms; easing: ease-out; }
+    }
+
+    // ---- Dashboard 卡片网格（覆盖层）----
+    Rectangle {
+        visible: root.dashboard-open;
+        x: 0; y: 0; width: root.width; height: root.height;
+        background: root.night ? #111417 : #f5f5f5;
+
+        Rectangle {
+            y: 12px; x: 12px; width: parent.width - 24px; height: 48px;
+            Text { x: 16px; y: 12px; text: "仪表板"; color: root.text-fill; font-size: 20px; font-weight: 700; }
+            Image {
+                source: Icons.close; width: 22px; height: 22px;
+                x: parent.width - 34px; y: 14px; colorize: root.text-fill;
+                TouchArea { clicked => { root.dashboard-open = false; } }
+            }
+        }
+
+        GridLayout {
+            y: 72px; x: 12px; width: parent.width - 24px;
+            spacing: 10px;
+            for card in ["导航", "收藏", "轨迹", "离线地图", "地图样式", "设置", "测量", "搜索"] : Rectangle {
+                height: 88px;
+                background: root.card-fill;
+                border-radius: 12px;
+                Text {
+                    text: card; color: root.text-fill; font-size: 15px; font-weight: 600;
+                    horizontal-alignment: center; vertical-alignment: center;
+                }
+                TouchArea {
+                    clicked => {
+                        root.dashboard-open = false;
+                        if (card == "导航") { root.nav-pressed(); }
+                    }
+                }
+            }
         }
     }
 }

@@ -117,6 +117,24 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     });
 
+    let w_handle = window.as_weak();
+    window.on_vehicle_changed(move |vehicle| {
+        if let Some(w) = w_handle.upgrade() {
+            let name = match vehicle.as_str() {
+                "car" => "汽车", "bicycle" => "自行车", "pedestrian" => "步行",
+                "public_transport" => "公交", "truck" => "卡车", "boat" => "船",
+                _ => "汽车",
+            };
+            w.set_hint(format!("配置文件: {}", name).into());
+        }
+    });
+    let w_handle = window.as_weak();
+    window.on_dashboard_pressed(move || {
+        if let Some(w) = w_handle.upgrade() {
+            w.set_hint("仪表板 · 卡片流".into());
+        }
+    });
+
     window.run()?;
     Ok(())
 }
