@@ -129,6 +129,8 @@ export component FerrisNavWindow inherits Window {
     callback export-png();
     callback reverse-geocode();
     callback quick-search(string);
+    callback language-cycle();
+    in-out property <string> language-label: "语言：中文（简体）";
     callback gtfs-load();
     callback download-refresh();
     callback download-start(int);
@@ -932,8 +934,18 @@ export component FerrisNavWindow inherits Window {
                         }
                         TouchArea { clicked => { root.export-png(); } }
                     }
+                    // P2 #14：语言切换（zh-CN / en-US）
+                    Rectangle {
+                        y: 480px; width: parent.width; height: 32px;
+                        background: #4a6fa5; border-radius: 8px;
+                        Text {
+                            text: root.language-label; color: white; font-size: 11px;
+                            vertical-alignment: center; horizontal-alignment: center;
+                        }
+                        TouchArea { clicked => { root.language-cycle(); } }
+                    }
                     Text {
-                        y: 476px; width: 100%; text: root.layer-text;
+                        y: 520px; width: 100%; text: root.layer-text;
                         color: root.text-fill; font-size: 11px; wrap: TextWrap.word-wrap;
                     }
                 }

@@ -5,6 +5,7 @@ pub mod color;
 pub mod daynight;
 pub mod export;
 pub mod grid;
+pub mod i18n;
 pub mod magnetic;
 pub mod offscreen_map;
 pub mod settings;

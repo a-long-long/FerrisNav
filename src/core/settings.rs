@@ -171,6 +171,8 @@ pub const K_GPS_PROBE_SECONDS: &str = "gps.probeSeconds"; // P2 #7：自动探�
 pub const K_ONLINE_ENGINE: &str = "routing.onlineEngine";
 pub const K_GH_KEY: &str = "routing.graphhopperKey";
 pub const K_ORS_KEY: &str = "routing.orsKey";
+// P2 #14 语言（zh-CN / en-US）
+pub const K_LANGUAGE: &str = "ui.language";
 pub const K_CONTOURS: &str = "map.contours";
 pub const K_HILL_STRENGTH: &str = "map.hillStrength";
 pub const K_HILL_Z: &str = "map.hillZ";

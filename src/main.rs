@@ -748,6 +748,29 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             run_search(&w, &s);
         }
     });
+
+    // P2 #14：语言切换（zh-CN ↔ en-US）
+    let w_handle = window.as_weak();
+    let s = state.clone();
+    window.on_language_cycle(move || {
+        if let Some(w) = w_handle.upgrade() {
+            use ferrisnav::core::i18n::{self, LANG_ZH_CN, LANG_EN_US};
+            let current = i18n::current_language(&s.borrow().settings);
+            let next = if current == LANG_ZH_CN { LANG_EN_US } else { LANG_ZH_CN };
+            // 写回 settings
+            s.borrow_mut().settings.put(
+                ferrisnav::core::settings::K_LANGUAGE, next);
+            s.borrow_mut().settings.save();
+            // 更新 UI 标签
+            let label = if next == LANG_ZH_CN {
+                "语言：中文（简体）"
+            } else {
+                "Language: English (US)"
+            };
+            w.set_language_label(label.into());
+            w.set_hint(format!("已切换语言: {}", next).into());
+        }
+    });
     let w_handle = window.as_weak();
     let s = state.clone();
     window.on_gtfs_load(move || {
@@ -805,6 +828,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             region_back(&w, &s);
         }
     });
+
+    // P2 #14：启动时按 settings 设置语言标签
+    {
+        use ferrisnav::core::i18n::{self, LANG_ZH_CN};
+        let lang = i18n::current_language(&state.borrow().settings);
+        let label = if lang == LANG_ZH_CN { "语言：中文（简体）" } else { "Language: English (US)" };
+        window.set_language_label(label.into());
+    }
 
     // 启动即自动探测定位源；无硬件时 6 秒后由 poll_gps 回退到模拟流
     start_gps_source(&window, &state, "auto");
