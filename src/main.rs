@@ -399,7 +399,33 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     window.on_quick_action(move |action| {
         if let Some(w) = w_handle.upgrade() {
             match action.as_str() {
-                "open" => {}
+                "open" => {
+                    // P2 #13：长按打开轮盘时，同时查找视野中心附近的要素卡
+                    let lat = w.get_view_lat() as f64;
+                    let lon = w.get_view_lon() as f64;
+                    let zoom = w.get_zoom() as f64;
+                    // 先确保当前 zoom 的对象已加载
+                    let key = ensure_map_objects(&s, zoom);
+                    let st = s.borrow();
+                    if let Some(key) = key {
+                        if let Some(all_objects) = st.map_objects.get(&key) {
+                            use ferrisnav::map::feature_card::find_nearest;
+                            let visible = visible_map_objects(all_objects, lat, lon, zoom, 480, 800);
+                            // max_dist 随 zoom 缩放：zoom 14 ≈ 200m，zoom 10 ≈ 2000m
+                            let max_dist_m = (200.0 * 2f64.powf(14.0 - zoom)).max(50.0).min(5000.0);
+                            if let Some(card) = find_nearest(&visible, lat, lon, max_dist_m) {
+                                w.set_hint(format!("📍 {} · {} · {:.0}m",
+                                    card.title, card.subtitle, card.distance_m).into());
+                            } else {
+                                w.set_hint(format!("长按位置 {:.5},{:.5}（附近无要素）", lat, lon).into());
+                            }
+                        } else {
+                            w.set_hint(format!("长按位置 {:.5},{:.5}（未加载 OBF）", lat, lon).into());
+                        }
+                    } else {
+                        w.set_hint(format!("长按位置 {:.5},{:.5}（未加载 OBF）", lat, lon).into());
+                    }
+                }
                 "navigate" => plan_route(&w, &s),
                 "favorite" => {
                     add_favorite_at_center(&w, &s, "当前位置",

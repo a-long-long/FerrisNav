@@ -16,6 +16,7 @@ pub mod geocoder;
 pub mod layers;
 pub mod perspective;
 pub mod depth;
+pub mod feature_card;
 pub mod region_tree;
 pub mod style_engine;
 pub mod svg_icons;
