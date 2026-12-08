@@ -92,15 +92,24 @@ pub fn render_to_image(input: &OffscreenMapInput) -> Result<RgbaImage, String> {
                 .unwrap_or_else(|| if obj.area { bg_color(input.night) } else { road_color(input.night) });
             if obj.area {
                 fill_polygon(&mut img, &obj.points, &proj, color);
+                // P0 #1: 多边形边缘描边 halo，增强可读
+                outline_polygon_aa(&mut img, &obj.points, &proj, (255, 255, 255), 1.0);
             } else if !obj.points.is_empty() {
-                draw_polyline(&mut img, &obj.points, &proj, color);
+                // P0 #1: 粗线 + 深色 casing 描边
+                let casing_color = if input.night {
+                    Some((60, 60, 60))
+                } else {
+                    Some((180, 180, 180))
+                };
+                draw_polyline_styled(&mut img, &obj.points, &proj, color, 2.0, casing_color, 1.0);
             }
         }
     }
 
-    // 3. 路线绿线
+    // 3. 路线绿线（粗线 + 深色 casing）
     if !input.route_points.is_empty() && input.route_points.len() >= 2 {
-        draw_polyline(&mut img, input.route_points, &proj, (50, 200, 80));
+        draw_polyline_styled(&mut img, input.route_points, &proj,
+                             (50, 200, 80), 4.0, Some((30, 100, 40)), 2.0);
     }
 
     // 4. GPS 当前位置红点（半径 6px）
@@ -257,6 +266,112 @@ fn draw_dot(img: &mut RgbaImage, cx: i32, cy: i32, r: i32, color: (u8, u8, u8)) 
     }
 }
 
+// ============================================================
+// P0 #1: 线宽 + 描边（casing/halo）+ 抗锯齿
+// ============================================================
+
+/// 带宽度的线 + 可选外壳描边（casing）
+///
+/// 用法：先画一个更宽的深色 casing（halo），再在上面画窄的 road color。
+/// 这就是 OsmAnd/Google Maps 让道路在复杂背景下依然清晰的秘诀。
+pub fn draw_polyline_styled(
+    img: &mut RgbaImage,
+    points: &[(f64, f64)],
+    proj: &Proj,
+    color: (u8, u8, u8),
+    width_px: f32,
+    casing_color: Option<(u8, u8, u8)>,
+    casing_extra_px: f32,
+) {
+    // 1. 先画外壳描边（如果有）
+    if let Some(cc) = casing_color {
+        let casing_w = width_px + casing_extra_px * 2.0;
+        for pair in points.windows(2) {
+            let a = proj.from_latlon(pair[0].0, pair[0].1);
+            let b = proj.from_latlon(pair[1].0, pair[1].1);
+            draw_thick_line_aa(img, a.0, a.1, b.0, b.1, casing_w, cc);
+        }
+    }
+    // 2. 再画主色线
+    for pair in points.windows(2) {
+        let a = proj.from_latlon(pair[0].0, pair[0].1);
+        let b = proj.from_latlon(pair[1].0, pair[1].1);
+        draw_thick_line_aa(img, a.0, a.1, b.0, b.1, width_px, color);
+    }
+}
+
+/// 抗锯齿粗线（distance-field 方法）
+///
+/// 对每个像素，算它到线段的距离 d；如果 d < width/2，混合 alpha。
+/// alpha = clamp(1 - (d - (width/2 - 0.5)) / 1.0, 0..1)
+/// 即：边缘 1 像素宽的过渡区，alpha 从 0→1，产生平滑抗锯齿。
+pub fn draw_thick_line_aa(
+    img: &mut RgbaImage,
+    x0: f32, y0: f32,
+    x1: f32, y1: f32,
+    width_px: f32,
+    color: (u8, u8, u8),
+) {
+    let hw = width_px / 2.0;
+    // 包围盒
+    let bbox = |v: f32| v.round() as i32;
+    let min_x = bbox(x0.min(x1) - hw - 1.0).max(0);
+    let max_x = bbox(x0.max(x1) + hw + 1.0).min(img.width() as i32 - 1);
+    let min_y = bbox(y0.min(y1) - hw - 1.0).max(0);
+    let max_y = bbox(y0.max(y1) + hw + 1.0).min(img.height() as i32 - 1);
+
+    let dx = x1 - x0;
+    let dy = y1 - y0;
+    let len_sq = dx * dx + dy * dy;
+    if len_sq < 1e-6 { return; } // 退化
+
+    for py in min_y..=max_y {
+        for px in min_x..=max_x {
+            // 像素中心
+            let cx = px as f32 + 0.5;
+            let cy = py as f32 + 0.5;
+            // 最近线段距离（含投影）
+            let t = ((cx - x0) * dx + (cy - y0) * dy) / len_sq;
+            let tc = t.clamp(0.0, 1.0);
+            let proj_x = x0 + tc * dx;
+            let proj_y = y0 + tc * dy;
+            let d = ((cx - proj_x).powi(2) + (cy - proj_y).powi(2)).sqrt();
+
+            // alpha = 1 当 d < hw - 0.5；0 当 d > hw + 0.5；中间线性过渡
+            let alpha = (hw - d + 0.5).clamp(0.0, 1.0);
+            if alpha <= 0.003 { continue; }
+
+            let existing = img.get_pixel(px as u32, py as u32);
+            let inv = 1.0 - alpha;
+            let r = (color.0 as f32 * alpha + existing[0] as f32 * inv) as u8;
+            let g = (color.1 as f32 * alpha + existing[1] as f32 * inv) as u8;
+            let b = (color.2 as f32 * alpha + existing[2] as f32 * inv) as u8;
+            img.put_pixel(px as u32, py as u32, Rgba([r, g, b, 255]));
+        }
+    }
+}
+
+/// 多边形边缘抗锯齿描边（casing 效果）
+///
+/// 对 polygon 的每条边加粗 1px，形成一圈 halo，突出水域/绿地边界。
+pub fn outline_polygon_aa(
+    img: &mut RgbaImage,
+    points: &[(f64, f64)],
+    proj: &Proj,
+    outline_color: (u8, u8, u8),
+    width_px: f32,
+) {
+    if points.len() < 2 { return; }
+    // 闭合
+    let mut pts: Vec<(f64, f64)> = points.to_vec();
+    pts.push(points[0]);
+    for pair in pts.windows(2) {
+        let a = proj.from_latlon(pair[0].0, pair[0].1);
+        let b = proj.from_latlon(pair[1].0, pair[1].1);
+        draw_thick_line_aa(img, a.0, a.1, b.0, b.1, width_px, outline_color);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -369,5 +484,55 @@ mod tests {
             }
         }
         assert!(has_red, "polygon should fill at least one red pixel");
+    }
+
+    // ============================================================
+    // P0 #1 测试
+    // ============================================================
+
+    #[test]
+    fn thick_line_produces_wider_than_1px() {
+        let mut img = RgbaImage::new(50, 50);
+        // 填灰色背景
+        for px in img.pixels_mut() { *px = Rgba([128, 128, 128, 255]); }
+        // 画一条 5px 宽红色线
+        draw_thick_line_aa(&mut img, 5.0, 25.0, 45.0, 25.0, 5.0, (255, 0, 0));
+        // 数 y 方向多少像素被染红（应该 > 3，证明不是 1px 细）
+        let mut red_rows = 0;
+        for y in 20..30 {
+            let px = img.get_pixel(25, y);
+            if px[0] > 200 && px[1] < 100 { red_rows += 1; }
+        }
+        assert!(red_rows >= 3, "thick line should span >= 3 rows, got {}", red_rows);
+    }
+
+    #[test]
+    fn thick_line_has_antialiased_edge() {
+        let mut img = RgbaImage::new(50, 50);
+        for px in img.pixels_mut() { *px = Rgba([128, 128, 128, 255]); }
+        draw_thick_line_aa(&mut img, 5.0, 25.0, 45.0, 25.0, 3.0, (255, 0, 0));
+        // 边缘像素应该是混合色（既不是纯红也不是纯灰）
+        let edge = img.get_pixel(25, 23); // y=23 是上边缘
+        let is_mixed = edge[0] < 255 && edge[0] > 100 && edge[1] < 128;
+        assert!(is_mixed, "edge pixel should be anti-aliased, got {:?}", edge);
+    }
+
+    #[test]
+    fn polyline_styled_draws_casing_underlay() {
+        let mut img = RgbaImage::new(50, 50);
+        for px in img.pixels_mut() { *px = Rgba([200, 200, 200, 255]); }
+        let proj = Proj::new(31.0, 121.0, 14.0, 0.0, 50.0, 50.0);
+        let pts = &[(31.0, 121.0), (31.001, 121.001)];
+        // 红线 + 深色 casing
+        draw_polyline_styled(&mut img, pts, &proj, (255, 0, 0), 2.0, Some((60, 60, 60)), 2.0);
+        // 应该有深色像素（casing）
+        let mut has_dark = false;
+        for y in 0..50 {
+            for x in 0..50 {
+                let px = img.get_pixel(x, y);
+                if px[0] < 100 && px[1] < 100 && px[2] < 100 { has_dark = true; }
+            }
+        }
+        assert!(has_dark, "casing underlay should be visible");
     }
 }
