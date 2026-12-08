@@ -671,6 +671,25 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             export_current_map(&w, &s);
         }
     });
+
+    // P2 #8：反查当前位置地址（Photon reverse）
+    let w_handle = window.as_weak();
+    let s = state.clone();
+    window.on_reverse_geocode(move || {
+        if let Some(w) = w_handle.upgrade() {
+            let (lat, lon) = if w.get_gps_valid() {
+                (w.get_gps_lat() as f64, w.get_gps_lon() as f64)
+            } else {
+                (w.get_view_lat() as f64, w.get_view_lon() as f64)
+            };
+            {
+                let mut st = s.borrow_mut();
+                st.geo_pending = true;
+                st.geocoder.reverse(lat, lon);
+            }
+            w.set_hint(format!("反查地址中: {:.5},{:.5}", lat, lon).into());
+        }
+    });
     let w_handle = window.as_weak();
     let s = state.clone();
     window.on_gtfs_load(move || {
@@ -2258,8 +2277,31 @@ fn poll_online_search(w: &FerrisNavWindow, state: &SharedState) {
         st.geocoder.poll()
     };
     let res = match res { Some(r) => r, None => return };
+    // P2 #8：反向编码结果 → 直接显示到 hint + 搜索页
+    if res.reverse {
+        state.borrow_mut().geo_pending = false;
+        if res.places.is_empty() {
+            let msg = res.error.unwrap_or_else(|| "附近无地址数据".into());
+            w.set_hint(format!("反查结果: {}", msg).into());
+        } else {
+            let p = &res.places[0];
+            let label = if p.description.is_empty() {
+                p.name.clone()
+            } else {
+                format!("{} · {}", p.name, p.description)
+            };
+            w.set_hint(format!("📍 {}", label).into());
+            let lines: Vec<String> = res.places.iter().map(|p| {
+                if p.description.is_empty() { p.name.clone() }
+                else { format!("{} · {}", p.name, p.description) }
+            }).collect();
+            w.set_search_lines(string_model(lines));
+            w.set_search_summary(format!("反查 {} 个附近地点", res.places.len()).into());
+        }
+        return;
+    }
     let query = state.borrow().search_query.clone();
-    if res.reverse || res.query != query {
+    if res.query != query {
         state.borrow_mut().geo_pending = false;
         return;
     }

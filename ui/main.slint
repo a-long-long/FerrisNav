@@ -127,6 +127,7 @@ export component FerrisNavWindow inherits Window {
     callback along-search();
     callback layer-toggle(int);
     callback export-png();
+    callback reverse-geocode();
     callback gtfs-load();
     callback download-refresh();
     callback download-start(int);
@@ -791,12 +792,21 @@ export component FerrisNavWindow inherits Window {
                             }
                             TouchArea { clicked => { root.gps-source("stop"); } }
                         }
+                        // P2 #8：反查当前位置地址（Nominatim/Photon）
+                        Rectangle {
+                            height: 36px; background: #2d6a4f; border-radius: 8px;
+                            Text {
+                                text: "反查当前位置地址（在线）"; color: white; font-size: 12px;
+                                vertical-alignment: center; horizontal-alignment: left; x: 12px;
+                            }
+                            TouchArea { clicked => { root.reverse-geocode(); } }
+                        }
                     }
                     Text {
-                        y: 358px; text: "TCP 主机 / 串口设备路径"; color: #9aa3af; font-size: 11px;
+                        y: 398px; text: "TCP 主机 / 串口设备路径"; color: #9aa3af; font-size: 11px;
                     }
                     Rectangle {
-                        y: 378px; x: 0; width: parent.width; height: 34px;
+                        y: 418px; x: 0; width: parent.width; height: 34px;
                         background: root.row-fill; border-radius: 8px;
                         TextInput {
                             x: 10px; y: 7px; width: parent.width - 20px;
@@ -804,10 +814,10 @@ export component FerrisNavWindow inherits Window {
                         }
                     }
                     Text {
-                        y: 420px; text: "TCP/UDP 端口"; color: #9aa3af; font-size: 11px;
+                        y: 438px; text: "TCP/UDP 端口"; color: #9aa3af; font-size: 11px;
                     }
                     Rectangle {
-                        y: 440px; x: 0; width: 140px; height: 34px;
+                        y: 458px; x: 0; width: 140px; height: 34px;
                         background: root.row-fill; border-radius: 8px;
                         TextInput {
                             x: 10px; y: 7px; width: parent.width - 20px;
@@ -815,7 +825,7 @@ export component FerrisNavWindow inherits Window {
                         }
                     }
                     Rectangle {
-                        y: 440px; x: 152px; width: 120px; height: 34px;
+                        y: 458px; x: 152px; width: 120px; height: 34px;
                         background: Palette.accent; border-radius: 8px;
                         Text {
                             text: "连接 TCP"; color: white; font-size: 12px;
@@ -824,7 +834,7 @@ export component FerrisNavWindow inherits Window {
                         TouchArea { clicked => { root.gps-source("tcp"); } }
                     }
                     Text {
-                        y: 490px; width: 100%; text: root.gps-text;
+                        y: 508px; width: 100%; text: root.gps-text;
                         color: root.text-fill; font-size: 11px; wrap: TextWrap.word-wrap;
                     }
                 }
