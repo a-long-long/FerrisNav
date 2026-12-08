@@ -166,6 +166,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         gps_auto_probe_until: None,
         osrm_planner: ferrisnav::route::osrm::OsrmPlanner::new(),
         osrm_pending: None,
+        route_dest: None,
+        last_reroute: None,
     }));
     {
         let mut st = state.borrow_mut();
@@ -636,6 +638,10 @@ struct AppState {
     osrm_planner: ferrisnav::route::osrm::OsrmPlanner,
     /// 等待中的 OSRM 请求上下文：(from, to, from_label, dest_name)
     osrm_pending: Option<((f64, f64), (f64, f64), String, String)>,
+    /// P1 #6 偏航自动重规划：已规划路线的目的地（用于偏航后从当前位置重算）
+    route_dest: Option<((f64, f64), String)>,
+    /// 上次偏航重规划时间，避免 GPS 抖动反复触发
+    last_reroute: Option<std::time::Instant>,
 }
 
 impl AppState {
@@ -928,6 +934,48 @@ fn poll_gps(w: &FerrisNavWindow, state: &SharedState) {
         w.set_gps_valid(false);
         w.set_gps_text(format!("{} · 等待有效定位", label).into());
     }
+    // P1 #6：偏航自动重规划 —— 有路线 + 有目的地 + 有效定位 + 不在重规划冷却期
+    if valid {
+        let should_reroute = {
+            let st = state.borrow();
+            let has_route = !st.route_points.is_empty();
+            let has_dest = st.route_dest.is_some();
+            let cool = st.last_reroute
+                .map(|t| t.elapsed().as_secs() < 30)  // 30 秒冷却
+                .unwrap_or(false);
+            has_route && has_dest && !cool
+        };
+        if should_reroute {
+            // 用 navigator::update 判断偏航；我们需要构造一个 Route 对象来投影
+            // 简化做法：直接计算当前 GPS 点到路线折线的最短距离
+            let off = {
+                let st = state.borrow();
+                let pts = &st.route_points;
+                if pts.len() < 2 { None } else {
+                    let d = ferrisnav::route::navigator::min_dist_polyline(info.latitude, info.longitude, pts);
+                    Some(d)
+                }
+            };
+            if let Some(dist_m) = off {
+                if dist_m > ferrisnav::route::navigator::OFF_ROUTE_M {
+                    // 触发重规划：从当前 GPS 位置 → 已存目的地
+                    let (dest, dest_name) = {
+                        let st = state.borrow();
+                        st.route_dest.clone().unwrap()
+                    };
+                    let from = (info.latitude, info.longitude);
+                    let mut st = state.borrow_mut();
+                    st.last_reroute = Some(std::time::Instant::now());
+                    st.osrm_pending = Some((from, dest, "当前位置".into(), dest_name.clone()));
+                    st.osrm_planner.request(from, dest);
+                    drop(st);
+                    w.set_route_text(format!("偏航 {:.0}m，正在重新规划…", dist_m).into());
+                    w.set_hint(format!("已偏离路线 {:.0}m，自动重规划中", dist_m).into());
+                }
+            }
+        }
+    }
+
     if changed && valid {
         let pts = state.borrow().route_points.clone();
         render_map_frame(w, state, &pts);
@@ -1194,14 +1242,16 @@ fn poll_downloads(w: &FerrisNavWindow, state: &SharedState) {
         match result.route {
             Ok(route) => {
                 let pts: Vec<(f64, f64)> = route.points.iter().copied().collect();
-                let (from_label, dest_name) = pending
-                    .map(|(_, _, fl, dn)| (fl, dn))
-                    .unwrap_or_else(|| ("起点".into(), "终点".into()));
+                let (from_label, dest_name, to_coord) = pending
+                    .map(|(_, to, fl, dn)| (fl, dn, to))
+                    .unwrap_or_else(|| ("起点".into(), "终点".into(), (0.0, 0.0)));
                 let text = format!("路线（在线兜底）：{} → {}\n{:.1} km · {:.0} 分钟 · {}",
                     from_label, dest_name,
                     route.total_distance / 1000.0, route.total_time / 60.0, route.source);
                 let mut st = state.borrow_mut();
                 st.route_points = pts.clone();
+                st.route_dest = Some((to_coord, dest_name.clone()));
+                st.last_reroute = None;
                 st.download_status = format!("OSRM 在线路由完成（{} 点）", pts.len());
                 drop(st);
                 w.set_route_text(text.into());
@@ -1729,6 +1779,9 @@ fn plan_route(w: &FerrisNavWindow, state: &SharedState) {
                 let mut st = state.borrow_mut();
                 st.route_points = pts.clone();
                 if let Some(i) = idx { st.selected_favorite = Some(i); }
+                // P1 #6：记住目的地，偏航后自动重规划
+                st.route_dest = Some((to, dest_name.clone()));
+                st.last_reroute = None;
             }
             w.set_route_text(text.into());
             w.set_hint(format!("已规划到 {}（{} 点）", dest_name, pts.len()).into());

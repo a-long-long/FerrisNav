@@ -235,4 +235,33 @@ mod tests {
         assert!(st.over_speed);
         assert!(st.eta_sec > 0.0 && st.eta_sec < 200.0, "eta={}", st.eta_sec);
     }
+
+    /// P1 #6：点到折线最短距离 —— 偏航重规划的核心判定
+    #[test]
+    fn min_dist_polyline_measures_offroute() {
+        // 一条沿经度方向 0.01° ≈ 1113m 的路线（两段）
+        let pts: Vec<(f64, f64)> = vec![
+            (39.0, 117.0),
+            (39.005, 117.0),
+            (39.01, 117.0),
+        ];
+        // 路线正上方：距离应该很小
+        let on_route = min_dist_polyline(39.005, 117.0, &pts);
+        assert!(on_route < 5.0, "在线上应 < 5m，实际 {}", on_route);
+        // 偏离 0.001° 纬度 ≈ 111m
+        let off_route = min_dist_polyline(39.005, 117.001, &pts);
+        assert!(off_route > OFF_ROUTE_M, "偏航应 > {}m，实际 {}", OFF_ROUTE_M, off_route);
+        assert!(off_route < 200.0, "偏航应 < 200m，实际 {}", off_route);
+    }
+}
+
+/// P1 #6：计算点到折线的最短距离（米），main.rs 用于偏航判定
+pub fn min_dist_polyline(lat: f64, lon: f64, pts: &[(f64, f64)]) -> f64 {
+    let mut best = f64::MAX;
+    for w in pts.windows(2) {
+        let (a, b) = (w[0], w[1]);
+        let d = project(a, b, (lat, lon)).0;
+        if d < best { best = d; }
+    }
+    if best == f64::MAX { 0.0 } else { best }
 }
