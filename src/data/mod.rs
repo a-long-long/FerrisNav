@@ -5,6 +5,7 @@ pub mod gpx;
 pub mod markers;
 pub mod parking;
 pub mod resources;
+pub mod search_history;
 
 pub use favorites::{FavoriteEntry, Favorites, Group};
 pub use markers::{MapMarker, MapMarkers};

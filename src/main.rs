@@ -147,6 +147,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         search_summary: String::new(),
         geocoder: Default::default(),
         search_query: String::new(),
+        search_history: ferrisnav::data::search_history::SearchHistory::load(),
         geo_pending: false,
         route_target: None,
         download: ferrisnav::data::downloader::DownloadManager::new(map_dir.clone()),
@@ -482,6 +483,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let s = state.clone();
     window.on_search_selected(move |idx| {
         if let Some(w) = w_handle.upgrade() {
+            // P2 #9：历史模式下（search_results 为空但 search_lines 含历史行）→ 重新搜索
             let hit = {
                 let st = s.borrow();
                 st.search_results.get(idx as usize).cloned()
@@ -494,7 +496,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     render_map_frame(&w, &s, &pts);
                     w.set_hint(format!("定位：{} ({:.5},{:.5})", h.label, h.lat, h.lon).into());
                 }
-                None => w.set_hint("搜索结果序号无效".into()),
+                None => {
+                    // 历史行：从 search_history 取关键词重新搜索
+                    let kw = s.borrow().search_history.entries()
+                        .get(idx as usize).cloned();
+                    match kw {
+                        Some(q) => {
+                            w.set_search_text(q.into());
+                            run_search(&w, &s);
+                        }
+                        None => w.set_hint("搜索结果序号无效".into()),
+                    }
+                }
             }
         }
     });
@@ -795,6 +808,8 @@ struct AppState {
     search_summary: String,
     geocoder: ferrisnav::map::geocoder::Geocoder,
     search_query: String,
+    /// P2 #9 搜索历史（最多 20 条，JSON 持久化）
+    search_history: ferrisnav::data::search_history::SearchHistory,
     geo_pending: bool,
     route_target: Option<SearchHit>,
     download: ferrisnav::data::downloader::DownloadManager,
@@ -2134,8 +2149,16 @@ fn run_search(w: &FerrisNavWindow, state: &SharedState) {
     w.set_sheet_tab(4);
     w.set_sheet_state(2);
     if query.is_empty() {
-        w.set_search_lines(string_model(Vec::new()));
-        w.set_search_summary("请输入关键词".into());
+        // P2 #9：空 query → 显示搜索历史（点击行重新搜索由 search-selected 处理）
+        let history = state.borrow().search_history.ui_lines();
+        if history.is_empty() {
+            w.set_search_lines(string_model(Vec::new()));
+            w.set_search_summary("尚未搜索".into());
+        } else {
+            let count = history.len();
+            w.set_search_lines(string_model(history));
+            w.set_search_summary(format!("最近 {} 条搜索（点击重新搜索）", count).into());
+        }
         w.set_hint("请输入搜索关键词".into());
         return;
     }
@@ -2241,6 +2264,10 @@ fn run_search(w: &FerrisNavWindow, state: &SharedState) {
         st.search_query = query.clone();
         st.geo_pending = true;
         st.geocoder.search(&query, center.0, center.1);
+    }
+    // P2 #9：记录搜索历史（只要有结果或在线补齐都算一次）
+    if count > 0 || online {
+        state.borrow_mut().search_history.record(&query);
     }
     let summary = if online {
         format!("「{}」→ {} 条 · {} · 在线补齐中{}", query, count, index_info, radius_note)
