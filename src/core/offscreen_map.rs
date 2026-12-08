@@ -55,6 +55,8 @@ pub struct OffscreenMapInput<'a> {
     pub terrain_tiles: &'a [TerrainTileFragment],
     /// P2 #1：视图缩放（决定等高线间隔）
     pub terrain_view_zoom: f64,
+    /// P2 #4：图层开关集合（None = 全部开启）
+    pub layers: Option<&'a crate::map::layers::LayerSet>,
     pub style: Option<&'a RenderStyle>,
     pub style_ctx: RenderContext,      // 昼夜 / 道路风格 / apply_if 开关与对象标签
     pub night: bool,
@@ -96,56 +98,73 @@ pub fn render_to_image(input: &OffscreenMapInput) -> Result<RgbaImage, String> {
 
     let proj = Proj::new(input.view_lat, input.view_lon, input.zoom, 0.0, w as f32, h as f32);
 
+    // P2 #4：图层开关 helper（None = 全部开启）
+    let layer_on = |key: &str| -> bool {
+        input.layers.map(|l| l.enabled(key)).unwrap_or(true)
+    };
+
     // 2a. 瓦片底图（缓存片段按投影缩放叠加）
-    draw_tiles(&mut img, input.tiles, &proj, input.night);
+    if layer_on("tiles") {
+        draw_tiles(&mut img, input.tiles, &proj, input.night);
+    }
 
     // 2a2. P2 #1：地形山体阴影 + 等高线（在瓦片之上、OBF 矢量之下）
-    draw_terrain(&mut img, input.terrain_tiles, &proj, input.terrain_view_zoom, input.night);
+    if layer_on("terrain") {
+        draw_terrain(&mut img, input.terrain_tiles, &proj, input.terrain_view_zoom, input.night);
+    }
 
     // 2b. OBF 对象绘制（样式规则可命中 nightMode / roadStyle / appMode / <apply_if>）
-    if let Some(obf) = input.obf_file {
-        let zoom8 = input.zoom.round().max(0.0).min(22.0) as u8;
-        for obj in input.obf_objects {
-            let color = object_style_color(input.style, &input.style_ctx, obf, obj, zoom8)
-                .unwrap_or_else(|| if obj.area { bg_color(input.night) } else { road_color(input.night) });
-            if obj.area {
-                fill_polygon(&mut img, &obj.points, &proj, color);
-                // P0 #1: 多边形边缘描边 halo，增强可读
-                outline_polygon_aa(&mut img, &obj.points, &proj, (255, 255, 255), 1.0);
-            } else if !obj.points.is_empty() {
-                // P0 #1: 粗线 + 深色 casing 描边
-                let casing_color = if input.night {
-                    Some((60, 60, 60))
-                } else {
-                    Some((180, 180, 180))
-                };
-                draw_polyline_styled(&mut img, &obj.points, &proj, color, 2.0, casing_color, 1.0);
+    if layer_on("vector") {
+        if let Some(obf) = input.obf_file {
+            let zoom8 = input.zoom.round().max(0.0).min(22.0) as u8;
+            for obj in input.obf_objects {
+                let color = object_style_color(input.style, &input.style_ctx, obf, obj, zoom8)
+                    .unwrap_or_else(|| if obj.area { bg_color(input.night) } else { road_color(input.night) });
+                if obj.area {
+                    fill_polygon(&mut img, &obj.points, &proj, color);
+                    // P0 #1: 多边形边缘描边 halo，增强可读
+                    outline_polygon_aa(&mut img, &obj.points, &proj, (255, 255, 255), 1.0);
+                } else if !obj.points.is_empty() {
+                    // P0 #1: 粗线 + 深色 casing 描边
+                    let casing_color = if input.night {
+                        Some((60, 60, 60))
+                    } else {
+                        Some((180, 180, 180))
+                    };
+                    draw_polyline_styled(&mut img, &obj.points, &proj, color, 2.0, casing_color, 1.0);
+                }
             }
         }
     }
 
     // 2c. P0 #2: 路名/POI 文字注记（带避让格）
-    if let Some(obf) = input.obf_file {
-        crate::map::text::draw_labels(
-            &mut img, input.obf_objects, obf, &proj, input.night,
-        );
+    if layer_on("labels") {
+        if let Some(obf) = input.obf_file {
+            crate::map::text::draw_labels(
+                &mut img, input.obf_objects, obf, &proj, input.night,
+            );
+        }
     }
 
     // 2d. P1 #5: 官方 SVG POI 图标落地
-    if let Some(obf) = input.obf_file {
-        draw_poi_icons(&mut img, input.obf_objects, obf, &proj);
+    if layer_on("poi_icons") {
+        if let Some(obf) = input.obf_file {
+            draw_poi_icons(&mut img, input.obf_objects, obf, &proj);
+        }
     }
 
     // 3. 路线绿线（粗线 + 深色 casing）
-    if !input.route_points.is_empty() && input.route_points.len() >= 2 {
+    if layer_on("route") && !input.route_points.is_empty() && input.route_points.len() >= 2 {
         draw_polyline_styled(&mut img, input.route_points, &proj,
                              (50, 200, 80), 4.0, Some((30, 100, 40)), 2.0);
     }
 
     // 4. GPS 当前位置红点（半径 6px）
-    if let (Some(lat), Some(lon)) = (input.gps_lat, input.gps_lon) {
-        let p = proj.from_latlon(lat, lon);
-        draw_dot(&mut img, p.0 as i32, p.1 as i32, 6, (220, 40, 40));
+    if layer_on("gps") {
+        if let (Some(lat), Some(lon)) = (input.gps_lat, input.gps_lon) {
+            let p = proj.from_latlon(lat, lon);
+            draw_dot(&mut img, p.0 as i32, p.1 as i32, 6, (220, 40, 40));
+        }
     }
 
     // 5. 边界裁剪提示边框
@@ -560,6 +579,7 @@ mod tests {
             tiles: &[],
             terrain_tiles: &[],
             terrain_view_zoom: 14.0,
+            layers: None,
             style: None,
             style_ctx: RenderContext::default(),
             night: false,
@@ -581,7 +601,8 @@ mod tests {
             width: 64, height: 48,
             obf_file: None, obf_objects: &[],
             gps_lat: Some(31.23), gps_lon: Some(121.47),
-            route_points: &[], tiles: &[], terrain_tiles: &[], terrain_view_zoom: 14.0, style: None,
+            route_points: &[], tiles: &[], terrain_tiles: &[], terrain_view_zoom: 14.0,
+            layers: None, style: None,
             style_ctx: RenderContext::default(), night: true,
         };
         let (w, h, rgba) = render_to_rgba(&input).unwrap();
@@ -616,6 +637,7 @@ mod tests {
             tiles: &[TileFragment { data: png, z, x, y }],
             terrain_tiles: &[],
             terrain_view_zoom: z as f64,
+            layers: None,
             style: None,
             style_ctx: RenderContext::default(),
             night: false,
@@ -634,7 +656,8 @@ mod tests {
             width: 0, height: 256,
             obf_file: None, obf_objects: &[],
             gps_lat: None, gps_lon: None,
-            route_points: &[], tiles: &[], terrain_tiles: &[], terrain_view_zoom: 14.0, style: None,
+            route_points: &[], tiles: &[], terrain_tiles: &[], terrain_view_zoom: 14.0,
+            layers: None, style: None,
             style_ctx: RenderContext::default(), night: false,
         };
         assert!(render_to_png("/tmp/x.png", &input).is_err());
@@ -726,6 +749,7 @@ mod tests {
             tiles: &[],
             terrain_tiles: &[],
             terrain_view_zoom: 14.0,
+            layers: None,
             style: None,
             style_ctx: RenderContext::default(),
         };
@@ -777,6 +801,7 @@ mod tests {
             tiles: &[],
             terrain_tiles: &[],
             terrain_view_zoom: 14.0,
+            layers: None,
             style: None,
             style_ctx: RenderContext::default(),
         };
@@ -821,6 +846,7 @@ mod tests {
             tiles: &[],
             terrain_tiles: &terrain_tiles,
             terrain_view_zoom: 14.0,
+            layers: None,
             style: None,
             style_ctx: RenderContext::default(),
         };

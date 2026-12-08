@@ -67,6 +67,7 @@ export component FerrisNavWindow inherits Window {
     in-out property <string> search-summary: "";
     in-out property <bool> online-search: true;
     in-out property <[string]> tile-lines: [];
+    in-out property <[string]> layer-lines: [];
     in-out property <[string]> download-lines: [];
     in-out property <string> tile-source: "esri";
     in-out property <string> tile-custom: "";
@@ -124,6 +125,7 @@ export component FerrisNavWindow inherits Window {
     callback mbtiles-load();
     callback mbtiles-clear();
     callback along-search();
+    callback layer-toggle(int);
     callback gtfs-load();
     callback download-refresh();
     callback download-start(int);
@@ -803,11 +805,28 @@ export component FerrisNavWindow inherits Window {
                 if root.settings-page == 6 : Rectangle {
                     y: 78px; x: 12px; width: root.width - 24px; height: 440px;
                     Text {
-                        y: 0; text: "在线瓦片源 · 当前 " + root.tile-source;
+                        y: 0; text: "图层开关（点击切换）";
+                        color: #9aa3af; font-size: 12px;
+                    }
+                    // P2 #4：动态图层列表
+                    VerticalLayout {
+                        y: 20px; width: 100%; spacing: 2px;
+                        for line[i] in root.layer-lines : Rectangle {
+                            height: 26px;
+                            background: root.row-fill; border-radius: 4px;
+                            Text {
+                                x: 8px; text: line; color: root.text-fill; font-size: 11px;
+                                vertical-alignment: center;
+                            }
+                            TouchArea { clicked => { root.layer-toggle(i); } }
+                        }
+                    }
+                    Text {
+                        y: 240px; text: "在线瓦片源 · 当前 " + root.tile-source;
                         color: #9aa3af; font-size: 12px;
                     }
                     VerticalLayout {
-                        y: 28px; width: 100%; spacing: 3px;
+                        y: 268px; width: 100%; spacing: 3px;
                         for line[i] in root.tile-lines : Rectangle {
                             height: 34px;
                             background: root.row-fill; border-radius: 6px;
@@ -819,11 +838,11 @@ export component FerrisNavWindow inherits Window {
                         }
                     }
                     Text {
-                        y: 260px; text: "自定义 XYZ（需含 {z}/{x}/{y}）";
+                        y: 290px; text: "自定义 XYZ（需含 {z}/{x}/{y}）";
                         color: #9aa3af; font-size: 11px;
                     }
                     Rectangle {
-                        y: 280px; width: parent.width - 92px; height: 34px;
+                        y: 310px; width: parent.width - 92px; height: 34px;
                         background: root.row-fill; border-radius: 8px;
                         TextInput {
                             x: 10px; y: 7px; width: parent.width - 20px;
@@ -831,7 +850,7 @@ export component FerrisNavWindow inherits Window {
                         }
                     }
                     Rectangle {
-                        y: 280px; x: parent.width - 86px; width: 80px; height: 34px;
+                        y: 310px; x: parent.width - 86px; width: 80px; height: 34px;
                         background: Palette.accent; border-radius: 8px;
                         Text {
                             text: "应用"; color: white; font-size: 11px;
@@ -840,7 +859,7 @@ export component FerrisNavWindow inherits Window {
                         TouchArea { clicked => { root.tile-custom-set(); } }
                     }
                     Rectangle {
-                        y: 326px; width: parent.width; height: 36px;
+                        y: 356px; width: parent.width; height: 36px;
                         background: #7a3b3b; border-radius: 8px;
                         Text {
                             text: "清理瓦片 / 地形缓存"; color: white; font-size: 12px;
@@ -849,7 +868,7 @@ export component FerrisNavWindow inherits Window {
                         TouchArea { clicked => { root.tile-cache-clear(); } }
                     }
                     Rectangle {
-                        y: 370px; width: (parent.width - 8px) / 2; height: 32px;
+                        y: 400px; width: (parent.width - 8px) / 2; height: 32px;
                         background: #3b5e7a; border-radius: 8px;
                         Text {
                             text: "加载 MBTiles 离线包"; color: white; font-size: 11px;
@@ -858,7 +877,7 @@ export component FerrisNavWindow inherits Window {
                         TouchArea { clicked => { root.mbtiles-load(); } }
                     }
                     Rectangle {
-                        x: (parent.width + 8px) / 2; y: 370px; width: (parent.width - 8px) / 2; height: 32px;
+                        x: (parent.width + 8px) / 2; y: 400px; width: (parent.width - 8px) / 2; height: 32px;
                         background: #5a5a5a; border-radius: 8px;
                         Text {
                             text: "清除 MBTiles"; color: white; font-size: 11px;
@@ -867,7 +886,7 @@ export component FerrisNavWindow inherits Window {
                         TouchArea { clicked => { root.mbtiles-clear(); } }
                     }
                     Text {
-                        y: 410px; width: 100%; text: root.layer-text;
+                        y: 438px; width: 100%; text: root.layer-text;
                         color: root.text-fill; font-size: 11px; wrap: TextWrap.word-wrap;
                     }
                 }

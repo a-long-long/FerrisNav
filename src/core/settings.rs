@@ -36,6 +36,16 @@ impl Settings {
         Self { p, removed: HashSet::new(), file, dirty: false }
     }
 
+    /// 创建内存中的空 Settings（测试用；save() 会尝试写默认路径，测试里别调）
+    pub fn new_in_memory() -> Self {
+        Self {
+            p: HashMap::new(),
+            removed: HashSet::new(),
+            file: PathBuf::from("/tmp/ferrisnav-test-settings.properties"),
+            dirty: false,
+        }
+    }
+
     /// 对齐 Settings.save()：合并写 + 原子替换
     pub fn save(&self) {
         let mut old: HashMap<String, String> = HashMap::new();

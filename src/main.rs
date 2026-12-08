@@ -638,6 +638,30 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             search_along_route(&w, &s);
         }
     });
+
+    // P2 #4：图层开关切换
+    let w_handle = window.as_weak();
+    let s = state.clone();
+    window.on_layer_toggle(move |idx| {
+        if let Some(w) = w_handle.upgrade() {
+            use ferrisnav::map::layers::{LayerSet, LAYER_KEYS};
+            let key = match LAYER_KEYS.get(idx as usize) {
+                Some(k) => k.to_string(),
+                None => return,
+            };
+            let mut st = s.borrow_mut();
+            let mut layers = LayerSet::from_settings(&st.settings);
+            let on = layers.toggle(&key);
+            layers.save_to_settings(&mut st.settings);
+            st.settings.save();
+            let name = ferrisnav::map::layers::layer_display_name(&key);
+            w.set_hint(format!("图层 {}：{}", name, if on { "开" } else { "关" }).into());
+            drop(st);
+            refresh_business_text(&w, &s);
+            let pts = s.borrow().route_points.clone();
+            render_map_frame(&w, &s, &pts);
+        }
+    });
     let w_handle = window.as_weak();
     let s = state.clone();
     window.on_gtfs_load(move || {
@@ -1238,6 +1262,10 @@ fn refresh_business_text(w: &FerrisNavWindow, state: &SharedState) {
     w.set_tile_lines(string_model(tile_lines));
     w.set_layer_text(format!("当前：{} · 自定义：{}", tile_id,
         if tile_custom.is_empty() { "未设置" } else { &tile_custom }).into());
+
+    // P2 #4：图层开关列表
+    let layers = ferrisnav::map::layers::LayerSet::from_settings(&s.settings);
+    w.set_layer_lines(string_model(layers.ui_lines()));
     let download_lines: Vec<String> = s.download_items.iter().take(60)
         .map(|i| format!("{} · {:.0}MB · {}", i.display_name(), i.size_mb, i.country()))
         .collect();
@@ -1595,8 +1623,10 @@ fn render_map_frame(window: &FerrisNavWindow, state: &SharedState, route_points:
     let tiles = collect_tiles(state, lat, lon, zoom);
 
     // P2 #1：地形开关开启时收集高程瓦片（UI 线程只读缓存）
+    // P2 #4：地形图层也受 LayerSet 控制（K_HILLSHADE 是历史兼容入口）
+    let layers = ferrisnav::map::layers::LayerSet::from_settings(&state.borrow().settings);
     let hillshade_on = state.borrow().settings.get_bool(
-        ferrisnav::core::settings::K_HILLSHADE, false);
+        ferrisnav::core::settings::K_HILLSHADE, false) && layers.enabled("terrain");
     let terrain_tiles = if hillshade_on {
         state.borrow_mut().collect_terrain(lat, lon, zoom)
     } else {
@@ -1644,6 +1674,7 @@ fn render_map_frame(window: &FerrisNavWindow, state: &SharedState, route_points:
         tiles: &tiles,
         terrain_tiles: &terrain_tiles,
         terrain_view_zoom: zoom,
+        layers: Some(&layers),
         style,
         style_ctx,
         night,
@@ -2877,6 +2908,7 @@ fn probe_frame(args: &[String]) {
         tiles: &[],
         terrain_tiles: &[],
         terrain_view_zoom: zoom,
+        layers: None,
         style: Some(&style),
         style_ctx,
         night: false,

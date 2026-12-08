@@ -13,6 +13,7 @@ pub mod obf_transport;
 pub mod pbf;
 pub mod along;
 pub mod geocoder;
+pub mod layers;
 pub mod perspective;
 pub mod depth;
 pub mod region_tree;
