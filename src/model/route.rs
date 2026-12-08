@@ -54,6 +54,58 @@ pub struct Maneuver {
     pub dist_to_next: f64,
 }
 
+impl Maneuver {
+    /// P1 #4：把内部 turn_type 归一化为 OsmAnd 官方转向类型
+    /// 官方类型: C(继续), TSLL(左侧岔路), TLSR(右侧岔路), TRLL(左转岔), TRSR(右转岔),
+    ///           CXR(环岛), RNDB(环岛), L(左转), R(右转), KL(轻左), KR(轻右)
+    pub fn normalize_turn_type(&self) -> &str {
+        match self.turn_type.as_str() {
+            "right" => "R",
+            "left" => "L",
+            "straight" | "continue" => "C",
+            "slight_right" => "KR",
+            "slight_left" => "KL",
+            "roundabout" | "roundabout_exit" => "CXR",
+            "fork_left" => "TSLL",
+            "fork_right" => "TLSR",
+            other => other,
+        }
+    }
+
+    /// P1 #4：生成中文播报指令
+    pub fn instruction(&self) -> String {
+        let dist = if self.dist_to_next < 1000.0 {
+            format!("{:.0}米后", self.dist_to_next)
+        } else {
+            format!("{:.1}公里后", self.dist_to_next / 1000.0)
+        };
+        let action: String = match self.normalize_turn_type() {
+            "C" => "直行".to_string(),
+            "L" => "左转".to_string(),
+            "R" => "右转".to_string(),
+            "KL" => "稍向左转".to_string(),
+            "KR" => "稍向右转".to_string(),
+            "TSLL" => "靠左进入岔路".to_string(),
+            "TLSR" => "靠右进入岔路".to_string(),
+            "CXR" | "RNDB" => {
+                if self.roundabout_exit > 0 {
+                    format!("进入环岛，第{}个出口驶出", self.roundabout_exit)
+                } else {
+                    "进入环岛".to_string()
+                }
+            }
+            "TRLL" => "左侧左转".to_string(),
+            "TRSR" => "右侧右转".to_string(),
+            other => other.to_string(),
+        };
+        if self.street.is_empty() {
+            format!("{}{}", dist, action)
+        } else {
+            format!("{}{}，进入{}", dist, action, self.street)
+        }
+    }
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct Alarm {
     pub alarm_type: String,
@@ -104,4 +156,47 @@ pub struct NavState {
 impl NavState {
     /// 兼容旧字段的读取：剩余距离/时间
     pub fn remaining(&self) -> f64 { self.dist_remaining }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// P1 #4：转向类型归一化对齐 OsmAnd 官方
+    #[test]
+    fn normalize_turn_types() {
+        let m = Maneuver { turn_type: "right".into(), ..Default::default() };
+        assert_eq!(m.normalize_turn_type(), "R");
+        let m = Maneuver { turn_type: "left".into(), ..Default::default() };
+        assert_eq!(m.normalize_turn_type(), "L");
+        let m = Maneuver { turn_type: "straight".into(), ..Default::default() };
+        assert_eq!(m.normalize_turn_type(), "C");
+        let m = Maneuver { turn_type: "roundabout".into(), ..Default::default() };
+        assert_eq!(m.normalize_turn_type(), "CXR");
+    }
+
+    /// P1 #4：中文播报指令生成
+    #[test]
+    fn instruction_generation() {
+        // 右转 300m 进入南京东路
+        let m = Maneuver {
+            turn_type: "right".into(), street: "南京东路".into(), dist_to_next: 300.0,
+            ..Default::default()
+        };
+        assert_eq!(m.instruction(), "300米后右转，进入南京东路");
+
+        // 环岛 第3个出口，2.5km 后
+        let m = Maneuver {
+            turn_type: "roundabout".into(), roundabout_exit: 3, dist_to_next: 2500.0,
+            ..Default::default()
+        };
+        assert_eq!(m.instruction(), "2.5公里后进入环岛，第3个出口驶出");
+
+        // 直行无街道
+        let m = Maneuver {
+            turn_type: "straight".into(), dist_to_next: 50.0,
+            ..Default::default()
+        };
+        assert_eq!(m.instruction(), "50米后直行");
+    }
 }
