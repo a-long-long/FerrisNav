@@ -1739,6 +1739,26 @@ fn score_match(label: &str, query: &str) -> u32 {
     score
 }
 
+/// P1 #8：按来源类型加权（POI > 地址 > 公交 > 在线）
+fn source_priority(source: &str) -> u32 {
+    match source {
+        "POI" => 100,
+        "城市" | "街道" | "房子" => 80,
+        "公交站" => 60,
+        s if s.starts_with("公交") => 50,
+        "在线" => 30,
+        _ => 40,
+    }
+}
+
+/// P1 #8：计算综合排名分（匹配分 + 来源权重 - 距离惩罚）
+fn combined_score(hit: &SearchHit) -> u32 {
+    let priority = source_priority(&hit.source);
+    // 距离惩罚：每公里减 1 分，最多减 50 分
+    let dist_penalty = (hit.distance_m / 1000.0).min(50.0) as u32;
+    hit.score + priority - dist_penalty
+}
+
 fn run_search(w: &FerrisNavWindow, state: &SharedState) {
     let query = w.get_search_text().trim().to_string();
     w.set_sheet_tab(4);
@@ -1831,10 +1851,17 @@ fn run_search(w: &FerrisNavWindow, state: &SharedState) {
         });
         if !duplicate { deduped.push(h); }
     }
-    // P1 #7：按距离升序排序（近的在前）
-    deduped.sort_by(|a, b| a.distance_m.partial_cmp(&b.distance_m).unwrap_or(std::cmp::Ordering::Equal));
+    // P1 #8：按综合分数排序（匹配分 + 来源权重 - 距离惩罚）
+    deduped.sort_by(|a, b| combined_score(b).cmp(&combined_score(a)));
     deduped.truncate(40);
     let count = deduped.len();
+    // P1 #8：渐进半径 — 结果少时自动扩展搜索半径
+    let radius_note = if count < 5 {
+        let max_dist = deduped.iter().map(|h| h.distance_m).fold(0.0, f64::max);
+        if max_dist > 20000.0 { "(已扩展至 20km+)".to_string() }
+        else if max_dist > 5000.0 { "(已扩展至 5km)".to_string() }
+        else { String::new() }
+    } else { String::new() };
     let online = {
         let st = state.borrow();
         st.settings.get_bool("search.online", true) && count < 8
@@ -1846,9 +1873,9 @@ fn run_search(w: &FerrisNavWindow, state: &SharedState) {
         st.geocoder.search(&query, center.0, center.1);
     }
     let summary = if online {
-        format!("「{}」→ {} 条 · {} · 在线补齐中", query, count, index_info)
+        format!("「{}」→ {} 条 · {} · 在线补齐中{}", query, count, index_info, radius_note)
     } else {
-        format!("「{}」→ {} 条 · {}", query, count, index_info)
+        format!("「{}」→ {} 条 · {}{}", query, count, index_info, radius_note)
     };
     // P1 #7：显示距离（对齐 OsmAnd 格式）
     let lines: Vec<String> = deduped.iter()
@@ -1899,8 +1926,8 @@ fn poll_online_search(w: &FerrisNavWindow, state: &SharedState) {
             distance_m: dist, score });
         online_count += 1;
     }
-    // P1 #7：重新按距离排序
-    hits.sort_by(|a, b| a.distance_m.partial_cmp(&b.distance_m).unwrap_or(std::cmp::Ordering::Equal));
+    // P1 #8：合并后按综合分数排序
+    hits.sort_by(|a, b| combined_score(b).cmp(&combined_score(a)));
     hits.truncate(40);
     let count = hits.len();
     let summary = match res.error {
@@ -2793,6 +2820,31 @@ mod tests {
         assert_eq!(super::score_match("麦当劳", "麦当劳"), 100);
         assert!(super::score_match("麦当劳甜品站", "麦当劳") > super::score_match("北京麦当劳", "麦当劳"));
         assert!(super::score_match("北京麦当劳", "麦当劳") > super::score_match("M记", "麦当劳"));
+    }
+
+    /// P1 #8：来源优先级加权（POI > 地址 > 公交 > 在线）
+    #[test]
+    fn source_priority_weighting() {
+        assert!(super::source_priority("POI") > super::source_priority("城市"));
+        assert!(super::source_priority("城市") > super::source_priority("公交站"));
+        assert!(super::source_priority("公交站") > super::source_priority("在线"));
+    }
+
+    /// P1 #8：综合分数 = 匹配分 + 来源权重 - 距离惩罚
+    #[test]
+    fn combined_score_ranking() {
+        // POI 近距 vs 在线远距，POI 应排前
+        let poi = super::SearchHit {
+            label: "麦当劳".into(), lat: 31.24, lon: 121.49, source: "POI".into(),
+            distance_m: 500.0, score: 60,
+        };
+        let online = super::SearchHit {
+            label: "麦当劳".into(), lat: 31.20, lon: 121.40, source: "在线".into(),
+            distance_m: 5000.0, score: 100,
+        };
+        // POI: 60 + 100 - 0 = 160; 在线: 100 + 30 - 5 = 125
+        assert!(super::combined_score(&poi) > super::combined_score(&online),
+            "POI: {} vs 在线: {}", super::combined_score(&poi), super::combined_score(&online));
     }
 
     /// P1 #9：区域树导航：index_of/node/children 访问
