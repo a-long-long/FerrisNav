@@ -1024,13 +1024,14 @@ fn install_gps_reader(w: &FerrisNavWindow, state: &SharedState,
 /// 选择定位源：自动 / 模拟 / TCP / GPX 回放 / 停止 / 跟随开关
 fn start_gps_source(w: &FerrisNavWindow, state: &SharedState, action: &str) {
     use ferrisnav::gps::connection as gps_conn;
+    use ferrisnav::gps::serial as gps_serial;
     use ferrisnav::gps::track::{start_track_playback, TrackPlayOptions};
 
-    if matches!(action, "simulated" | "tcp" | "track" | "stop") {
+    if matches!(action, "simulated" | "tcp" | "udp" | "serial" | "system" | "track" | "stop") {
         state.borrow_mut().gps_auto_probe_until = None;
     }
     match action {
-        "auto" => match ferrisnav::gps::serial::auto_locate() {
+        "auto" => match gps_serial::auto_locate() {
             Some(r) => {
                 install_gps_reader(w, state, r);
                 state.borrow_mut().gps_auto_probe_until =
@@ -1055,6 +1056,31 @@ fn start_gps_source(w: &FerrisNavWindow, state: &SharedState, action: &str) {
                 Err(_) => w.set_hint("TCP 端口无效（1-65535）".into()),
             }
         }
+        // P2 #6：UDP 监听（默认 10110，OruxMaps/UltraGPSD 等 NMEA 广播）
+        "udp" => {
+            let port_text = w.get_gps_port().to_string();
+            match port_text.parse::<u16>() {
+                Ok(port) => match gps_serial::connect_udp(port) {
+                    Ok(r) => install_gps_reader(w, state, r),
+                    Err(e) => w.set_hint(format!("UDP 监听失败: {}", e).into()),
+                },
+                Err(_) => w.set_hint("UDP 端口无效（1-65535），默认 10110".into()),
+            }
+        }
+        // P2 #6：串口直连（默认 /dev/ttyUSB0）
+        "serial" => {
+            let device = w.get_gps_host().trim().to_string();
+            let device = if device.is_empty() { "/dev/ttyUSB0".to_string() } else { device };
+            match gps_serial::connect_serial(&device) {
+                Ok(r) => install_gps_reader(w, state, r),
+                Err(e) => w.set_hint(format!("串口打开失败 ({}): {}", device, e).into()),
+            }
+        }
+        // P2 #6：系统定位（Linux GeoClue / macOS CoreLocation / Windows Sensors）
+        "system" => match gps_serial::connect_system() {
+            Ok(r) => install_gps_reader(w, state, r),
+            Err(e) => w.set_hint(format!("系统定位不可用: {}", e).into()),
+        },
         "track" => match read_track_points(state, None) {
             Ok((name, points)) => {
                 let reader = start_track_playback(points, TrackPlayOptions {
