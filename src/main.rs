@@ -2498,8 +2498,8 @@ fn probe_nav() {
 fn probe_tts() {
     use ferrisnav::voice::router::{action_cn, alarm_phrase};
     use ferrisnav::core::units::Units;
-    let backend = ferrisnav::voice::tts::detect_backend();
-    println!("TTS 后端: {} (可用={})", backend.name(), backend != ferrisnav::voice::tts::Backend::None);
+    let player = ferrisnav::voice::tts::VoicePlayer::new();
+    println!("TTS 后端: {} (可用={})", player.backend_name(), player.usable());
     println!("播报文案样例:");
     for t in ["straight", "left", "right", "roundabout", "uturn"] {
         println!("  转向 {}: 前方300米{}", t, action_cn(t, 2));
