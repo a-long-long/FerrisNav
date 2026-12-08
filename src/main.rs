@@ -1034,9 +1034,13 @@ fn start_gps_source(w: &FerrisNavWindow, state: &SharedState, action: &str) {
         "auto" => match gps_serial::auto_locate() {
             Some(r) => {
                 install_gps_reader(w, state, r);
+                // P2 #7：回退时长可配置（默认 6 秒）
+                let secs = state.borrow().settings.get(
+                    ferrisnav::core::settings::K_GPS_PROBE_SECONDS, "6")
+                    .parse::<u64>().unwrap_or(6).max(1);
                 state.borrow_mut().gps_auto_probe_until =
-                    Some(std::time::Instant::now() + std::time::Duration::from_secs(6));
-                w.set_hint("自动探测定位源中（6 秒无有效定位将回退模拟）".into());
+                    Some(std::time::Instant::now() + std::time::Duration::from_secs(secs));
+                w.set_hint(format!("自动探测定位源中（{} 秒无有效定位将回退模拟）", secs).into());
             }
             None => {
                 install_gps_reader(w, state, gps_conn::start_simulated());
@@ -3272,6 +3276,19 @@ mod tests {
         assert!(!gps_fallback_due(Some(now + Duration::from_secs(1)), now, false));
         assert!(!gps_fallback_due(Some(now), now, true));
         assert!(gps_fallback_due(Some(now), now, false));
+    }
+
+    /// P2 #7：probe 回退时长可配置（非法值兜底 6s，下限 1s）
+    #[test]
+    fn gps_probe_seconds_parsed_with_defaults() {
+        // 模拟 settings.get(...).parse() 的解析逻辑
+        let parse = |s: &str| s.parse::<u64>().unwrap_or(6).max(1);
+        assert_eq!(parse("6"), 6);
+        assert_eq!(parse("30"), 30);
+        assert_eq!(parse(""), 6);       // 空串 → 默认 6
+        assert_eq!(parse("abc"), 6);    // 非法 → 默认 6
+        assert_eq!(parse("0"), 1);       // 下限 1
+        assert_eq!(parse("-5"), 6);       // 负数 parse 失败 → 默认 6
     }
 
     #[test]
