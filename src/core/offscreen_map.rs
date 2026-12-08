@@ -381,6 +381,7 @@ fn road_color(night: bool) -> (u8, u8, u8) {
     if night { (180, 180, 180) } else { (120, 120, 140) }
 }
 
+#[allow(dead_code)]
 fn draw_polyline(img: &mut RgbaImage, points: &[(f64, f64)], proj: &Proj, color: (u8, u8, u8)) {
     for pair in points.windows(2) {
         let a = proj.from_latlon(pair[0].0, pair[0].1);
@@ -422,6 +423,7 @@ fn fill_polygon(img: &mut RgbaImage, points: &[(f64, f64)], proj: &Proj, color: 
     }
 }
 
+#[allow(dead_code)]
 fn draw_line_bresenham(img: &mut RgbaImage, x0: i32, y0: i32, x1: i32, y1: i32, color: (u8, u8, u8)) {
     let dx = (x1 - x0).abs();
     let dy = -(y1 - y0).abs();

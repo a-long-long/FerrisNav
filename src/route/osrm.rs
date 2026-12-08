@@ -2,11 +2,9 @@
 // 网络请求放到后台线程，UI 线程只入队 / 轮询结果，避免阻塞。
 // P2 #12：扩展支持 GraphHopper / OpenRouteService 引擎选择。
 
-use crate::model::route::{Maneuver, Route};
+use crate::model::route::Route;
 use crate::route::online_engine::{parse_geojson, OnlineEngine};
 use std::sync::mpsc;
-
-const OSRM_URL: &str = "https://router.project-osrm.org/route/v1/driving";
 
 /// 一次在线规划请求（含引擎选择）
 #[derive(Clone, Debug)]
@@ -100,22 +98,6 @@ pub fn plan_blocking(req: &OnlineRequest) -> Result<Route, String> {
             .map_err(|e| format!("{} 响应读取失败: {}", req.engine.as_str(), e))?;
         parse_geojson(&body, req.engine)
     }
-}
-
-fn cumulative(pts: &[(f64, f64)]) -> Vec<f64> {
-    let mut out = vec![0.0; pts.len()];
-    for i in 1..pts.len() {
-        out[i] = out[i - 1] + haversine(pts[i - 1], pts[i]);
-    }
-    out
-}
-
-fn haversine(a: (f64, f64), b: (f64, f64)) -> f64 {
-    let (la1, lo1) = (a.0.to_radians(), a.1.to_radians());
-    let (la2, lo2) = (b.0.to_radians(), b.1.to_radians());
-    let h = ((la2 - la1) / 2.0).sin().powi(2)
-        + la1.cos() * la2.cos() * ((lo2 - lo1) / 2.0).sin().powi(2);
-    2.0 * 6371008.8 * h.sqrt().asin()
 }
 
 #[cfg(test)]

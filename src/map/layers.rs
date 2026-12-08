@@ -76,7 +76,7 @@ impl LayerSet {
 
     /// 把当前状态写回 settings
     pub fn save_to_settings(&self, settings: &mut Settings) {
-        for (i, &key) in LAYER_KEYS.iter().enumerate() {
+        for &key in LAYER_KEYS.iter() {
             settings.put_bool(&format!("layer.{}", key), self.enabled(key));
         }
     }

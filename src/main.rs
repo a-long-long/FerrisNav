@@ -927,6 +927,7 @@ struct AppState {
     /// P2 #1 地形高程瓦片缓存（UI 线程只读 + 后台下载队列）
     terrain: ferrisnav::map::terrain::Terrain,
     /// 上次已渲染的地形瓦片下载数（用于检测完成后重绘）
+    #[allow(dead_code)]
     terrain_done: usize,
 }
 
