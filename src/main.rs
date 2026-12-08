@@ -703,6 +703,25 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             w.set_hint(format!("反查地址中: {:.5},{:.5}", lat, lon).into());
         }
     });
+
+    // P2 #10：快搜分类按钮 → 映射到 POI 关键词并直接搜索
+    let w_handle = window.as_weak();
+    let s = state.clone();
+    window.on_quick_search(move |key| {
+        if let Some(w) = w_handle.upgrade() {
+            let keyword = match key.as_str() {
+                "fuel" => "加油站",
+                "restaurant" => "餐厅",
+                "parking" => "停车场",
+                "hotel" => "酒店",
+                "supermarket" => "超市",
+                "tourist" => "景点",
+                other => other,
+            };
+            w.set_search_text(keyword.into());
+            run_search(&w, &s);
+        }
+    });
     let w_handle = window.as_weak();
     let s = state.clone();
     window.on_gtfs_load(move || {

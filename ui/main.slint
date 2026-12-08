@@ -128,6 +128,7 @@ export component FerrisNavWindow inherits Window {
     callback layer-toggle(int);
     callback export-png();
     callback reverse-geocode();
+    callback quick-search(string);
     callback gtfs-load();
     callback download-refresh();
     callback download-start(int);
@@ -1036,8 +1037,38 @@ export component FerrisNavWindow inherits Window {
                     text: "在顶部输入关键词，点「搜索」或回车；点击行定位，右侧「规划」把结果作为 A* 目的地。";
                     color: #9aa3af; font-size: 11px; wrap: TextWrap.word-wrap;
                 }
+                // P2 #10：快搜分类按钮（两行三列，绝对定位）
+                Rectangle {
+                    x: 12px; y: 64px; width: root.width - 24px; height: 62px; background: transparent;
+                    // 第一行
+                    Rectangle { x: 0; y: 0; width: 290px; height: 28px; background: #3b5e7a; border-radius: 6px;
+                        Text { text: "⛽ 加油站"; color: white; font-size: 11px; vertical-alignment: center; horizontal-alignment: center; }
+                        TouchArea { clicked => { root.quick-search("fuel"); } }
+                    }
+                    Rectangle { x: 296px; y: 0; width: 290px; height: 28px; background: #3b5e7a; border-radius: 6px;
+                        Text { text: "🍜 餐厅"; color: white; font-size: 11px; vertical-alignment: center; horizontal-alignment: center; }
+                        TouchArea { clicked => { root.quick-search("restaurant"); } }
+                    }
+                    Rectangle { x: 592px; y: 0; width: 290px; height: 28px; background: #3b5e7a; border-radius: 6px;
+                        Text { text: "🅿️ 停车场"; color: white; font-size: 11px; vertical-alignment: center; horizontal-alignment: center; }
+                        TouchArea { clicked => { root.quick-search("parking"); } }
+                    }
+                    // 第二行
+                    Rectangle { x: 0; y: 34px; width: 290px; height: 28px; background: #3b5e7a; border-radius: 6px;
+                        Text { text: "🏨 酒店"; color: white; font-size: 11px; vertical-alignment: center; horizontal-alignment: center; }
+                        TouchArea { clicked => { root.quick-search("hotel"); } }
+                    }
+                    Rectangle { x: 296px; y: 34px; width: 290px; height: 28px; background: #3b5e7a; border-radius: 6px;
+                        Text { text: "🏪 超市"; color: white; font-size: 11px; vertical-alignment: center; horizontal-alignment: center; }
+                        TouchArea { clicked => { root.quick-search("supermarket"); } }
+                    }
+                    Rectangle { x: 592px; y: 34px; width: 290px; height: 28px; background: #3b5e7a; border-radius: 6px;
+                        Text { text: "📍 景点"; color: white; font-size: 11px; vertical-alignment: center; horizontal-alignment: center; }
+                        TouchArea { clicked => { root.quick-search("tourist"); } }
+                    }
+                }
                 VerticalLayout {
-                    y: 76px; x: 12px; width: root.width - 24px; spacing: 4px;
+                    y: 130px; x: 12px; width: root.width - 24px; spacing: 4px;
                     for line[i] in root.search-lines : Rectangle {
                         height: 44px;
                         background: root.row-fill; border-radius: 8px;
@@ -1062,7 +1093,7 @@ export component FerrisNavWindow inherits Window {
                     }
                 }
                 if root.search-lines.length == 0 : Text {
-                    x: 16px; y: 96px; width: root.width - 32px;
+                    x: 16px; y: 150px; width: root.width - 32px;
                     text: root.search-summary == "" ? "尚未搜索" : root.search-summary;
                     color: #9aa3af; font-size: 12px; wrap: TextWrap.word-wrap;
                 }
