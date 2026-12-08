@@ -168,6 +168,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         osrm_pending: None,
         route_dest: None,
         last_reroute: None,
+        route_alternatives: Vec::new(),
+        selected_alt: 0,
+        avoid_points: Vec::new(),
     }));
     {
         let mut st = state.borrow_mut();
@@ -515,6 +518,46 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             select_tile_source(&w, &s, idx as usize);
         }
     });
+
+    // P1 #2：切换备选路线方案
+    let w_handle = window.as_weak();
+    let s = state.clone();
+    window.on_route_switch_alt(move || {
+        if let Some(w) = w_handle.upgrade() {
+            let (alt_count, new_pts) = {
+                let mut st = s.borrow_mut();
+                if st.route_alternatives.len() > 1 {
+                    st.selected_alt = (st.selected_alt + 1) % st.route_alternatives.len();
+                    let alt = st.route_alternatives[st.selected_alt].clone();
+                    let (name, pts, dist, time) = alt;
+                    st.route_points = pts.clone();
+                    w.set_route_text(format!("方案 {}：{}\n{:.1} km · {:.0} 分钟",
+                        st.selected_alt + 1, name, dist / 1000.0, time / 60.0).into());
+                    w.set_hint(format!("切换到方案 {}（{}）", st.selected_alt + 1, name).into());
+                    (st.route_alternatives.len(), st.route_points.clone())
+                } else {
+                    w.set_hint("暂无备选路线，请先规划路线".into());
+                    (0, Vec::new())
+                }
+            };
+            if alt_count > 1 {
+                render_map_frame(&w, &s, &new_pts);
+            }
+        }
+    });
+
+    // P1 #2：添加避让点（当前地图中心）
+    let w_handle = window.as_weak();
+    let s = state.clone();
+    window.on_route_add_avoid(move || {
+        if let Some(w) = w_handle.upgrade() {
+            let lat = w.get_view_lat() as f64;
+            let lon = w.get_view_lon() as f64;
+            s.borrow_mut().avoid_points.push((lat, lon));
+            w.set_hint(format!("已添加避让点 ({:.4}, {:.4})，重新规划中…", lat, lon).into());
+            plan_route(&w, &s);
+        }
+    });
     let w_handle = window.as_weak();
     let s = state.clone();
     window.on_tile_custom_set(move || {
@@ -642,6 +685,12 @@ struct AppState {
     route_dest: Option<((f64, f64), String)>,
     /// 上次偏航重规划时间，避免 GPS 抖动反复触发
     last_reroute: Option<std::time::Instant>,
+    /// P1 #2 三方案备选：所有备选路线 [(profile_name, points, distance_m, time_sec)]
+    route_alternatives: Vec<(String, Vec<(f64, f64)>, f64, f64)>,
+    /// 当前选中的备选路线索引
+    selected_alt: usize,
+    /// P1 #2 避让点列表：用户点击地图标记的避让坐标
+    avoid_points: Vec<(f64, f64)>,
 }
 
 impl AppState {
@@ -1768,17 +1817,33 @@ fn plan_route(w: &FerrisNavWindow, state: &SharedState) {
         state.borrow_mut().graph = Some(RoadGraph::build_with_routing(&ri.roads, routing));
     }
 
-    let planned = {
+    // P1 #2：用当前避让点列表规划，生成多方案备选
+    let (planned, alternatives) = {
         let st = state.borrow();
         let vehicle = st.settings.get(ferrisnav::core::settings::K_VEHICLE, "car");
-        st.graph.as_ref()
-            .and_then(|g| g.plan_with_profile(from, to, ferrisnav::route::astar::PlanProfile::Fastest, &vehicle, &[]))
+        let avoid = st.avoid_points.clone();
+        let graph = st.graph.as_ref();
+        let alts: Vec<(String, Vec<(f64, f64)>, f64, f64)> = graph
+            .map(|g| {
+                g.plan_alternatives(from, to).into_iter()
+                    .map(|(prof, r)| {
+                        let name = prof.label().to_string();
+                        (name, r.points.iter().copied().collect(), r.total_distance, r.total_time)
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        let best = graph.and_then(|g| {
+            g.plan_with_profile(from, to, ferrisnav::route::astar::PlanProfile::Fastest, &vehicle, &avoid)
+        });
+        (best, alts)
     };
     match planned {
         Some(r) => {
             let pts: Vec<(f64, f64)> = r.points.iter().copied().collect();
-            let text = format!("路线：{} → {}\n{:.1} km · {:.0} 分钟 · {}",
-                from_label, dest_name, r.total_distance / 1000.0, r.total_time / 60.0, r.source);
+            let alt_count = alternatives.len();
+            let text = format!("路线：{} → {}\n{:.1} km · {:.0} 分钟 · {} · {} 方案",
+                from_label, dest_name, r.total_distance / 1000.0, r.total_time / 60.0, r.source, alt_count);
             {
                 let mut st = state.borrow_mut();
                 st.route_points = pts.clone();
@@ -1786,9 +1851,12 @@ fn plan_route(w: &FerrisNavWindow, state: &SharedState) {
                 // P1 #6：记住目的地，偏航后自动重规划
                 st.route_dest = Some((to, dest_name.clone()));
                 st.last_reroute = None;
+                // P1 #2：保存备选路线
+                st.route_alternatives = alternatives;
+                st.selected_alt = 0;
             }
             w.set_route_text(text.into());
-            w.set_hint(format!("已规划到 {}（{} 点）", dest_name, pts.len()).into());
+            w.set_hint(format!("已规划到 {}（{} 点，{} 方案可切换）", dest_name, pts.len(), alt_count).into());
             refresh_business_text(w, state);
             render_map_frame(w, state, &pts);
         }

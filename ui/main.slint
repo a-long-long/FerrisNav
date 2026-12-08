@@ -124,6 +124,8 @@ export component FerrisNavWindow inherits Window {
     callback gtfs-load();
     callback download-refresh();
     callback download-start(int);
+    callback route-switch-alt();
+    callback route-add-avoid();
 
     // 计算属性
     out property <color> card-fill: root.night ? Palette.card-dark : Palette.card-light;
@@ -386,8 +388,27 @@ export component FerrisNavWindow inherits Window {
                     }
                     TouchArea { clicked => { root.nav-pressed(); } }
                 }
+                // P1 #2：方案切换 + 避让点
+                Rectangle {
+                    x: 16px; y: 184px; width: (root.width - 40px) / 2; height: 36px;
+                    background: root.night ? #333 : #e0e0e0; border-radius: 8px;
+                    Text {
+                        text: "切换方案"; color: root.text-fill; font-size: 12px;
+                        vertical-alignment: center; horizontal-alignment: center;
+                    }
+                    TouchArea { clicked => { root.route-switch-alt(); } }
+                }
+                Rectangle {
+                    x: 24px + (root.width - 40px) / 2; y: 184px; width: (root.width - 40px) / 2; height: 36px;
+                    background: root.night ? #333 : #e0e0e0; border-radius: 8px;
+                    Text {
+                        text: "此处避让"; color: root.text-fill; font-size: 12px;
+                        vertical-alignment: center; horizontal-alignment: center;
+                    }
+                    TouchArea { clicked => { root.route-add-avoid(); } }
+                }
                 Text {
-                    x: 16px; y: 190px; width: root.width - 32px;
+                    x: 16px; y: 232px; width: root.width - 32px;
                     text: "先在「收藏」页点选目的地；无本地路网时给出提示。长按地图中心可唤出快捷轮盘。";
                     color: root.text-fill; font-size: 12px;
                     wrap: TextWrap.word-wrap;
