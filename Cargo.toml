@@ -42,6 +42,9 @@ ab_glyph = "0.2"
 # SVG 图标光栅化（P1 #5：官方 POI 图标落地）
 resvg = "0.49"
 
+# 原生文件对话框（P2 #3：MBTiles 选择）
+rfd = "0.15"
+
 # 坐标转换（复用 nmea_reader）
 # 已内嵌于 coords/mod.rs
 

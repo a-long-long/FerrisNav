@@ -173,6 +173,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         avoid_points: Vec::new(),
         region_tree: None,
         region_current: "world".into(),
+        mbtiles: None,
     }));
     {
         let mut st = state.borrow_mut();
@@ -587,6 +588,45 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             w.set_hint(format!("已清理 {} 瓦片 / {} 地形缓存文件", tiles, terrain).into());
         }
     });
+
+    // P2 #3：MBTiles 离线瓦片加载
+    let w_handle = window.as_weak();
+    let s = state.clone();
+    window.on_mbtiles_load(move || {
+        if let Some(w) = w_handle.upgrade() {
+            // 弹出文件选择对话框（rfd）
+            let file = rfd::FileDialog::new()
+                .add_filter("MBTiles", &["mbtiles"])
+                .pick_file();
+            if let Some(path) = file {
+                match ferrisnav::map::mbtiles::Mbtiles::open(path.to_str().unwrap()) {
+                    Ok(mb) => {
+                        let info = format!("{} · {} 级 (z{}-{}) · {} 瓦片",
+                            mb.name, mb.format, mb.min_z, mb.max_z, mb.tile_count);
+                        s.borrow_mut().mbtiles = Some(mb);
+                        let pts = s.borrow().route_points.clone();
+                        render_map_frame(&w, &s, &pts);
+                        w.set_hint(format!("已加载 MBTiles: {}", info).into());
+                    }
+                    Err(e) => {
+                        w.set_hint(format!("MBTiles 加载失败: {}", e).into());
+                    }
+                }
+            }
+        }
+    });
+
+    // P2 #3：清除 MBTiles
+    let w_handle = window.as_weak();
+    let s = state.clone();
+    window.on_mbtiles_clear(move || {
+        if let Some(w) = w_handle.upgrade() {
+            s.borrow_mut().mbtiles = None;
+            let pts = s.borrow().route_points.clone();
+            render_map_frame(&w, &s, &pts);
+            w.set_hint("已清除 MBTiles，恢复在线瓦片".into());
+        }
+    });
     let w_handle = window.as_weak();
     let s = state.clone();
     window.on_gtfs_load(move || {
@@ -728,6 +768,8 @@ struct AppState {
     region_tree: Option<ferrisnav::map::region_tree::RegionTree>,
     /// 当前浏览的区域节点 key（默认 "world"）
     region_current: String,
+    /// P2 #3 MBTiles 离线瓦片包
+    mbtiles: Option<ferrisnav::map::mbtiles::Mbtiles>,
 }
 
 impl AppState {
@@ -736,6 +778,23 @@ impl AppState {
         use ferrisnav::core::offscreen_map::TileFragment;
         let n = 1u64 << z;
         let mut out = Vec::new();
+
+        // P2 #3：MBTiles 优先于在线瓦片
+        if let Some(ref mb) = self.mbtiles {
+            for dy in -2i64..=2 {
+                for dx in -2i64..=2 {
+                    let x = (cx + dx).rem_euclid(n as i64) as u32;
+                    let y = cy + dy;
+                    if y < 0 || y >= n as i64 { continue; }
+                    let y = y as u32;
+                    if let Some(data) = mb.tile(z, x, y) {
+                        out.push(TileFragment { data, z, x, y });
+                    }
+                }
+            }
+            if !out.is_empty() { return out; }
+        }
+
         for dy in -2i64..=2 {
             for dx in -2i64..=2 {
                 let x = (cx + dx).rem_euclid(n as i64) as u32;

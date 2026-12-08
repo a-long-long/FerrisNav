@@ -121,6 +121,8 @@ export component FerrisNavWindow inherits Window {
     callback tile-source-selected(int);
     callback tile-custom-set();
     callback tile-cache-clear();
+    callback mbtiles-load();
+    callback mbtiles-clear();
     callback gtfs-load();
     callback download-refresh();
     callback download-start(int);
@@ -836,8 +838,26 @@ export component FerrisNavWindow inherits Window {
                         }
                         TouchArea { clicked => { root.tile-cache-clear(); } }
                     }
+                    Rectangle {
+                        y: 370px; width: (parent.width - 8px) / 2; height: 32px;
+                        background: #3b5e7a; border-radius: 8px;
+                        Text {
+                            text: "加载 MBTiles 离线包"; color: white; font-size: 11px;
+                            vertical-alignment: center; horizontal-alignment: center;
+                        }
+                        TouchArea { clicked => { root.mbtiles-load(); } }
+                    }
+                    Rectangle {
+                        x: (parent.width + 8px) / 2; y: 370px; width: (parent.width - 8px) / 2; height: 32px;
+                        background: #5a5a5a; border-radius: 8px;
+                        Text {
+                            text: "清除 MBTiles"; color: white; font-size: 11px;
+                            vertical-alignment: center; horizontal-alignment: center;
+                        }
+                        TouchArea { clicked => { root.mbtiles-clear(); } }
+                    }
                     Text {
-                        y: 374px; width: 100%; text: root.layer-text;
+                        y: 410px; width: 100%; text: root.layer-text;
                         color: root.text-fill; font-size: 11px; wrap: TextWrap.word-wrap;
                     }
                 }
