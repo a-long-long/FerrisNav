@@ -1763,12 +1763,16 @@ fn plan_route(w: &FerrisNavWindow, state: &SharedState) {
                 return;
             }
         };
-        state.borrow_mut().graph = Some(RoadGraph::build(&ri.roads));
+        // P1 #1：加载 routing.xml 配置，按 profile 影响 A* 边代价
+        let routing = ferrisnav::route::routing_params::RoutingParams::open_builtin().ok();
+        state.borrow_mut().graph = Some(RoadGraph::build_with_routing(&ri.roads, routing));
     }
 
     let planned = {
         let st = state.borrow();
-        st.graph.as_ref().and_then(|g| g.plan(from, to))
+        let vehicle = st.settings.get(ferrisnav::core::settings::K_VEHICLE, "car");
+        st.graph.as_ref()
+            .and_then(|g| g.plan_with_profile(from, to, ferrisnav::route::astar::PlanProfile::Fastest, &vehicle, &[]))
     };
     match planned {
         Some(r) => {

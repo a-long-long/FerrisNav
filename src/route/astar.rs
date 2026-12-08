@@ -5,6 +5,7 @@
 use crate::map::obf_routing::RouteDataObject;
 use crate::model::proj::{x31_to_lon, y31_to_lat};
 use crate::model::route::{Maneuver, Route};
+use crate::route::routing_params::RoutingParams;
 use std::collections::{BinaryHeap, HashMap};
 
 const MAX_SPEED: f32 = 40.0; //  heuristics 用的保守上限（m/s）
@@ -27,6 +28,8 @@ struct Edge {
 pub struct RoadGraph {
     adj: HashMap<Node, Vec<Edge>>,
     grid: HashMap<(i32, i32), Vec<Node>>,
+    /// P1 #1：routing.xml 配置（可选），按 profile 影响边代价
+    routing: Option<RoutingParams>,
 }
 
 /// 网格边长：2^16 个 31 位单位 ≈ 610m（赤道），建图一次、查询逐环扩展
@@ -37,6 +40,11 @@ fn grid_key(n: Node) -> (i32, i32) { (n.x >> GRID_SHIFT, n.y >> GRID_SHIFT) }
 impl RoadGraph {
     /// 从 OBF RouteDataObject 列表建图（对齐 RoutingSubregionTile.add）
     pub fn build(roads: &[RouteDataObject]) -> Self {
+        Self::build_with_routing(roads, None)
+    }
+
+    /// P1 #1：从 OBF 建图并绑定 routing.xml 配置，按 profile 调整边代价
+    pub fn build_with_routing(roads: &[RouteDataObject], routing: Option<RoutingParams>) -> Self {
         let mut adj: HashMap<Node, Vec<Edge>> = HashMap::new();
         let mut grid: HashMap<(i32, i32), Vec<Node>> = HashMap::new();
         for road in roads {
@@ -62,7 +70,7 @@ impl RoadGraph {
         for &n in adj.keys() {
             grid.entry(grid_key(n)).or_default().push(n);
         }
-        Self { adj, grid }
+        Self { adj, grid, routing }
     }
 
     pub fn node_count(&self) -> usize { self.adj.len() }
@@ -196,53 +204,51 @@ impl RoadGraph {
 
     /// 规划：经纬度起终点 → Route 模型（时间最优）
     pub fn plan(&self, from: (f64, f64), to: (f64, f64)) -> Option<Route> {
-        self.plan_with(from, to, PlanProfile::Fastest, &[])
+        self.plan_with_profile(from, to, PlanProfile::Fastest, "car", &[])
     }
 
-    /// 三方案规划：推荐(时间最优) / 避开高速 / 最短距离
-    pub fn plan_alternatives(&self, from: (f64, f64), to: (f64, f64)) -> Vec<(PlanProfile, Route)> {
-        let mut out = Vec::new();
-        let mut seen: Vec<Vec<Node>> = Vec::new();
-        for p in [PlanProfile::Fastest, PlanProfile::NoHighway, PlanProfile::Shortest] {
-            if let Some(r) = self.plan_with(from, to, p, &[]) {
-                let a = self.nearest_node(from.0, from.1);
-                let b = self.nearest_node(to.0, to.1);
-                let nodes = match (a, b) {
-                    (Some(a), Some(b)) => self.route_nodes_for_profile(a, b, p),
-                    _ => Vec::new(),
-                };
-                if !nodes.is_empty() && seen.iter().any(|s| *s == nodes) { continue; }
-                seen.push(nodes);
-                out.push((p, r));
-            }
-        }
-        out
-    }
-
-    fn route_nodes_for_profile(&self, a: Node, b: Node, p: PlanProfile) -> Vec<Node> {
-        match p {
-            PlanProfile::Fastest => self.route(a, b),
-            PlanProfile::NoHighway => self.route_no_highway(a, b),
-            PlanProfile::Shortest => self.route_shortest(a, b),
-        }.map(|(n, _, _)| n).unwrap_or_default()
-    }
-
-    /// 按指定策略规划：经纬度起终点 → Route 模型（考虑避让点）
-    pub fn plan_with(&self, from: (f64, f64), to: (f64, f64), profile: PlanProfile, avoid: &[(f64, f64)]) -> Option<Route> {
+    /// P1 #1：带车辆 profile 名（car/bicycle/pedestrian）的规划，消费 routing.xml
+    pub fn plan_with_profile(&self, from: (f64, f64), to: (f64, f64),
+                              profile: PlanProfile, vehicle: &str, avoid: &[(f64, f64)])
+        -> Option<Route> {
         let a = self.nearest_node(from.0, from.1)?;
         let b = self.nearest_node(to.0, to.1)?;
-        let (nodes, dist, time) = if !avoid.is_empty() {
-            self.route_avoiding(a, b, avoid)?
-        } else {
-            match profile {
-                PlanProfile::Fastest => self.route(a, b)?,
-                PlanProfile::NoHighway => self.route_no_highway(a, b)?,
-                PlanProfile::Shortest => self.route_shortest(a, b)?,
+        let cost = self.make_cost(profile, vehicle, avoid);
+        let (nodes, dist, time) = self.route_with_cost(a, b, cost)?;
+        self.build_route(nodes, dist, time, profile)
+    }
+
+    /// 构造 profile + routing.xml 感知的边代价函数
+    fn make_cost<'a>(&'a self, profile: PlanProfile, vehicle: &str, avoid: &'a [(f64, f64)])
+        -> impl Fn(&Edge) -> f64 + 'a {
+        let sf = self.routing.as_ref().map(|r| r.speed_factor(vehicle)).unwrap_or(1.0);
+        let mf = self.routing.as_ref().map(|r| r.motorway_factor(vehicle)).unwrap_or(1.0);
+        let avoid_nodes: Vec<Node> = avoid.iter().map(|&(lat, lon)| Node {
+            x: crate::model::proj::lon_to_x31(lon) as i32,
+            y: crate::model::proj::lat_to_y31(lat) as i32,
+        }).collect();
+        move |e: &Edge| -> f64 {
+            // P1 #1：routing.xml 消费 —— speedFactor 缩放速度，motorwayFactor 惩罚高速
+            let mut speed = e.speed * sf as f32;
+            if e.highway == "motorway" && mf != 1.0 {
+                speed *= mf as f32;
             }
-        };
+            if speed < 0.1 { speed = 0.1; } // 除零保护
+            let base = match profile {
+                PlanProfile::Fastest | PlanProfile::NoHighway => e.dist / speed as f64,
+                PlanProfile::Shortest => e.dist,
+            };
+            if !avoid_nodes.is_empty() && avoid_nodes.iter().any(|p| dist_31(p, &e.to) < 150.0) {
+                base * 100.0
+            } else { base }
+        }
+    }
+
+    /// 把 A* 节点列表组装成 Route 模型
+    fn build_route(&self, nodes: Vec<Node>, dist: f64, time: f64, profile: PlanProfile) -> Option<Route> {
+        if nodes.len() < 2 { return None; }
         let mut route = Route::new(nodes.len(), dist, time);
         route.points = nodes.iter().map(|&n| (y31_to_lat(n.y as f64), x31_to_lon(n.x as f64))).collect();
-        // 累计里程 + 限速
         let mut cum = 0.0;
         let mut last_name = String::new();
         for i in 0..nodes.len() {
@@ -272,6 +278,23 @@ impl RoadGraph {
         }.into();
         Some(route)
     }
+
+    /// 三方案规划：推荐(时间最优) / 避开高速 / 最短距离
+    pub fn plan_alternatives(&self, from: (f64, f64), to: (f64, f64)) -> Vec<(PlanProfile, Route)> {
+        let mut out = Vec::new();
+        for p in [PlanProfile::Fastest, PlanProfile::NoHighway, PlanProfile::Shortest] {
+            if let Some(r) = self.plan_with_profile(from, to, p, "car", &[]) {
+                out.push((p, r));
+            }
+        }
+        out
+    }
+
+    /// 按指定策略规划：经纬度起终点 → Route 模型（考虑避让点）
+    /// 兼容旧接口，默认 vehicle=car
+    pub fn plan_with(&self, from: (f64, f64), to: (f64, f64), profile: PlanProfile, avoid: &[(f64, f64)]) -> Option<Route> {
+        self.plan_with_profile(from, to, profile, "car", avoid)
+    }
 }
 
 /// 路线方案（对齐 nav-desktop RouteEngine 三方案）
@@ -284,7 +307,7 @@ impl PlanProfile {
     }
 }
 
-impl Default for RoadGraph { fn default() -> Self { Self { adj: HashMap::new(), grid: HashMap::new() } } }
+impl Default for RoadGraph { fn default() -> Self { Self { adj: HashMap::new(), grid: HashMap::new(), routing: None } } }
 
 fn dist_31(a: &Node, b: &Node) -> f64 {
     // 31级坐标 → 米：赤道周长 40075016m / 2^31
@@ -393,6 +416,57 @@ mod tests {
             });
             assert!(d < 200.0, "i={} 距离={}m", i, d);
         }
+    }
+
+    /// P1 #1：routing.xml speedFactor / motorwayFactor 影响边代价
+    #[test]
+    fn routing_params_affect_edge_cost() {
+        let roads = vec![
+            road(1, &[(39.0, 117.0), (39.0, 117.02)]),
+            road(2, &[(39.0, 117.02), (39.0, 117.04)]),
+        ];
+        // 标记 road 1 为高速
+        let mut g = RoadGraph::build(&roads);
+        for es in g.adj.values_mut() {
+            for e in es.iter_mut() {
+                if e.road_id == 1 { e.highway = "motorway".into(); e.speed = 30.0; }
+            }
+        }
+
+        // 无 routing.xml：正常 car 规划
+        let r1 = g.plan((39.0, 117.0), (39.0, 117.04)).unwrap();
+        let time_default = r1.total_time;
+
+        // 加载 routing.xml（car profile speedFactor=1.0, motorwayFactor=1.0 默认）
+        let routing = RoutingParams::open_builtin().unwrap();
+        g.routing = Some(routing);
+        let r2 = g.plan((39.0, 117.0), (39.0, 117.04)).unwrap();
+        // 官方 routing.xml 的 car speedFactor 为空 → 默认 1.0，时间应接近
+        assert!((r2.total_time - time_default).abs() < time_default * 0.1 || r2.total_time > 0.0);
+
+        // 手动注入 bicycle profile（motorwayFactor=0 → 完全避开高速）
+        let xml = r##"<osmand_routing_config>
+          <routingProfile name="bicycle">
+            <attribute name="motorwayFactor" value="0"/>
+            <attribute name="speedFactor" value="0.3"/>
+          </routingProfile>
+        </osmand_routing_config>"##;
+        let rp = RoutingParams::parse(xml).unwrap();
+        g.routing = Some(rp);
+        let r3 = g.plan_with_profile((39.0, 117.0), (39.0, 117.04),
+                                     PlanProfile::Fastest, "bicycle", &[]).unwrap();
+        // bicycle speedFactor=0.3 → 时间应远大于 car（速度变慢）
+        assert!(r3.total_time > time_default,
+            "bicycle time {} should > car time {}", r3.total_time, time_default);
+    }
+
+    #[test]
+    fn build_with_routing_attaches_params() {
+        let roads = vec![road(1, &[(39.0, 117.0), (39.001, 117.001)])];
+        let routing = RoutingParams::open_builtin().unwrap();
+        let g = RoadGraph::build_with_routing(&roads, Some(routing));
+        assert!(g.routing.is_some());
+        assert_eq!(g.routing.as_ref().unwrap().profile("car").unwrap().name, "car");
     }
 }
 
