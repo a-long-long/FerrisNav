@@ -126,6 +126,7 @@ export component FerrisNavWindow inherits Window {
     callback mbtiles-clear();
     callback along-search();
     callback layer-toggle(int);
+    callback export-png();
     callback gtfs-load();
     callback download-refresh();
     callback download-start(int);
@@ -885,8 +886,18 @@ export component FerrisNavWindow inherits Window {
                         }
                         TouchArea { clicked => { root.mbtiles-clear(); } }
                     }
+                    // P2 #5：导出当前地图为 PNG
+                    Rectangle {
+                        y: 440px; width: parent.width; height: 32px;
+                        background: #2d6a4f; border-radius: 8px;
+                        Text {
+                            text: "导出当前地图为 PNG（含瓦片/地形/路线）"; color: white; font-size: 11px;
+                            vertical-alignment: center; horizontal-alignment: center;
+                        }
+                        TouchArea { clicked => { root.export-png(); } }
+                    }
                     Text {
-                        y: 438px; width: 100%; text: root.layer-text;
+                        y: 476px; width: 100%; text: root.layer-text;
                         color: root.text-fill; font-size: 11px; wrap: TextWrap.word-wrap;
                     }
                 }

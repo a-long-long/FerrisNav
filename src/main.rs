@@ -662,6 +662,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             render_map_frame(&w, &s, &pts);
         }
     });
+
+    // P2 #5：导出当前地图为 PNG（复用 render_map_frame 同一管线，含瓦片/地形/路线/GPS/图层）
+    let w_handle = window.as_weak();
+    let s = state.clone();
+    window.on_export_png(move || {
+        if let Some(w) = w_handle.upgrade() {
+            export_current_map(&w, &s);
+        }
+    });
     let w_handle = window.as_weak();
     let s = state.clone();
     window.on_gtfs_load(move || {
@@ -1686,6 +1695,105 @@ fn render_map_frame(window: &FerrisNavWindow, state: &SharedState, route_points:
             window.set_map_frame(slint::Image::from_rgba8(buffer));
         }
         Err(e) => window.set_hint(format!("地图渲染失败: {}", e).into()),
+    }
+}
+
+/// P2 #5：导出当前地图为 PNG。复用 render_map_frame 同一管线构造 OffscreenMapInput，
+/// 因此导出图与屏幕渲染完全一致（瓦片/地形/矢量/注记/路线/GPS/图层开关）。
+fn export_current_map(window: &FerrisNavWindow, state: &SharedState) {
+    let lat = window.get_view_lat() as f64;
+    let lon = window.get_view_lon() as f64;
+    let zoom = window.get_zoom() as f64;
+    let night = window.get_night();
+    let tiles = collect_tiles(state, lat, lon, zoom);
+
+    let layers = ferrisnav::map::layers::LayerSet::from_settings(&state.borrow().settings);
+    let hillshade_on = state.borrow().settings.get_bool(
+        ferrisnav::core::settings::K_HILLSHADE, false) && layers.enabled("terrain");
+    let terrain_tiles = if hillshade_on {
+        state.borrow_mut().collect_terrain(lat, lon, zoom)
+    } else {
+        Vec::new()
+    };
+
+    let map_key = ensure_map_objects(state, zoom);
+    let gps_point = if window.get_gps_valid() {
+        (Some(window.get_gps_lat() as f64), Some(window.get_gps_lon() as f64))
+    } else {
+        (Some(lat), Some(lon))
+    };
+    let st = state.borrow();
+    let style = st.style.as_ref();
+    let (obf_file, obf_objects) = match map_key {
+        Some(key) => (
+            st.obf_file.as_ref(),
+            st.map_objects.get(&key).map(|v| v.as_slice()).unwrap_or(&[]),
+        ),
+        None => (None, &[] as &[MapObject]),
+    };
+    let visible_objects = if obf_file.is_some() {
+        visible_map_objects(obf_objects, lat, lon, zoom, 480, 800)
+    } else {
+        Vec::new()
+    };
+    let style_ctx = ferrisnav::map::style_engine::RenderContext {
+        night,
+        road_style: st.settings.get("render.roadStyle", "default"),
+        app_mode: st.settings.get(ferrisnav::core::settings::K_VEHICLE, "car"),
+        apply_if_enabled: st.settings.get_bool(ferrisnav::core::settings::K_APPLY_IF, true),
+        object_tags: None,
+    };
+    let route_points = st.route_points.clone();
+
+    let input = ferrisnav::core::offscreen_map::OffscreenMapInput {
+        view_lat: lat,
+        view_lon: lon,
+        zoom,
+        width: 480,
+        height: 800,
+        obf_file,
+        obf_objects: &visible_objects,
+        gps_lat: gps_point.0,
+        gps_lon: gps_point.1,
+        route_points: &route_points,
+        tiles: &tiles,
+        terrain_tiles: &terrain_tiles,
+        terrain_view_zoom: zoom,
+        layers: Some(&layers),
+        style,
+        style_ctx,
+        night,
+    };
+
+    let image = match ferrisnav::core::offscreen_map::render_to_image(&input) {
+        Ok(img) => img,
+        Err(e) => {
+            window.set_hint(format!("导出渲染失败: {}", e).into());
+            return;
+        }
+    };
+
+    // 保存到 ~/.navdesktop/exports/map-<timestamp>.png
+    let dirs = std::env::var("USERPROFILE")
+        .or_else(|_| std::env::var("HOME"))
+        .unwrap_or_else(|_| ".".to_string());
+    let out_dir = std::path::Path::new(&dirs).join(".navdesktop").join("exports");
+    if let Err(e) = std::fs::create_dir_all(&out_dir) {
+        window.set_hint(format!("创建导出目录失败: {}", e).into());
+        return;
+    }
+    let ts = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let out_path = out_dir.join(format!("map-{}.png", ts));
+    match image.save(&out_path) {
+        Ok(_) => {
+            window.set_hint(format!("已导出: {}", out_path.display()).into());
+        }
+        Err(e) => {
+            window.set_hint(format!("保存 PNG 失败: {}", e).into());
+        }
     }
 }
 
