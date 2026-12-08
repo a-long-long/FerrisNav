@@ -42,9 +42,16 @@ impl DownloadItem {
     }
 
     pub fn download_url(&self) -> String {
+        // 对齐 OsmAnd DownloadUrlParam：不同 type 用不同 query 参数
         let kind = match self.kind.as_str() {
-            "slope" => "slope=yes", "hillshade" => "hillshade=yes",
-            "geotiff" => "geotiff=yes", "weather" => "weather=yes",
+            "slope" => "slope=yes",
+            "hillshade" => "hillshade=yes",
+            "geotiff" => "geotiff=yes",
+            "weather" => "weather=yes",
+            "srtm" => "srtm=yes",
+            "wiki" => "wiki=yes",
+            "travel" => "travel=yes",
+            "depth" => "srtm=yes",
             _ => "standard=yes",
         };
         format!("https://download.osmand.net/download?{}&file={}", kind, self.name)
@@ -230,6 +237,23 @@ mod tests {
         assert_eq!(items[0].country(), "China_beijing");
         assert!(items[0].download_url().contains("standard=yes"));
         assert!(items[1].download_url().contains("hillshade=yes"));
+    }
+
+    /// P2 #2：扩展包 type 的下载 URL 参数
+    #[test]
+    fn extension_pack_download_urls() {
+        let make = |kind: &str| DownloadItem {
+            name: format!("Region_{}.obf.zip", kind),
+            size_mb: 1.0, date: String::new(), description: String::new(),
+            kind: kind.into(),
+        };
+        assert!(make("wiki").download_url().contains("wiki=yes"));
+        assert!(make("travel").download_url().contains("travel=yes"));
+        assert!(make("srtm").download_url().contains("srtm=yes"));
+        // depth 是 srtm 的旧称，URL 参数归一到 srtm
+        assert!(make("depth").download_url().contains("srtm=yes"));
+        // 未知 type 走 standard
+        assert!(make("custom").download_url().contains("standard=yes"));
     }
 
     #[test]

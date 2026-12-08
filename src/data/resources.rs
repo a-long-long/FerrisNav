@@ -93,10 +93,34 @@ impl ResourceKind {
     }
 
     /// 按 OsmAnd 官方文件命名约定分类
+    /// 命名约定（对齐 IndexConstants.java）：
+    ///   <Region>_wiki.obf       → Wiki 离线百科
+    ///   <Region>_travel.obf     → Travel 旅游指南
+    ///   <Region>_srtm.obf       → SRTM 海拔（旧版 depth）
+    ///   <Region>_hillshade.obf / _hillshade.zip → 山体阴影
+    ///   <Region>_slope.obf / _slope.zip           → 坡度
+    ///   <Region>_roads.obf      → 路由路网
+    ///   <Region>.obf            → 通用地图
     pub fn from_file_name(name: &str) -> Self {
         let lower = name.to_ascii_lowercase();
-        if lower.ends_with(".srtm.obf") { return Self::Srtm; }
-        if lower.ends_with(".road.obf") { return Self::Road; }
+        if lower.contains("_wiki") && (lower.ends_with(".obf") || lower.ends_with(".zip")) {
+            return Self::Wiki;
+        }
+        if lower.contains("_travel") && (lower.ends_with(".obf") || lower.ends_with(".zip")) {
+            return Self::Travel;
+        }
+        if lower.ends_with(".srtm.obf") || lower.contains("_srtm") {
+            return Self::Srtm;
+        }
+        if lower.ends_with(".road.obf") || lower.contains("_roads") {
+            return Self::Road;
+        }
+        if lower.contains("hillshade") {
+            return Self::Hillshade;
+        }
+        if lower.contains("slope") {
+            return Self::Slope;
+        }
         if lower.ends_with(".basemap.obf") || lower.contains("basemap") { return Self::Basemap; }
         if lower.ends_with(".obf") { return Self::Map; }
         if lower.ends_with(".ocbf") { return Self::Regions; }
@@ -339,12 +363,20 @@ impl ResourceManager {
         }
     }
 
-    /// 扫描本地已安装资源（根目录 + srtm/roads/nautical），补齐随包资源登记
+    /// 扫描本地已安装资源（根目录 + 各类型子目录），补齐随包资源登记
+    /// 子目录约定（对齐 IndexConstants.java）：
+    ///   srtm/    海拔 DEM（旧称 depth）
+    ///   roads/   路由路网
+    ///   wiki/    离线百科
+    ///   travel/  旅游指南
+    ///   hillshade/ 山体阴影栅格
+    ///   slope/   坡度栅格
+    ///   nautical/ 海图
     pub fn scan_installed(&mut self) -> Result<usize, String> {
         fs::create_dir_all(&self.dir)
             .map_err(|e| format!("创建资源目录失败: {}", e))?;
         let mut candidates = Vec::new();
-        for sub in ["", "srtm", "roads", "nautical"] {
+        for sub in ["", "srtm", "roads", "wiki", "travel", "hillshade", "slope", "nautical"] {
             let dir = if sub.is_empty() { self.dir.clone() } else { self.dir.join(sub) };
             if let Ok(rd) = fs::read_dir(&dir) {
                 for entry in rd.flatten() {
@@ -1195,5 +1227,49 @@ mod tests {
         let pending = mgr.pending_updates();
         assert_eq!(pending.len(), 1);
         assert_eq!(pending[0].id, "a.obf");
+    }
+
+    /// P2 #2：官方扩展包文件名分类（wiki/travel/srtm/hillshade/slope）
+    #[test]
+    fn classifies_extension_pack_file_names() {
+        assert_eq!(ResourceKind::from_file_name("China_wiki.obf"), ResourceKind::Wiki);
+        assert_eq!(ResourceKind::from_file_name("China_wiki.zip"), ResourceKind::Wiki);
+        assert_eq!(ResourceKind::from_file_name("Europe_travel.obf"), ResourceKind::Travel);
+        assert_eq!(ResourceKind::from_file_name("Europe_travel.zip"), ResourceKind::Travel);
+        assert_eq!(ResourceKind::from_file_name("US_srtm.obf"), ResourceKind::Srtm);
+        assert_eq!(ResourceKind::from_file_name("France_roads.obf"), ResourceKind::Road);
+        assert_eq!(ResourceKind::from_file_name("World_hillshade.obf"), ResourceKind::Hillshade);
+        assert_eq!(ResourceKind::from_file_name("World_hillshade.zip"), ResourceKind::Hillshade);
+        assert_eq!(ResourceKind::from_file_name("Alps_slope.obf"), ResourceKind::Slope);
+        assert_eq!(ResourceKind::from_file_name("Germany.obf"), ResourceKind::Map);
+        // 兜底：未知文件仍归 Other
+        assert_eq!(ResourceKind::from_file_name("notes.txt"), ResourceKind::Other);
+    }
+
+    /// P2 #2：scan_installed 扫到 wiki/travel 等子目录
+    #[test]
+    fn scan_installed_finds_extension_pack_subdirs() {
+        let dir = temp_dir("scan-ext");
+        // 建子目录并放文件
+        for sub in ["wiki", "travel", "srtm"] {
+            std::fs::create_dir_all(dir.join(sub)).unwrap();
+            std::fs::write(dir.join(sub).join(format!("Test_{}.obf", sub)), b"data").unwrap();
+        }
+        // 根目录放一个普通地图
+        std::fs::write(dir.join("Test_Map.obf"), b"data").unwrap();
+
+        let mut mgr = ResourceManager::new(dir.clone());
+        let added = mgr.scan_installed().unwrap();
+        assert!(added >= 4, "应扫到 4 个文件: added={}", added);
+
+        // 分类断言
+        let wiki = mgr.list().iter().find(|r| r.kind == ResourceKind::Wiki);
+        let travel = mgr.list().iter().find(|r| r.kind == ResourceKind::Travel);
+        let srtm = mgr.list().iter().find(|r| r.kind == ResourceKind::Srtm);
+        assert!(wiki.is_some(), "应有 Wiki 记录");
+        assert!(travel.is_some(), "应有 Travel 记录");
+        assert!(srtm.is_some(), "应有 Srtm 记录");
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }
