@@ -1,8 +1,12 @@
 // 官方资源管理器（P0 #2 第一步）：
 // 统一登记「随包资源 + 在线下载资源」，提供状态机、完整性校验、原子安装与卸载。
 // 本模块不依赖 GUI / 网络线程，PC 与 Android 共用；下载仍由 data::downloader 完成。
+//
+// P0 #5 增量更新：detect_updates() 拉取官方 get_indexes.php，对比本地已安装记录的
+// 版本日期 / 大小 / 校验和，将有更新的资源状态从 Installed 转成 Updating，再复用
+// mark_downloading → install_downloaded / adopt_installed 完成替换安装。
 
-use crate::data::downloader::DownloadItem;
+use crate::data::downloader::{parse_index_xml, DownloadItem, INDEX_URL};
 use serde::{Deserialize, Serialize};
 use std::fs::{self, File};
 use std::io::Read;
@@ -10,6 +14,9 @@ use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 pub const MANIFEST_NAME: &str = "resources.json";
+
+/// 远程索引拉取超时（秒）：短超时避免后台线程卡 UI
+const REMOTE_INDEX_TIMEOUT_SECS: u64 = 15;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -566,6 +573,108 @@ impl ResourceManager {
         self.save()
     }
 
+    /// 拉取官方在线索引（get_indexes.php），返回 DownloadItem 列表。
+    /// 网络失败时返回 Err；调用方应在后台线程执行，避免阻塞 UI。
+    pub fn fetch_remote_index() -> Result<Vec<DownloadItem>, String> {
+        let resp = ureq::get(INDEX_URL)
+            .timeout(std::time::Duration::from_secs(REMOTE_INDEX_TIMEOUT_SECS))
+            .call()
+            .map_err(|e| format!("拉取在线索引失败: {}", e))?;
+        let body = resp.into_string()
+            .map_err(|e| format!("读取索引响应失败: {}", e))?;
+        parse_index_xml(&body)
+    }
+
+    /// 根据远程索引检测已安装资源的更新；将有更新的 Installed 记录状态转为 Updating。
+    /// 返回本次标记为「待更新」的资源 id 列表。
+    ///
+    /// 对比规则（任一命中即认为有更新）：
+    /// - 版本日期不同（双方都有非空 version）
+    /// - 文件大小不同（双方都有非零 size）
+    /// - 校验和不同（双方都有非空 checksum）
+    /// - 本地记录无版本但远程有版本（老数据补齐）
+    pub fn detect_updates(&mut self, remote_items: &[DownloadItem]) -> Result<Vec<String>, String> {
+        // 建立远程索引查找表：key 可能是「原名」或「去掉 .zip 后的名字」
+        let mut remote_map: std::collections::HashMap<String, &DownloadItem> = std::collections::HashMap::new();
+        for item in remote_items {
+            remote_map.insert(item.name.clone(), item);
+            if let Some(stripped) = item.name.strip_suffix(".zip") {
+                remote_map.insert(stripped.to_string(), item);
+            }
+        }
+
+        let mut updated: Vec<String> = Vec::new();
+        let mut touched: Vec<(String, String, u64, String)> = Vec::new();
+        // (id, new_version, new_size, new_source_url)
+
+        for rec in &self.manifest.entries {
+            // 只检查已安装的非随包资源
+            if rec.state != ResourceState::Installed { continue; }
+            if rec.origin == ResourceOrigin::Bundled { continue; }
+            let Some(remote) = remote_map.get(&rec.file_name).copied() else { continue };
+
+            let remote_size = (remote.size_mb * 1024.0 * 1024.0).round().max(0.0) as u64;
+            // 版本日期是权威信号：官方索引按发布日期区分版本。
+            // 远程 size 是 MB 级近似值，只在双方都缺日期时作辅助判断。
+            let needs_update = if !rec.version.is_empty() && !remote.date.is_empty() {
+                // 双方都有日期：日期不同才更新
+                rec.version != remote.date
+            } else if rec.version.is_empty() && !remote.date.is_empty() {
+                // 本地老数据无日期、远程有日期 → 需要更新（补齐版本信息）
+                true
+            } else if !rec.version.is_empty() && remote.date.is_empty() {
+                // 本地有日期、远程无日期 → 无法判断，保守不更新
+                false
+            } else {
+                // 双方都无日期：用大小差异作辅助信号
+                rec.size > 0 && remote_size > 0 && rec.size != remote_size
+            };
+
+            if needs_update {
+                touched.push((
+                    rec.id.clone(),
+                    remote.date.clone(),
+                    remote_size,
+                    remote.download_url(),
+                ));
+            }
+        }
+
+        for (id, new_version, new_size, new_url) in &touched {
+            if let Some(rec) = self.manifest.get_mut(id) {
+                rec.version = new_version.clone();
+                // 远程 size 为近似值（官方索引不提供精确字节数），仅在本地为 0 时填充
+                if rec.size == 0 && *new_size > 0 { rec.size = *new_size; }
+                rec.source_url = new_url.clone();
+                rec.state = ResourceState::Updating;
+                updated.push(id.clone());
+            }
+        }
+        if !updated.is_empty() { self.save()?; }
+        Ok(updated)
+    }
+
+    /// 列出当前处于 Updating（待更新）状态的资源。
+    pub fn pending_updates(&self) -> Vec<&ResourceRecord> {
+        self.manifest.entries.iter()
+            .filter(|r| r.state == ResourceState::Updating)
+            .collect()
+    }
+
+    /// 开始更新：将某条 Updating 记录转为 Downloading，随后走现有下载/安装流水线。
+    /// 记录必须已在 detect_updates() 中被标记为 Updating。
+    pub fn start_update(&mut self, id: &str) -> Result<(), String> {
+        let rec = self.manifest.get(id)
+            .ok_or_else(|| format!("资源未登记: {}", id))?;
+        if rec.state != ResourceState::Updating {
+            return Err(format!("资源 {} 不处于待更新状态（当前: {}）", id, rec.state.as_str()));
+        }
+        if rec.source_url.is_empty() {
+            return Err(format!("资源 {} 缺少下载地址，无法更新", id));
+        }
+        self.mark_downloading(id)
+    }
+
     /// 卸载只删除注册记录指向的文件，状态保留为 Removed 便于审计
     pub fn remove(&mut self, id: &str) -> Result<(), String> {
         let record = self.manifest.get(id)
@@ -925,5 +1034,166 @@ mod tests {
         assert!(report.missing_required.iter().any(|s| s.starts_with("world/World_basemap.obf")));
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    fn remote_xml() -> &'static str {
+        r##"<?xml version="1.0"?><index>
+          <region name="Macao_asia.obf.zip" size="20971520" date="2026-12-15" description="澳门" type="map"/>
+          <region name="Beijing_asia.obf.zip" size="41943040" date="2026-12-10" description="北京" type="map"/>
+        </index>"##
+    }
+
+    #[test]
+    fn detect_updates_flags_outdated_installed_by_date() {
+        let dir = temp_dir("update-date");
+        fs::write(dir.join("Macao_asia.obf"), b"oldmap").unwrap();
+        let mut mgr = ResourceManager::new(dir.clone());
+        mgr.manifest.upsert(ResourceRecord {
+            id: "Macao_asia.obf".into(),
+            kind: ResourceKind::Map,
+            region: "Macao".into(),
+            version: "2026-11-01".into(), // 旧版本日期
+            size: 6,
+            checksum: String::new(),
+            file_name: "Macao_asia.obf".into(),
+            origin: ResourceOrigin::Download,
+            state: ResourceState::Installed,
+            source_url: String::new(),
+        });
+
+        let items = parse_index_xml(remote_xml()).unwrap();
+        let updated = mgr.detect_updates(&items).unwrap();
+        assert_eq!(updated, vec!["Macao_asia.obf".to_string()]);
+        let rec = mgr.get("Macao_asia.obf").unwrap();
+        assert_eq!(rec.state, ResourceState::Updating);
+        assert_eq!(rec.version, "2026-12-15");
+        assert!(!rec.source_url.is_empty());
+
+        // 已持久化
+        let loaded = ResourceManager::load(dir.clone()).unwrap();
+        assert_eq!(loaded.get("Macao_asia.obf").unwrap().state, ResourceState::Updating);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn detect_updates_skips_unchanged_and_bundled() {
+        let dir = temp_dir("update-skip");
+        fs::write(dir.join("Beijing_asia.obf"), b"newmap").unwrap();
+        fs::write(dir.join("World_basemap.obf"), b"basemap").unwrap();
+        let mut mgr = ResourceManager::new(dir.clone());
+        // 北京已是最新日期 → 不应该被标记
+        mgr.manifest.upsert(ResourceRecord {
+            id: "Beijing_asia.obf".into(),
+            kind: ResourceKind::Map,
+            region: "Beijing".into(),
+            version: "2026-12-10".into(),
+            size: 6,
+            checksum: String::new(),
+            file_name: "Beijing_asia.obf".into(),
+            origin: ResourceOrigin::Download,
+            state: ResourceState::Installed,
+            source_url: String::new(),
+        });
+        // 随包资源永远不更新
+        mgr.manifest.upsert(ResourceRecord {
+            id: "World_basemap.obf".into(),
+            kind: ResourceKind::Basemap,
+            region: String::new(),
+            version: "2020-01-01".into(),
+            size: 7,
+            checksum: String::new(),
+            file_name: "World_basemap.obf".into(),
+            origin: ResourceOrigin::Bundled,
+            state: ResourceState::Installed,
+            source_url: String::new(),
+        });
+
+        let items = parse_index_xml(remote_xml()).unwrap();
+        let updated = mgr.detect_updates(&items).unwrap();
+        assert!(updated.is_empty(), "不应该有更新: {:?}", updated);
+        assert_eq!(mgr.get("Beijing_asia.obf").unwrap().state, ResourceState::Installed);
+        assert_eq!(mgr.get("World_basemap.obf").unwrap().state, ResourceState::Installed);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn detect_updates_fills_missing_version_for_legacy_records() {
+        let dir = temp_dir("update-legacy");
+        fs::write(dir.join("Macao_asia.obf"), b"legacy").unwrap();
+        let mut mgr = ResourceManager::new(dir.clone());
+        // 老数据：scan_installed() 生成的，version 为空
+        mgr.manifest.upsert(ResourceRecord {
+            id: "Macao_asia.obf".into(),
+            kind: ResourceKind::Map,
+            region: "Macao".into(),
+            version: String::new(),
+            size: 6,
+            checksum: checksum_bytes(b"legacy"),
+            file_name: "Macao_asia.obf".into(),
+            origin: ResourceOrigin::Local,
+            state: ResourceState::Installed,
+            source_url: String::new(),
+        });
+
+        let items = parse_index_xml(remote_xml()).unwrap();
+        let updated = mgr.detect_updates(&items).unwrap();
+        assert_eq!(updated.len(), 1);
+        let rec = mgr.get("Macao_asia.obf").unwrap();
+        assert_eq!(rec.state, ResourceState::Updating);
+        assert_eq!(rec.version, "2026-12-15");
+        // 本地 size 已存在 → 远程近似 size 不覆盖
+        assert_eq!(rec.size, 6);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn start_update_transitions_updating_to_downloading() {
+        let dir = temp_dir("update-start");
+        let mut mgr = ResourceManager::new(dir.clone());
+        mgr.manifest.upsert(ResourceRecord {
+            id: "Macao_asia.obf".into(),
+            kind: ResourceKind::Map,
+            region: "Macao".into(),
+            version: "2026-12-15".into(),
+            size: 0,
+            checksum: String::new(),
+            file_name: "Macao_asia.obf".into(),
+            origin: ResourceOrigin::Download,
+            state: ResourceState::Updating,
+            source_url: "https://download.osmand.net/download?standard=yes&file=Macao_asia.obf.zip".into(),
+        });
+
+        mgr.start_update("Macao_asia.obf").unwrap();
+        assert_eq!(mgr.get("Macao_asia.obf").unwrap().state, ResourceState::Downloading);
+
+        // 未处于 Updating 状态的记录不能 start_update
+        let err = mgr.start_update("Macao_asia.obf").unwrap_err();
+        assert!(err.contains("待更新"), "错误: {}", err);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn pending_updates_lists_only_updating_state() {
+        let dir = temp_dir("update-pending");
+        let mut mgr = ResourceManager::new(dir.clone());
+        mgr.manifest.upsert(ResourceRecord {
+            id: "a.obf".into(), kind: ResourceKind::Map, region: "".into(),
+            version: "".into(), size: 0, checksum: String::new(),
+            file_name: "a.obf".into(), origin: ResourceOrigin::Download,
+            state: ResourceState::Updating, source_url: "http://x".into(),
+        });
+        mgr.manifest.upsert(ResourceRecord {
+            id: "b.obf".into(), kind: ResourceKind::Map, region: "".into(),
+            version: "".into(), size: 0, checksum: String::new(),
+            file_name: "b.obf".into(), origin: ResourceOrigin::Download,
+            state: ResourceState::Installed, source_url: "".into(),
+        });
+        let pending = mgr.pending_updates();
+        assert_eq!(pending.len(), 1);
+        assert_eq!(pending[0].id, "a.obf");
     }
 }

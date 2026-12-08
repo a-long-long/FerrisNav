@@ -1058,7 +1058,7 @@ fn apply_custom_tile(w: &FerrisNavWindow, state: &SharedState) {
 
 /// 后台拉取 OsmAnd get_indexes.php，不阻塞 UI
 fn refresh_download_index(w: &FerrisNavWindow, state: &SharedState) {
-    use ferrisnav::data::downloader::{parse_index_xml, DownloadItem, INDEX_URL};
+    use ferrisnav::data::downloader::DownloadItem;
     use std::sync::mpsc;
 
     let (tx, rx) = mpsc::channel::<Result<Vec<DownloadItem>, String>>();
@@ -1070,12 +1070,8 @@ fn refresh_download_index(w: &FerrisNavWindow, state: &SharedState) {
     refresh_business_text(w, state);
     w.set_hint("正在获取 OsmAnd 地图索引…".into());
     std::thread::spawn(move || {
-        let result = (|| -> Result<Vec<DownloadItem>, String> {
-            let body = ureq::get(INDEX_URL).call()
-                .map_err(|e| format!("请求索引失败: {}", e))?
-                .into_string().map_err(|e| format!("读取索引失败: {}", e))?;
-            parse_index_xml(&body)
-        })();
+        // 复用 ResourceManager::fetch_remote_index()：统一超时与错误信息
+        let result = ferrisnav::data::resources::ResourceManager::fetch_remote_index();
         let _ = tx.send(result);
     });
 }
@@ -1120,12 +1116,26 @@ fn poll_downloads(w: &FerrisNavWindow, state: &SharedState) {
                 let dir = state.borrow().download.dir().to_string_lossy().to_string();
                 {
                     let mut st = state.borrow_mut();
+                    // P0 #5：增量更新检测 —— 用完整在线索引对比已安装资源
+                    let pending = match st.resources.detect_updates(&items) {
+                        Ok(v) => v,
+                        Err(e) => {
+                            eprintln!("检测资源更新失败: {}", e);
+                            Vec::new()
+                        }
+                    };
                     st.resources.upsert_available_items(&items);
                     if let Err(e) = st.resources.save() {
                         eprintln!("保存资源清单失败: {}", e);
                     }
                     st.download_items = items;
-                    st.download_status = format!("索引已加载 {} 个地图区域 · 目录 {}", count, dir);
+                    if pending.is_empty() {
+                        st.download_status = format!("索引已加载 {} 个地图区域 · 目录 {}", count, dir);
+                    } else {
+                        st.download_status = format!(
+                            "索引已加载 {} 个区域 · 发现 {} 项待更新: {}",
+                            count, pending.len(), pending.join(", "));
+                    }
                 }
                 changed = true;
             }
