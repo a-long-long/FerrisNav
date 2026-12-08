@@ -139,4 +139,26 @@ mod tests {
         let p = OsrmPlanner::new();
         assert!(p.poll().is_none()); // 未请求时无结果，不阻塞
     }
+
+    #[test]
+    fn parse_geojson_extracts_route_metadata() {
+        // P1 #3：验证 OSRM 返回的距离/时长被正确映射到 Route
+        let body = r#"{
+            "code": "Ok",
+            "routes": [{
+                "distance": 5432.1,
+                "duration": 480.5,
+                "geometry": {"coordinates": [[116.4,39.9],[116.5,39.95],[116.6,40.0]]}
+            }]
+        }"#;
+        let r = parse_geojson(body).unwrap();
+        assert_eq!(r.points.len(), 3);
+        assert_eq!(r.source, "OSRM 在线路由");
+        assert!((r.total_distance - 5432.1).abs() < 1.0);
+        assert!((r.total_time - 480.5).abs() < 1.0);
+        // 累积距离单调递增
+        for i in 1..r.cum.len() {
+            assert!(r.cum[i] > r.cum[i-1], "cum[{}] 应大于 cum[{}]", i, i-1);
+        }
+    }
 }

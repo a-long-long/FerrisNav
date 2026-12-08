@@ -164,6 +164,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         gtfs,
         gtfs_status,
         gps_auto_probe_until: None,
+        osrm_planner: ferrisnav::route::osrm::OsrmPlanner::new(),
+        osrm_pending: None,
     }));
     {
         let mut st = state.borrow_mut();
@@ -630,6 +632,10 @@ struct AppState {
     gtfs_status: String,
     /// 自动探测中：到时仍无有效 NMEA 定位则回退模拟源
     gps_auto_probe_until: Option<std::time::Instant>,
+    /// P1 #3 OSRM 在线路由兜底：A* 失败时自动切换
+    osrm_planner: ferrisnav::route::osrm::OsrmPlanner,
+    /// 等待中的 OSRM 请求上下文：(from, to, from_label, dest_name)
+    osrm_pending: Option<((f64, f64), (f64, f64), String, String)>,
 }
 
 impl AppState {
@@ -1174,6 +1180,48 @@ fn poll_downloads(w: &FerrisNavWindow, state: &SharedState) {
         state.borrow_mut().download_status = status;
         changed = true;
     }
+
+    // P1 #3：轮询 OSRM 在线路由兜底结果
+    let osrm_result = {
+        let st = state.borrow();
+        st.osrm_planner.poll()
+    };
+    if let Some(result) = osrm_result {
+        let pending = {
+            let mut st = state.borrow_mut();
+            st.osrm_pending.take()
+        };
+        match result.route {
+            Ok(route) => {
+                let pts: Vec<(f64, f64)> = route.points.iter().copied().collect();
+                let (from_label, dest_name) = pending
+                    .map(|(_, _, fl, dn)| (fl, dn))
+                    .unwrap_or_else(|| ("起点".into(), "终点".into()));
+                let text = format!("路线（在线兜底）：{} → {}\n{:.1} km · {:.0} 分钟 · {}",
+                    from_label, dest_name,
+                    route.total_distance / 1000.0, route.total_time / 60.0, route.source);
+                let mut st = state.borrow_mut();
+                st.route_points = pts.clone();
+                st.download_status = format!("OSRM 在线路由完成（{} 点）", pts.len());
+                drop(st);
+                w.set_route_text(text.into());
+                w.set_hint(format!("已用 OSRM 规划到 {}", dest_name).into());
+                render_map_frame(w, state, &pts);
+                changed = true;
+            }
+            Err(e) => {
+                let mut st = state.borrow_mut();
+                st.route_points.clear();
+                st.download_status = format!("OSRM 在线路由失败: {}", e);
+                drop(st);
+                w.set_route_text("路线：本地与在线路由均失败".into());
+                w.set_hint(format!("OSRM 请求失败: {}，请检查网络或更换目的地", e).into());
+                render_map_frame(w, state, &[]);
+                changed = true;
+            }
+        }
+    }
+
     if changed {
         refresh_business_text(w, state);
     }
@@ -1688,14 +1736,15 @@ fn plan_route(w: &FerrisNavWindow, state: &SharedState) {
             render_map_frame(w, state, &pts);
         }
         None => {
-            let pts = {
-                let mut st = state.borrow_mut();
-                st.route_points.clear();
-                Vec::new()
-            };
-            w.set_route_text("路线：本地路网规划失败（起终点不在同一路网）".into());
-            w.set_hint("A* 未找到路径，请换一个目的地".into());
-            render_map_frame(w, state, &pts);
+            // P1 #3：A* 失败 → 自动 OSRM 在线兜底
+            let mut st = state.borrow_mut();
+            st.route_points.clear();
+            st.osrm_pending = Some((from, to, from_label.to_string(), dest_name.clone()));
+            st.osrm_planner.request(from, to);
+            w.set_route_text(format!("路线：本地路网未连通，正在请求在线路由（OSRM）…\n{} → {}",
+                from_label, dest_name).into());
+            w.set_hint("A* 未找到路径，已自动切换到 OSRM 在线路由".into());
+            render_map_frame(w, state, &[]);
         }
     }
 }
