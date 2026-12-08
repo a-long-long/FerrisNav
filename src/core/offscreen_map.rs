@@ -594,4 +594,78 @@ mod tests {
         }
         assert!(has_dark, "casing underlay should be visible");
     }
+
+    /// P1 #11：完整地图渲染回归测试 — 验证输出非空且包含路线
+    #[test]
+    fn render_regression_basic_map() {
+        use crate::map::style_engine::RenderContext;
+        let input = OffscreenMapInput {
+            width: 200,
+            height: 150,
+            view_lat: 31.23,
+            view_lon: 121.47,
+            zoom: 14.0,
+            night: false,
+            obf_objects: &[],
+            obf_file: None,
+            gps_lat: None,
+            gps_lon: None,
+            route_points: &[(31.228, 121.468), (31.232, 121.472)],
+            tiles: &[],
+            style: None,
+            style_ctx: RenderContext::default(),
+        };
+        let img = render_to_image(&input).expect("渲染应成功");
+        assert_eq!(img.width(), 200);
+        assert_eq!(img.height(), 150);
+        // 验证背景已填充（图中应有浅色像素）
+        let mut has_light_bg = false;
+        for y in (0..150).step_by(10) {
+            for x in (0..200).step_by(10) {
+                let px = img.get_pixel(x, y);
+                if px[0] > 200 && px[1] > 200 { has_light_bg = true; }
+            }
+        }
+        assert!(has_light_bg, "白天应有浅色背景像素");
+        // 验证路线已绘制（图中有非背景色像素）
+        let bg = (242, 239, 232);
+        let mut has_route = false;
+        for y in 0..150 {
+            for x in 0..200 {
+                let px = img.get_pixel(x, y);
+                if (px[0] as i32 - bg.0 as i32).abs() > 30
+                    || (px[1] as i32 - bg.1 as i32).abs() > 30
+                    || (px[2] as i32 - bg.2 as i32).abs() > 30 {
+                    has_route = true;
+                    break;
+                }
+            }
+        }
+        assert!(has_route, "应包含路线像素");
+    }
+
+    /// P1 #11：夜间模式渲染回归
+    #[test]
+    fn render_regression_night_mode() {
+        use crate::map::style_engine::RenderContext;
+        let input = OffscreenMapInput {
+            width: 100,
+            height: 100,
+            view_lat: 31.23,
+            view_lon: 121.47,
+            zoom: 14.0,
+            night: true,
+            obf_objects: &[],
+            obf_file: None,
+            gps_lat: None,
+            gps_lon: None,
+            route_points: &[],
+            tiles: &[],
+            style: None,
+            style_ctx: RenderContext::default(),
+        };
+        let img = render_to_image(&input).expect("夜间渲染应成功");
+        let center = img.get_pixel(50, 50);
+        assert!(center[0] < 60 && center[1] < 60, "夜间背景应为深色，got {:?}", center);
+    }
 }
