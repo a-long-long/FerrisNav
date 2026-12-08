@@ -67,7 +67,8 @@ pub fn read_address_name_index(file: &ObfFile) -> Result<NameIndex, String> {
     Ok(out)
 }
 
-fn parse_name_index(buf: &[u8], out: &mut NameIndex) -> Result<(), String> {
+/// 通用 nameIndex 解析（addressIndex / poiIndex 共用）
+pub fn parse_name_index(buf: &[u8], out: &mut NameIndex) -> Result<(), String> {
     let mut c = Cursor::new(buf);
     let mut keys: HashMap<usize, String> = HashMap::new();
     while let Some((field, wire)) = c.tag() {

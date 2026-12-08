@@ -9,6 +9,7 @@
 //   4. Atom 坐标 = (sint32 delta + boxTile << (24 - zoom)) << 7（升到 31 级）
 
 use crate::map::obf::{Cursor, ObfFile, WT_FIXED32_LEN};
+use crate::map::obf_nameindex::{parse_name_index, NameIndex};
 use crate::model::proj::{lat_to_y31, lon_to_x31, x31_to_lon, y31_to_lat};
 use std::collections::{HashMap, HashSet};
 
@@ -55,6 +56,7 @@ pub struct PoiIndex {
     pub categories: Vec<PoiCategory>,
     pub pois: Vec<Poi>,
     pub subtypes_count: usize, // 解析到的 subtypesTable 项数（诊断用）
+    pub name_index: NameIndex, // P0 #3: POI 名称搜索索引（原 field 4 跳过）
     // 派生索引（由 build_indexes 构建，read_poi_index 自动调用）
     name_bigrams: HashMap<String, Vec<usize>>,
     subcat_index: HashMap<String, Vec<usize>>,
@@ -113,6 +115,16 @@ impl PoiIndex {
         });
         out.truncate(limit);
         out
+    }
+
+    /// P0 #3: 用 nameIndex 做名称搜索（与 POI 表互补，命中即返回完整还原名）
+    pub fn search_name_index(&self, query: &str, limit: usize) -> Vec<&crate::map::obf_nameindex::NameIndexEntry> {
+        self.name_index.search(query, limit)
+    }
+
+    /// nameIndex 条目总数（诊断用）
+    pub fn name_index_len(&self) -> usize {
+        self.name_index.entries.len()
     }
 
     /// 按中文关键词→类别搜索（对齐 PoiCategories.java 的词表）
@@ -226,9 +238,13 @@ fn parse_poi_region(buf: &[u8], bbox: Option<(i32, i32, i32, i32)>, out: &mut Po
                 let s = c.take(n).ok_or("category 越界")?;
                 if let Some(cat) = parse_category(s) { categories.push(cat); }
             }
-            4 if wire == WT_FIXED32_LEN => { // nameIndex（按名搜索），首版跳过
+            4 if wire == WT_FIXED32_LEN => { // nameIndex（P0 #3: 接入解析）
                 let n = c.obf_len().ok_or("nameIndex 长度错误")?;
-                c.take(n).ok_or("nameIndex 越界")?;
+                let block = c.take(n).ok_or("nameIndex 越界")?;
+                if let Err(e) = parse_name_index(block, &mut out.name_index) {
+                    // nameIndex 损坏不阻断 POI 主体解析，仅记录
+                    eprintln!("warn: poi name_index parse failed: {}", e);
+                }
             }
             5 if wire == 2 => { // subtypesTable：varint 长度（Java readRawVarint32）
                 let n = c.varint().ok_or("subtypesTable 长度错误")? as usize;
@@ -537,6 +553,37 @@ mod tests {
         let b = idx.search_in_view(39.0, 39.0, 117.0, 117.0, 10);
         assert_eq!(b.len(), 1);
         assert_eq!(b[0].id, 1);
+    }
+
+    #[test]
+    fn poi_name_index_defaults_empty() {
+        // P0 #3: PoiIndex 现在持有 nameIndex 字段，未解析时为空
+        let idx = fixture();
+        assert_eq!(idx.name_index_len(), 0);
+        assert!(idx.search_name_index("任意", 5).is_empty());
+    }
+
+    #[test]
+    fn poi_name_index_accepts_parsed_entries() {
+        // 手工塞几个条目，模拟 field 4 nameIndex 解析后的状态
+        let mut idx = fixture();
+        use crate::map::obf_nameindex::NameIndexEntry;
+        idx.name_index.entries.push(NameIndexEntry {
+            name: "中国工商银行".into(),
+            prefix: "中国".into(),
+            kind: 4, // street-like
+            shift: 0,
+        });
+        idx.name_index.entries.push(NameIndexEntry {
+            name: "人民广场".into(),
+            prefix: "人民".into(),
+            kind: 1,
+            shift: 0,
+        });
+        assert_eq!(idx.name_index_len(), 2);
+        let hits = idx.search_name_index("工商", 5);
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].name, "中国工商银行");
     }
 
     #[test]
