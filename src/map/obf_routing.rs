@@ -161,6 +161,7 @@ fn parse_route_data_block(buf: &[u8], rules: &[(u32, String, String)], base_x: i
     let mut c = Cursor::new(buf);
     let mut id_table: Vec<i64> = Vec::new();
     let mut objects: Vec<RouteDataObject> = Vec::new();
+    let mut string_table: Vec<String> = Vec::new();
     while let Some((field, wire)) = c.tag() {
         match field {
             5 if wire == 2 => {
@@ -179,13 +180,14 @@ fn parse_route_data_block(buf: &[u8], rules: &[(u32, String, String)], base_x: i
             6 if wire == 2 => {
                 let n = c.varint().ok_or("dataObject 长度错误")? as usize;
                 let s = c.take(n).ok_or("dataObject 越界")?;
-                if let Some(obj) = parse_route_data_object(s, rules, base_x, base_y) {
+                if let Some(obj) = parse_route_data_object(s, rules, base_x, base_y, &string_table) {
                     objects.push(obj);
                 }
             }
-            8 if wire == 2 => { // stringTable，名称回填已在 object 内完成（首版简化）
+            8 if wire == 2 => { // P0 #4: stringTable → 名称回填
                 let n = c.varint().ok_or("stringTable 长度错误")? as usize;
-                c.take(n).ok_or("stringTable 越界")?;
+                let s = c.take(n).ok_or("stringTable 越界")?;
+                string_table = parse_string_table(s);
             }
             _ => { c.skip(wire).ok_or("dataBlock 字段错误")?; }
         }
@@ -199,7 +201,47 @@ fn parse_route_data_block(buf: &[u8], rules: &[(u32, String, String)], base_x: i
     Ok(())
 }
 
-fn parse_route_data_object(buf: &[u8], rules: &[(u32, String, String)], base_x: i32, base_y: i32) -> Option<RouteDataObject> {
+/// 解析 IndexedStringTable：field 4 = IndexedStringTable 包装；内 field 1 = repeated string
+fn parse_string_table(buf: &[u8]) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut c = Cursor::new(buf);
+    while let Some((f, w)) = c.tag() {
+        match (f, w) {
+            // IndexedStringTable 顶层：field 4 wire 2
+            (4, 2) => {
+                let n = match c.varint() { Some(v) => v as usize, None => break };
+                let inner = match c.take(n) { Some(s) => s, None => break };
+                // 内部是 repeated string (field 1, wire 2)
+                let mut sc = Cursor::new(inner);
+                while let Some((sf, sw)) = sc.tag() {
+                    if sf == 1 && sw == 2 {
+                        let sn = match sc.varint() { Some(v) => v as usize, None => break };
+                        match sc.take(sn) {
+                            Some(s) => if let Ok(st) = std::str::from_utf8(s) { out.push(st.to_string()); },
+                            None => break,
+                        }
+                    } else {
+                        match sc.skip(sw) { Some(_) => {}, None => break }
+                    }
+                }
+            }
+            // 兼容：裸 repeated string 列表（field 1, wire 2）
+            (1, 2) => {
+                let n = match c.varint() { Some(v) => v as usize, None => break };
+                match c.take(n) {
+                    Some(s) => if let Ok(st) = std::str::from_utf8(s) { out.push(st.to_string()); },
+                    None => break,
+                }
+            }
+            (_, w) => {
+                match c.skip(w) { Some(_) => {}, None => break }
+            }
+        }
+    }
+    out
+}
+
+fn parse_route_data_object(buf: &[u8], rules: &[(u32, String, String)], base_x: i32, base_y: i32, string_table: &[String]) -> Option<RouteDataObject> {
     let mut c = Cursor::new(buf);
     let mut points_x = Vec::new();
     let mut points_y = Vec::new();
@@ -231,14 +273,15 @@ fn parse_route_data_object(buf: &[u8], rules: &[(u32, String, String)], base_x: 
             }
             12 if wire == 0 => { id = c.varint()? as i64; }
             14 if wire == 2 => {
-                // stringNames: [tagId, stringTableIndex] varint 对（首版只记录索引为占位）
+                // P0 #4: stringNames [tagId, stringTableIndex] varint 对 → 用 string_table 还原
                 let n = c.varint()? as usize;
                 let s = c.take(n)?;
                 let mut sc = Cursor::new(s);
                 while !sc.eof() {
                     let tag = sc.varint()? as u32;
-                    let _idx = sc.varint()? as u32;
-                    names.push((tag, String::new()));
+                    let idx = sc.varint()? as usize;
+                    let name = string_table.get(idx).cloned().unwrap_or_default();
+                    names.push((tag, name));
                 }
             }
             _ => { c.skip(wire)?; }
@@ -269,5 +312,66 @@ fn parse_speed(s: &str) -> f32 {
             let n: f32 = s.split_whitespace().next().and_then(|p| p.parse().ok()).unwrap_or(0.0);
             if s.contains("mph") { n * 1.60934 / 3.6 } else { n / 3.6 }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn string_table_parses_repeated_strings() {
+        // 兼容格式：裸 repeated string (field 1, wire 2)
+        let mut buf = Vec::new();
+        // "南京东路" = 12 bytes
+        buf.push(0x0a);
+        buf.push(12);
+        buf.extend_from_slice("南京东路".as_bytes());
+        // "人民广场" = 12 bytes
+        buf.push(0x0a);
+        buf.push(12);
+        buf.extend_from_slice("人民广场".as_bytes());
+
+        let table = parse_string_table(&buf);
+        assert_eq!(table.len(), 2);
+        assert_eq!(table[0], "南京东路");
+        assert_eq!(table[1], "人民广场");
+    }
+
+    #[test]
+    fn route_object_resolves_names_from_string_table() {
+        // 构造一个最小 RouteDataObject：2 个 point + 1 个 stringName 对
+        // field 1 (points): 2 个 sint32 delta
+        let mut points = Vec::new();
+        points.push(0x08); // field 1, wire 0? 不，points 是 length-delimited
+        // 简化：手写 points 块
+        let mut points_payload = Vec::new();
+        // dx = 10, dy = 0 (sint32: 20, 0)
+        points_payload.push(20);
+        points_payload.push(0);
+        // dx = 5, dy = 5 (sint32: 10, 10)
+        points_payload.push(10);
+        points_payload.push(10);
+
+        let mut obj = Vec::new();
+        // field 1 (points)
+        obj.push(0x0a);
+        obj.push(points_payload.len() as u8);
+        obj.extend_from_slice(&points_payload);
+        // field 14 (stringNames): [tag=1, idx=0]
+        let mut sn = Vec::new();
+        sn.push(1); // tag
+        sn.push(0); // idx
+        obj.push(0x72); // field 14, wire 2 (0x72 = (14<<3)|2)
+        obj.push(sn.len() as u8);
+        obj.extend_from_slice(&sn);
+
+        let string_table = vec!["南京东路".to_string()];
+        let rules: Vec<(u32, String, String)> = Vec::new();
+        let route = parse_route_data_object(&obj, &rules, 0, 0, &string_table);
+        assert!(route.is_some());
+        let r = route.unwrap();
+        assert_eq!(r.names.len(), 1);
+        assert_eq!(r.names[0].1, "南京东路");
     }
 }
