@@ -631,6 +631,10 @@ struct SearchHit {
     lat: f64,
     lon: f64,
     source: String,
+    /// P1 #7：距搜索中心的距离（米），用于排序和显示
+    distance_m: f64,
+    /// P1 #7：匹配分数（越高越相关）
+    score: u32,
 }
 
 /// Slint 版业务状态（收藏 / 设置 / 轨迹 / 路线 / 搜索）
@@ -1561,6 +1565,32 @@ fn ensure_search_indexes(state: &SharedState) -> Result<String, String> {
 }
 
 /// 关键词搜索：合并本地 POI / 地址 / 公交站线，设置结果页数据
+/// P1 #7：Haversine 距离（米）
+fn haversine_m(lat1: f64, lon1: f64, lat2: f64, lon2: f64) -> f64 {
+    let r = 6371000.0;
+    let dlat = (lat2 - lat1).to_radians();
+    let dlon = (lon2 - lon1).to_radians();
+    let a = (dlat / 2.0).sin().powi(2)
+        + lat1.to_radians().cos() * lat2.to_radians().cos() * (dlon / 2.0).sin().powi(2);
+    2.0 * r * a.sqrt().asin()
+}
+
+/// P1 #7：名称匹配分数（越高越相关）
+fn score_match(label: &str, query: &str) -> u32 {
+    let label_lower = label.to_lowercase();
+    let query_lower = query.to_lowercase();
+    if label_lower == query_lower { return 100; }
+    if label_lower.starts_with(&query_lower) { return 80; }
+    if label_lower.contains(&query_lower) { return 60; }
+    // 逐字包含
+    let query_chars: Vec<char> = query_lower.chars().collect();
+    let mut score = 0;
+    for c in &query_chars {
+        if label_lower.contains(*c as char) { score += 5; }
+    }
+    score
+}
+
 fn run_search(w: &FerrisNavWindow, state: &SharedState) {
     let query = w.get_search_text().trim().to_string();
     w.set_sheet_tab(4);
@@ -1581,48 +1611,7 @@ fn run_search(w: &FerrisNavWindow, state: &SharedState) {
         }
     };
 
-    let mut hits: Vec<SearchHit> = Vec::new();
-    {
-        let st = state.borrow();
-        if let Some(idx) = st.poi_index.as_ref() {
-            for p in idx.search_by_name(&query, 12) {
-                let name = p.display_name().to_string();
-                if name.is_empty() { continue; }
-                hits.push(SearchHit {
-                    label: format!("{} · {}", name, p.kind()),
-                    lat: p.lat, lon: p.lon, source: "POI".into(),
-                });
-            }
-        }
-        if let Some(idx) = st.address_index.as_ref() {
-            for e in idx.search(&query, 12) {
-                let label = if e.city.is_empty() { e.name.clone() }
-                            else { format!("{} · {}", e.city, e.name) };
-                hits.push(SearchHit {
-                    label, lat: e.lat, lon: e.lon, source: e.kind.label().into(),
-                });
-            }
-        }
-        if let Some(idx) = st.transit_index.as_ref() {
-            for s in idx.search_stops(&query, 8) {
-                hits.push(SearchHit {
-                    label: s.name.clone(), lat: s.lat, lon: s.lon, source: "公交站".into(),
-                });
-            }
-            for r in idx.search_routes(&query, 8) {
-                if let Some(stop) = r.stops.first() {
-                    let label = if r.ref_no.is_empty() { r.name.clone() }
-                                else { format!("{} {}", r.ref_no, r.name) };
-                    hits.push(SearchHit {
-                        label, lat: stop.lat, lon: stop.lon,
-                        source: format!("公交{}", r.route_type),
-                    });
-                }
-            }
-        }
-    }
-    hits.truncate(40);
-    let count = hits.len();
+    // P1 #7：搜索中心（GPS 优先）
     let center = {
         let st = state.borrow();
         if st.gps_info.fix_valid || st.gps_info.fix_quality > 0 {
@@ -1631,6 +1620,73 @@ fn run_search(w: &FerrisNavWindow, state: &SharedState) {
             (w.get_view_lat() as f64, w.get_view_lon() as f64)
         }
     };
+
+    let mut hits: Vec<SearchHit> = Vec::new();
+    {
+        let st = state.borrow();
+        if let Some(idx) = st.poi_index.as_ref() {
+            for p in idx.search_by_name(&query, 12) {
+                let name = p.display_name().to_string();
+                if name.is_empty() { continue; }
+                let dist = haversine_m(center.0, center.1, p.lat, p.lon);
+                let score = score_match(&name, &query);
+                hits.push(SearchHit {
+                    label: format!("{} · {}", name, p.kind()),
+                    lat: p.lat, lon: p.lon, source: "POI".into(),
+                    distance_m: dist, score,
+                });
+            }
+        }
+        if let Some(idx) = st.address_index.as_ref() {
+            for e in idx.search(&query, 12) {
+                let label = if e.city.is_empty() { e.name.clone() }
+                            else { format!("{} · {}", e.city, e.name) };
+                let dist = haversine_m(center.0, center.1, e.lat, e.lon);
+                let score = score_match(&label, &query);
+                hits.push(SearchHit {
+                    label, lat: e.lat, lon: e.lon, source: e.kind.label().into(),
+                    distance_m: dist, score,
+                });
+            }
+        }
+        if let Some(idx) = st.transit_index.as_ref() {
+            for s in idx.search_stops(&query, 8) {
+                let dist = haversine_m(center.0, center.1, s.lat, s.lon);
+                let score = score_match(&s.name, &query);
+                hits.push(SearchHit {
+                    label: s.name.clone(), lat: s.lat, lon: s.lon, source: "公交站".into(),
+                    distance_m: dist, score,
+                });
+            }
+            for r in idx.search_routes(&query, 8) {
+                if let Some(stop) = r.stops.first() {
+                    let label = if r.ref_no.is_empty() { r.name.clone() }
+                                else { format!("{} {}", r.ref_no, r.name) };
+                    let dist = haversine_m(center.0, center.1, stop.lat, stop.lon);
+                    let score = score_match(&label, &query);
+                    hits.push(SearchHit {
+                        label, lat: stop.lat, lon: stop.lon,
+                        source: format!("公交{}", r.route_type),
+                        distance_m: dist, score,
+                    });
+                }
+            }
+        }
+    }
+
+    // P1 #7：去重（同一坐标 ±0.001° 视为同一地点，保留分数高者）
+    hits.sort_by(|a, b| b.score.cmp(&a.score));
+    let mut deduped: Vec<SearchHit> = Vec::new();
+    for h in hits {
+        let duplicate = deduped.iter().any(|d| {
+            (d.lat - h.lat).abs() < 0.001 && (d.lon - h.lon).abs() < 0.001
+        });
+        if !duplicate { deduped.push(h); }
+    }
+    // P1 #7：按距离升序排序（近的在前）
+    deduped.sort_by(|a, b| a.distance_m.partial_cmp(&b.distance_m).unwrap_or(std::cmp::Ordering::Equal));
+    deduped.truncate(40);
+    let count = deduped.len();
     let online = {
         let st = state.borrow();
         st.settings.get_bool("search.online", true) && count < 8
@@ -1646,12 +1702,20 @@ fn run_search(w: &FerrisNavWindow, state: &SharedState) {
     } else {
         format!("「{}」→ {} 条 · {}", query, count, index_info)
     };
-    let lines: Vec<String> = hits.iter()
-        .map(|h| format!("[{}] {}  {:.4},{:.4}", h.source, h.label, h.lat, h.lon))
+    // P1 #7：显示距离（对齐 OsmAnd 格式）
+    let lines: Vec<String> = deduped.iter()
+        .map(|h| {
+            let dist_str = if h.distance_m < 1000.0 {
+                format!("{:.0}m", h.distance_m)
+            } else {
+                format!("{:.1}km", h.distance_m / 1000.0)
+            };
+            format!("[{}] {} · {}", h.source, h.label, dist_str)
+        })
         .collect();
     {
         let mut st = state.borrow_mut();
-        st.search_results = hits;
+        st.search_results = deduped;
         st.search_summary = summary.clone();
     }
     w.set_search_lines(string_model(lines));
@@ -1676,12 +1740,19 @@ fn poll_online_search(w: &FerrisNavWindow, state: &SharedState) {
 
     let mut hits = state.borrow().search_results.clone();
     let mut online_count = 0usize;
+    // P1 #7：用第一个在线结果的位置作为距离参考
+    let center = res.places.first().map(|p| (p.lat, p.lon)).unwrap_or((0.0, 0.0));
     for p in res.places {
         let label = if p.description.is_empty() { p.name.clone() }
                     else { format!("{} · {}", p.name, p.description) };
-        hits.push(SearchHit { label, lat: p.lat, lon: p.lon, source: "在线".into() });
+        let dist = haversine_m(center.0, center.1, p.lat, p.lon);
+        let score = score_match(&label, &query);
+        hits.push(SearchHit { label, lat: p.lat, lon: p.lon, source: "在线".into(),
+            distance_m: dist, score });
         online_count += 1;
     }
+    // P1 #7：重新按距离排序
+    hits.sort_by(|a, b| a.distance_m.partial_cmp(&b.distance_m).unwrap_or(std::cmp::Ordering::Equal));
     hits.truncate(40);
     let count = hits.len();
     let summary = match res.error {
@@ -1689,7 +1760,14 @@ fn poll_online_search(w: &FerrisNavWindow, state: &SharedState) {
         None => format!("「{}」→ {} 条（在线 +{}）", query, count, online_count),
     };
     let lines: Vec<String> = hits.iter()
-        .map(|h| format!("[{}] {}  {:.4},{:.4}", h.source, h.label, h.lat, h.lon))
+        .map(|h| {
+            let dist_str = if h.distance_m < 1000.0 {
+                format!("{:.0}m", h.distance_m)
+            } else {
+                format!("{:.1}km", h.distance_m / 1000.0)
+            };
+            format!("[{}] {} · {}", h.source, h.label, dist_str)
+        })
         .collect();
     {
         let mut st = state.borrow_mut();
@@ -2549,6 +2627,44 @@ mod tests {
     use ferrisnav::gps::connection::GpsEvent;
     use ferrisnav::gps::nmea::{parse_nmea, GpsInfo};
     use std::time::{Duration, Instant};
+
+    /// P1 #7：Haversine 距离计算正确性
+    #[test]
+    fn haversine_distance_known_points() {
+        // 上海外滩 (~31.24, 121.49) → 上海人民广场 (~31.23, 121.47) ≈ 2.2km
+        let d = super::haversine_m(31.24, 121.49, 31.23, 121.47);
+        assert!(d > 1500.0 && d < 3000.0, "外滩→人民广场应约 2km，实际 {:.0}m", d);
+        // 同一点距离为 0
+        let d0 = super::haversine_m(31.24, 121.49, 31.24, 121.49);
+        assert!(d0.abs() < 1.0);
+    }
+
+    /// P1 #7：匹配分数：精确匹配 > 前缀 > 包含 > 模糊
+    #[test]
+    fn score_match_ranking() {
+        assert_eq!(super::score_match("麦当劳", "麦当劳"), 100);
+        assert!(super::score_match("麦当劳甜品站", "麦当劳") > super::score_match("北京麦当劳", "麦当劳"));
+        assert!(super::score_match("北京麦当劳", "麦当劳") > super::score_match("M记", "麦当劳"));
+    }
+
+    /// P1 #7：去重逻辑
+    #[test]
+    fn search_hit_dedup() {
+        let mut hits = vec![
+            super::SearchHit { label: "A".into(), lat: 31.24, lon: 121.49, source: "POI".into(), distance_m: 100.0, score: 60 },
+            super::SearchHit { label: "A副本".into(), lat: 31.2401, lon: 121.4901, source: "地址".into(), distance_m: 120.0, score: 80 },
+            super::SearchHit { label: "B".into(), lat: 31.30, lon: 121.55, source: "POI".into(), distance_m: 5000.0, score: 30 },
+        ];
+        // 模拟去重：先按分数排序，保留高分数
+        hits.sort_by(|a, b| b.score.cmp(&a.score));
+        let mut deduped = Vec::new();
+        for h in hits {
+            let dup = deduped.iter().any(|d: &super::SearchHit| (d.lat - h.lat).abs() < 0.001 && (d.lon - h.lon).abs() < 0.001);
+            if !dup { deduped.push(h); }
+        }
+        assert_eq!(deduped.len(), 2, "A 和 A副本 应去重为一个");
+        assert_eq!(deduped[0].label, "A副本", "应保留分数高者");
+    }
 
     #[test]
     fn simulated_gps_stream_produces_valid_fix() {
