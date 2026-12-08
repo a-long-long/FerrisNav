@@ -627,6 +627,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             w.set_hint("已清除 MBTiles，恢复在线瓦片".into());
         }
     });
+
+    // P2 #11：沿路线 POI 搜索
+    let w_handle = window.as_weak();
+    let s = state.clone();
+    window.on_along_search(move || {
+        if let Some(w) = w_handle.upgrade() {
+            search_along_route(&w, &s);
+        }
+    });
     let w_handle = window.as_weak();
     let s = state.clone();
     window.on_gtfs_load(move || {
@@ -1816,6 +1825,65 @@ fn combined_score(hit: &SearchHit) -> u32 {
     // 距离惩罚：每公里减 1 分，最多减 50 分
     let dist_penalty = (hit.distance_m / 1000.0).min(50.0) as u32;
     hit.score + priority - dist_penalty
+}
+
+/// P2 #11：沿路线搜索 POI（加油站/餐厅/停车场等）
+fn search_along_route(w: &FerrisNavWindow, state: &SharedState) {
+    use ferrisnav::map::along::search_along;
+    use ferrisnav::model::route::Route;
+
+    let (route_pts, poi_index) = {
+        let st = state.borrow();
+        if st.route_points.len() < 2 {
+            w.set_hint("请先规划路线".into());
+            return;
+        }
+        (st.route_points.clone(), st.poi_index.clone())
+    };
+
+    let poi_index = match poi_index {
+        Some(idx) => idx,
+        None => {
+            w.set_hint("POI 索引未加载，请先打开地图文件".into());
+            return;
+        }
+    };
+
+    // 构造 Route 对象
+    let mut route = Route::new(route_pts.len(), 0.0, 0.0);
+    route.points = route_pts.clone();
+    // 计算累计里程
+    route.cum = Vec::with_capacity(route_pts.len());
+    route.cum.push(0.0);
+    for i in 1..route_pts.len() {
+        let d = haversine_m(route_pts[i-1].0, route_pts[i-1].1, route_pts[i].0, route_pts[i].1);
+        let prev = *route.cum.last().unwrap();
+        route.cum.push(prev + d);
+    }
+    route.total_distance = *route.cum.last().unwrap();
+
+    // 搜索沿路线 200m 内的 POI，最多 20 条
+    let hits = search_along(&poi_index.pois, &route, 200.0, 20);
+
+    w.set_sheet_tab(4);
+    w.set_sheet_state(2);
+
+    if hits.is_empty() {
+        w.set_search_lines(string_model(Vec::new()));
+        w.set_search_summary("沿路线 200m 内无 POI".into());
+        w.set_hint("沿路线 200m 内无 POI".into());
+        return;
+    }
+
+    let lines: Vec<String> = hits.iter().map(|h| {
+        let along_km = h.along_m / 1000.0;
+        format!("{} · {}km · 偏距{:.0}m", h.poi.display_name(), along_km, h.dist_m)
+    }).collect();
+
+    let summary = format!("沿路线发现 {} 个 POI（200m 内）", hits.len());
+    w.set_search_lines(string_model(lines));
+    w.set_search_summary(summary.into());
+    w.set_hint(format!("已列出沿路线 {} 个 POI", hits.len()).into());
 }
 
 fn run_search(w: &FerrisNavWindow, state: &SharedState) {

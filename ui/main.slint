@@ -123,6 +123,7 @@ export component FerrisNavWindow inherits Window {
     callback tile-cache-clear();
     callback mbtiles-load();
     callback mbtiles-clear();
+    callback along-search();
     callback gtfs-load();
     callback download-refresh();
     callback download-start(int);
@@ -412,8 +413,17 @@ export component FerrisNavWindow inherits Window {
                     }
                     TouchArea { clicked => { root.route-add-avoid(); } }
                 }
+                Rectangle {
+                    x: 16px; y: 226px; width: root.width - 32px; height: 32px;
+                    background: #3b5e7a; border-radius: 8px;
+                    Text {
+                        text: "沿路线搜索 POI（加油站/餐厅等）"; color: white; font-size: 12px;
+                        vertical-alignment: center; horizontal-alignment: center;
+                    }
+                    TouchArea { clicked => { root.along-search(); } }
+                }
                 Text {
-                    x: 16px; y: 232px; width: root.width - 32px;
+                    x: 16px; y: 266px; width: root.width - 32px;
                     text: "先在「收藏」页点选目的地；无本地路网时给出提示。长按地图中心可唤出快捷轮盘。";
                     color: root.text-fill; font-size: 12px;
                     wrap: TextWrap.word-wrap;
