@@ -10,6 +10,7 @@
 // 这是"真地图"而非"截图"——屏幕大小的导出图永远清晰，不依赖窗口是否被遮挡。
 
 use crate::map::obf::{MapObject, ObfFile};
+use crate::model::proj::ScreenPos;
 use crate::map::style_engine::{RenderContext, RenderStyle};
 use crate::map::tiles::{tile_x_to_lon, tile_y_to_lat};
 use crate::model::proj::Proj;
@@ -113,6 +114,11 @@ pub fn render_to_image(input: &OffscreenMapInput) -> Result<RgbaImage, String> {
         );
     }
 
+    // 2d. P1 #5: 官方 SVG POI 图标落地
+    if let Some(obf) = input.obf_file {
+        draw_poi_icons(&mut img, input.obf_objects, obf, &proj);
+    }
+
     // 3. 路线绿线（粗线 + 深色 casing）
     if !input.route_points.is_empty() && input.route_points.len() >= 2 {
         draw_polyline_styled(&mut img, input.route_points, &proj,
@@ -178,6 +184,52 @@ fn object_tags(obf: &ObfFile, obj: &MapObject) -> HashMap<String, String> {
         }
     }
     tags
+}
+
+/// P1 #5：把官方 SVG POI 图标光栅化后 blit 到地图中心位置
+fn draw_poi_icons(img: &mut RgbaImage, objects: &[MapObject], obf: &ObfFile, proj: &Proj) {
+    let icons = crate::map::svg_icons::icons();
+    let set = icons.lock().unwrap();
+    for obj in objects {
+        // POI 对象：通常只有 1-2 个点（位置），不是面积也不是长线段
+        if obj.points.len() != 1 { continue; }
+        let tags = object_tags(obf, obj);
+        // 找 amenity / shop / tourism / leisure 等 POI 标签
+        let poi_tag = tags.iter().find(|(k, _)| {
+            matches!(k.as_str(), "amenity" | "shop" | "tourism" | "leisure" | "historic" | "landuse")
+        });
+        let Some((tag, value)) = poi_tag else { continue };
+        let Some(icon) = set.rasterize_poi(tag, value, 20) else { continue };
+        let (lat, lon) = obj.points[0];
+        let ScreenPos(px, py) = proj.from_latlon(lat, lon);
+        let x = px as i32 - icon.width as i32 / 2;
+        let y = py as i32 - icon.height as i32 / 2;
+        blit_rgba(img, &icon.rgba, icon.width, icon.height, x, y);
+    }
+}
+
+/// 把 RGBA 位图按 alpha 混合 blit 到图像
+fn blit_rgba(img: &mut RgbaImage, rgba: &[u8], w: u32, h: u32, dx: i32, dy: i32) {
+    let (iw, ih) = (img.width() as i32, img.height() as i32);
+    for py in 0..h as i32 {
+        for px in 0..w as i32 {
+            let sx = dx + px;
+            let sy = dy + py;
+            if sx < 0 || sy < 0 || sx >= iw || sy >= ih { continue; }
+            let i = ((py as u32) * w + px as u32) as usize * 4;
+            if i + 3 >= rgba.len() { continue; }
+            let a = rgba[i + 3] as f32 / 255.0;
+            if a < 0.05 { continue; }
+            let existing = img.get_pixel(sx as u32, sy as u32);
+            let blended = Rgba([
+                (rgba[i] as f32 * a + existing[0] as f32 * (1.0 - a)) as u8,
+                (rgba[i+1] as f32 * a + existing[1] as f32 * (1.0 - a)) as u8,
+                (rgba[i+2] as f32 * a + existing[2] as f32 * (1.0 - a)) as u8,
+                255,
+            ]);
+            img.put_pixel(sx as u32, sy as u32, blended);
+        }
+    }
 }
 
 /// 按渲染样式查一个 OBF 对象的颜色；无样式/无匹配规则时返回 None 由调用方兜底

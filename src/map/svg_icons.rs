@@ -9,6 +9,13 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
+/// P1 #5：光栅化后的图标位图（RGBA）
+pub struct RasterIcon {
+    pub width: u32,
+    pub height: u32,
+    pub rgba: Vec<u8>,
+}
+
 const CAT_DIR: &[(&str, &str)] = &[
     ("shop", "shopping"), ("sustenance", "food"), ("finance", "money"),
     ("healthcare", "health"), ("tourism", "tourist"), ("service", "amenity"),
@@ -169,6 +176,30 @@ impl SvgIcons {
             Some(format!("{}/{}", dir, def.icon))
         } else { None }
     }
+
+    /// P1 #5：光栅化 SVG 文件为 RGBA 位图（默认 24×24 显示尺寸）
+    pub fn rasterize(path: &Path, display_size: u32) -> Option<RasterIcon> {
+        use resvg::{tiny_skia, usvg};
+        let svg_data = std::fs::read(path).ok()?;
+        let opt = usvg::Options::default();
+        let tree = usvg::Tree::from_data(&svg_data, &opt).ok()?;
+        // 按 viewBox 等比缩放到 display_size
+        let size = tree.size();
+        let scale = display_size as f32 / size.width().max(size.height());
+        let w = (size.width() * scale).round() as u32;
+        let h = (size.height() * scale).round() as u32;
+        let mut pixmap = tiny_skia::Pixmap::new(w.max(1), h.max(1))?;
+        let ts = tiny_skia::Transform::from_scale(scale as f32, scale as f32);
+        resvg::render(&tree, ts, &mut pixmap.as_mut());
+        Some(RasterIcon { width: w.max(1), height: h.max(1), rgba: pixmap.data().to_vec() })
+    }
+
+    /// P1 #5：按 POI (tag,value) 直接光栅化图标（快捷方式）
+    pub fn rasterize_poi(&self, tag: &str, value: &str, size: u32) -> Option<RasterIcon> {
+        let def = self.poi_type(tag, value)?;
+        let path = self.resolve_icon(&def.icon, &def.category)?;
+        Self::rasterize(path, size)
+    }
 }
 
 impl Default for SvgIcons { fn default() -> Self { Self::new() } }
@@ -200,5 +231,18 @@ mod tests {
         let p = set.resolve_icon(&c.icon, &c.category).expect("convenience 图标");
         assert!(p.to_string_lossy().contains("convenience"), "{}", p.display());
         assert!(set.resolve("fuel").is_some());
+    }
+
+    /// P1 #5：SVG 光栅化产出非空 RGBA 位图
+    #[test]
+    fn rasterize_restaurant_icon() {
+        let set = SvgIcons::new();
+        let icon = set.rasterize_poi("amenity", "restaurant", 20)
+            .expect("restaurant 图标应可光栅化");
+        assert!(icon.width > 0 && icon.height > 0);
+        assert!(icon.rgba.len() >= (icon.width * icon.height * 4) as usize);
+        // 白色餐厅图标应该有非透明像素
+        let non_transparent = icon.rgba.chunks(4).filter(|c| c[3] > 0).count();
+        assert!(non_transparent > 10, "应有非透明像素，实际 {}", non_transparent);
     }
 }
