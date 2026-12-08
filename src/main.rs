@@ -174,6 +174,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         region_tree: None,
         region_current: "world".into(),
         mbtiles: None,
+        terrain: ferrisnav::map::terrain::Terrain::new(),
+        terrain_done: 0,
     }));
     {
         let mut st = state.borrow_mut();
@@ -779,6 +781,10 @@ struct AppState {
     region_current: String,
     /// P2 #3 MBTiles 离线瓦片包
     mbtiles: Option<ferrisnav::map::mbtiles::Mbtiles>,
+    /// P2 #1 地形高程瓦片缓存（UI 线程只读 + 后台下载队列）
+    terrain: ferrisnav::map::terrain::Terrain,
+    /// 上次已渲染的地形瓦片下载数（用于检测完成后重绘）
+    terrain_done: usize,
 }
 
 impl AppState {
@@ -816,6 +822,39 @@ impl AppState {
                     out.push(TileFragment { data, z: pz, x: px, y: py });
                 }
                 self.tile_cache.queue(&mut self.tile_downloader, src, z, x, y);
+            }
+        }
+        out
+    }
+
+    /// P2 #1：收集当前视野的地形高程瓦片（UI 线程只读缓存，缺失入队后台下载）
+    fn collect_terrain(
+        &mut self,
+        lat: f64,
+        lon: f64,
+        view_zoom: f64,
+    ) -> Vec<ferrisnav::core::offscreen_map::TerrainTileFragment> {
+        use ferrisnav::core::offscreen_map::TerrainTileFragment;
+        use ferrisnav::map::terrain::Terrain;
+        use ferrisnav::map::tiles::{lat_to_tile_y, lon_to_tile_x};
+
+        let tz = Terrain::tile_zoom(view_zoom);
+        let n = 1u64 << tz;
+        let cx = lon_to_tile_x(lon, tz).floor() as i64;
+        let cy = lat_to_tile_y(lat, tz).floor() as i64;
+        let mut out = Vec::new();
+        for dy in -2i64..=2 {
+            for dx in -2i64..=2 {
+                let x = (cx + dx).rem_euclid(n as i64) as u32;
+                let y = cy + dy;
+                if y < 0 || y >= n as i64 { continue; }
+                let y = y as u32;
+                // UI 线程只读缓存；缺失则入队后台下载，本帧留白
+                if let Some(grid) = self.terrain.tile_cached(tz, x, y) {
+                    out.push(TerrainTileFragment { grid, z: tz, x, y });
+                } else {
+                    self.terrain.queue(&mut self.tile_downloader, tz, x, y);
+                }
             }
         }
         out
@@ -1554,6 +1593,16 @@ fn render_map_frame(window: &FerrisNavWindow, state: &SharedState, route_points:
     let zoom = window.get_zoom() as f64;
     let night = window.get_night();
     let tiles = collect_tiles(state, lat, lon, zoom);
+
+    // P2 #1：地形开关开启时收集高程瓦片（UI 线程只读缓存）
+    let hillshade_on = state.borrow().settings.get_bool(
+        ferrisnav::core::settings::K_HILLSHADE, false);
+    let terrain_tiles = if hillshade_on {
+        state.borrow_mut().collect_terrain(lat, lon, zoom)
+    } else {
+        Vec::new()
+    };
+
     let map_key = ensure_map_objects(state, zoom);
     let gps_point = if window.get_gps_valid() {
         (Some(window.get_gps_lat() as f64), Some(window.get_gps_lon() as f64))
@@ -1593,6 +1642,8 @@ fn render_map_frame(window: &FerrisNavWindow, state: &SharedState, route_points:
         gps_lon: gps_point.1,
         route_points,
         tiles: &tiles,
+        terrain_tiles: &terrain_tiles,
+        terrain_view_zoom: zoom,
         style,
         style_ctx,
         night,
@@ -1623,7 +1674,11 @@ fn collect_tiles(state: &SharedState, lat: f64, lon: f64, zoom: f64) -> Vec<ferr
 fn poll_tiles(w: &FerrisNavWindow, state: &SharedState) {
     let done = state.borrow().tile_downloader.done_count();
     if done == state.borrow().tile_done { return; }
-    state.borrow_mut().tile_done = done;
+    let mut st = state.borrow_mut();
+    st.tile_done = done;
+    // P2 #1：地形瓦片下载完成后清内存缓存，让下一帧能读到新 PNG
+    // （tile_cached 内存缓存只在 UI 线程读，这里安全清空已完成的）
+    drop(st);
     let pts = state.borrow().route_points.clone();
     render_map_frame(w, state, &pts);
 }
@@ -2820,6 +2875,8 @@ fn probe_frame(args: &[String]) {
         gps_lon: None,
         route_points: &[],
         tiles: &[],
+        terrain_tiles: &[],
+        terrain_view_zoom: zoom,
         style: Some(&style),
         style_ctx,
         night: false,

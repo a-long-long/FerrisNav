@@ -27,6 +27,16 @@ pub struct TileFragment {
     pub y: u32,
 }
 
+/// P2 #1：一块已解码的地形高程瓦片（256×256 米），UI 线程只读
+#[derive(Clone, Debug)]
+pub struct TerrainTileFragment {
+    /// 256×256 高程数组（米）
+    pub grid: Vec<f32>,
+    pub z: u32,
+    pub x: u32,
+    pub y: u32,
+}
+
 /// 离屏渲染所需输入
 #[derive(Clone, Debug)]
 pub struct OffscreenMapInput<'a> {
@@ -41,6 +51,10 @@ pub struct OffscreenMapInput<'a> {
     pub gps_lon: Option<f64>,
     pub route_points: &'a [(f64, f64)], // (lat, lon)
     pub tiles: &'a [TileFragment],     // 已缓存瓦片（UI 线程只读合成）
+    /// P2 #1：已解码的地形高程瓦片（UI 线程只读，空则不画地形）
+    pub terrain_tiles: &'a [TerrainTileFragment],
+    /// P2 #1：视图缩放（决定等高线间隔）
+    pub terrain_view_zoom: f64,
     pub style: Option<&'a RenderStyle>,
     pub style_ctx: RenderContext,      // 昼夜 / 道路风格 / apply_if 开关与对象标签
     pub night: bool,
@@ -84,6 +98,9 @@ pub fn render_to_image(input: &OffscreenMapInput) -> Result<RgbaImage, String> {
 
     // 2a. 瓦片底图（缓存片段按投影缩放叠加）
     draw_tiles(&mut img, input.tiles, &proj, input.night);
+
+    // 2a2. P2 #1：地形山体阴影 + 等高线（在瓦片之上、OBF 矢量之下）
+    draw_terrain(&mut img, input.terrain_tiles, &proj, input.terrain_view_zoom, input.night);
 
     // 2b. OBF 对象绘制（样式规则可命中 nightMode / roadStyle / appMode / <apply_if>）
     if let Some(obf) = input.obf_file {
@@ -168,6 +185,97 @@ fn darken(img: &mut RgbaImage) {
         px[0] = px[0] * 3 / 5;
         px[1] = px[1] * 3 / 5;
         px[2] = px[2] * 3 / 5;
+    }
+}
+
+/// P2 #1：地形叠加——先画山体阴影（半透明明暗），再画等高线（次/主两档粗细）
+///
+/// 每块 TerrainTileFragment 是 256×256 高程网格。网格上每个像素对应一个
+/// 已知经纬度（由 z/x/y 推算），直接在网格空间做 hillshade，再把每个网格
+/// 像素 blit 到屏幕投影位置。等高线用 marching squares 抽出线段，再投影到屏幕。
+fn draw_terrain(
+    img: &mut RgbaImage,
+    tiles: &[TerrainTileFragment],
+    proj: &Proj,
+    view_zoom: f64,
+    night: bool,
+) {
+    use crate::map::terrain::{contour_interval, contour_segments, hillshade};
+
+    for t in tiles {
+        if t.grid.len() != 256 * 256 { continue; }
+
+        // 1. 网格四角经纬度
+        let lon_left = tile_x_to_lon(t.x as f64, t.z);
+        let lon_right = tile_x_to_lon((t.x + 1) as f64, t.z);
+        let lat_top = tile_y_to_lat(t.y as f64, t.z);
+        let lat_bottom = tile_y_to_lat((t.y + 1) as f64, t.z);
+
+        // 2. 每个网格像素 → 屏幕像素的偏移量（线性插值）
+        let tl = proj.from_latlon(lat_top, lon_left);
+        let br = proj.from_latlon(lat_bottom, lon_right);
+        let sx0 = tl.0;
+        let sy0 = tl.1;
+        let sdx = (br.0 - tl.0) / 255.0f32;
+        let sdy = (br.1 - tl.1) / 255.0f32;
+
+        // 3. cell 宽度（米/像素）：用于 hillshade 的 zf 校正
+        // Web Mercator：地面米/像素 = 156543.03392 * cos(lat) / 2^zoom
+        let mid_lat = (lat_top + lat_bottom) / 2.0_f64;
+        let cell_m = 156543.03392 * mid_lat.to_radians().cos() / (1u64 << t.z) as f64 / 256.0;
+
+        // 4. Hillshade：对每个网格像素算明暗，半透明叠加
+        let shade = hillshade(&t.grid, cell_m, 1.0, 1.0);
+        for gy in 0..256u32 {
+            for gx in 0..256u32 {
+                let idx = (gy * 256 + gx) as usize;
+                let s = shade[idx];
+                if s.abs() < 0.02 { continue; } // 平坦，透明
+                let px = (sx0 + gx as f32 * sdx).round() as i32;
+                let py = (sy0 + gy as f32 * sdy).round() as i32;
+                if px < 0 || py < 0 || px >= img.width() as i32 || py >= img.height() as i32 { continue; }
+                // 阳坡加白、阴坡加黑，alpha 随强度
+                let a = (s.abs() * 0.35).clamp(0.0, 0.45);
+                let existing = img.get_pixel(px as u32, py as u32);
+                let (dr, dg, db) = if s > 0.0 { (255, 255, 255) } else { (0, 0, 0) };
+                let r = (existing[0] as f32 * (1.0 - a) + dr as f32 * a) as u8;
+                let g = (existing[1] as f32 * (1.0 - a) + dg as f32 * a) as u8;
+                let b = (existing[2] as f32 * (1.0 - a) + db as f32 * a) as u8;
+                img.put_pixel(px as u32, py as u32, Rgba([r, g, b, 255]));
+            }
+        }
+
+        // 5. 等高线：按 zoom 选间隔，画次线（细浅）和主线（粗深）
+        let (minor, major) = contour_interval(view_zoom);
+        // 找高程范围，确定要画哪些高度等级
+        let (min_h, max_h) = t.grid.iter().cloned()
+            .fold((f32::INFINITY, f32::NEG_INFINITY), |(mn, mx), v| (mn.min(v), mx.max(v)));
+        if !min_h.is_finite() || !max_h.is_finite() { continue; }
+        let (min_h, max_h) = (min_h as f64, max_h as f64);
+        let minor_color = if night { (160, 150, 130) } else { (140, 110, 80) };
+        let major_color = if night { (200, 190, 170) } else { (90, 60, 30) };
+
+        let first_minor = (min_h / minor).floor() * minor;
+        let mut level = first_minor;
+        while level <= max_h {
+            let l = level;
+            let is_major = (l % major).abs() < minor * 0.5;
+            let (color, width) = if is_major {
+                (major_color, 1.4f32)
+            } else {
+                (minor_color, 0.7f32)
+            };
+            let segs = contour_segments(&t.grid, l);
+            for (x1, y1, x2, y2) in segs {
+                // 网格局部坐标 (0..255) → 屏幕（f32 算术）
+                let ax = sx0 + x1 as f32 * sdx;
+                let ay = sy0 + y1 as f32 * sdy;
+                let bx = sx0 + x2 as f32 * sdx;
+                let by = sy0 + y2 as f32 * sdy;
+                draw_thick_line_aa(img, ax, ay, bx, by, width, color);
+            }
+            level += minor;
+        }
     }
 }
 
@@ -450,6 +558,8 @@ mod tests {
             gps_lon: Some(121.47),
             route_points: &[(31.23, 121.47), (31.24, 121.48)],
             tiles: &[],
+            terrain_tiles: &[],
+            terrain_view_zoom: 14.0,
             style: None,
             style_ctx: RenderContext::default(),
             night: false,
@@ -471,7 +581,7 @@ mod tests {
             width: 64, height: 48,
             obf_file: None, obf_objects: &[],
             gps_lat: Some(31.23), gps_lon: Some(121.47),
-            route_points: &[], tiles: &[], style: None,
+            route_points: &[], tiles: &[], terrain_tiles: &[], terrain_view_zoom: 14.0, style: None,
             style_ctx: RenderContext::default(), night: true,
         };
         let (w, h, rgba) = render_to_rgba(&input).unwrap();
@@ -504,6 +614,8 @@ mod tests {
             gps_lon: None,
             route_points: &[],
             tiles: &[TileFragment { data: png, z, x, y }],
+            terrain_tiles: &[],
+            terrain_view_zoom: z as f64,
             style: None,
             style_ctx: RenderContext::default(),
             night: false,
@@ -522,7 +634,7 @@ mod tests {
             width: 0, height: 256,
             obf_file: None, obf_objects: &[],
             gps_lat: None, gps_lon: None,
-            route_points: &[], tiles: &[], style: None,
+            route_points: &[], tiles: &[], terrain_tiles: &[], terrain_view_zoom: 14.0, style: None,
             style_ctx: RenderContext::default(), night: false,
         };
         assert!(render_to_png("/tmp/x.png", &input).is_err());
@@ -612,6 +724,8 @@ mod tests {
             gps_lon: None,
             route_points: &[(31.228, 121.468), (31.232, 121.472)],
             tiles: &[],
+            terrain_tiles: &[],
+            terrain_view_zoom: 14.0,
             style: None,
             style_ctx: RenderContext::default(),
         };
@@ -661,11 +775,70 @@ mod tests {
             gps_lon: None,
             route_points: &[],
             tiles: &[],
+            terrain_tiles: &[],
+            terrain_view_zoom: 14.0,
             style: None,
             style_ctx: RenderContext::default(),
         };
         let img = render_to_image(&input).expect("夜间渲染应成功");
         let center = img.get_pixel(50, 50);
         assert!(center[0] < 60 && center[1] < 60, "夜间背景应为深色，got {:?}", center);
+    }
+
+    /// P2 #1：地形叠加——构造一个左低右高的斜坡网格，验证 hillshade 产生明暗差异
+    #[test]
+    fn terrain_hillshade_produces_lighting() {
+        use crate::map::style_engine::RenderContext;
+        use crate::map::terrain::Terrain;
+        use crate::map::tiles::{lat_to_tile_y, lon_to_tile_x};
+
+        // 选一个 z=10 的地形瓦片，构造左半低右半高的斜坡
+        let (lat, lon) = (31.23, 121.47);
+        let tz = Terrain::tile_zoom(14.0);
+        let tx = lon_to_tile_x(lon, tz).floor() as u32;
+        let ty = lat_to_tile_y(lat, tz).floor() as u32;
+
+        let mut grid = vec![0.0f32; 256 * 256];
+        for y in 0..256 {
+            for x in 0..256 {
+                grid[y * 256 + x] = if x < 128 { 0.0 } else { 200.0 }; // 东边高
+            }
+        }
+
+        let terrain_tiles = vec![TerrainTileFragment { grid, z: tz, x: tx, y: ty }];
+        let input = OffscreenMapInput {
+            width: 100,
+            height: 100,
+            view_lat: lat,
+            view_lon: lon,
+            zoom: 14.0,
+            night: false,
+            obf_objects: &[],
+            obf_file: None,
+            gps_lat: None,
+            gps_lon: None,
+            route_points: &[],
+            tiles: &[],
+            terrain_tiles: &terrain_tiles,
+            terrain_view_zoom: 14.0,
+            style: None,
+            style_ctx: RenderContext::default(),
+        };
+        let img = render_to_image(&input).expect("地形渲染应成功");
+        // 背景 (242,239,232)；阳坡应被加白（更亮），阴坡应被加黑（更暗）
+        // 扫描所有像素，验证有偏离纯背景的像素（地形阴影确实写上去了）
+        let bg = (242, 239, 232);
+        let mut shaded = 0;
+        for y in 0..100 {
+            for x in 0..100 {
+                let px = img.get_pixel(x, y);
+                if (px[0] as i32 - bg.0 as i32).abs() > 5
+                    || (px[1] as i32 - bg.1 as i32).abs() > 5
+                    || (px[2] as i32 - bg.2 as i32).abs() > 5 {
+                    shaded += 1;
+                }
+            }
+        }
+        assert!(shaded > 10, "应存在地形阴影像素，shaded={}", shaded);
     }
 }
