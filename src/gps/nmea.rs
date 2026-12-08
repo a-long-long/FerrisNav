@@ -333,4 +333,87 @@ mod tests {
         assert!(gps.latitude < 0.0);
         assert!(gps.longitude < 0.0);
     }
+
+    /// P1 #10：多星座 talker ID（GN/GA/GL）应正确识别语句类型
+    #[test]
+    fn test_multi_constellation_talker_ids() {
+        // GN = 混合星座 (GPS+GLONASS+Galileo)
+        let line = "$GNGGA,123519,3110.100,N,12130.500,E,1,08,0.9,41.5,M,10.0,M,,*67\r\n";
+        let mut gps = GpsInfo::default();
+        parse_nmea(line, &mut gps);
+        assert_eq!(gps.time, "123519");
+        assert_eq!(gps.fix_quality, 1);
+
+        // GA = Galileo
+        let line = "$GAGGA,123519,3110.100,N,12130.500,E,2,12,0.7,50.0,M,10.0,M,,*6B\r\n";
+        parse_nmea(line, &mut gps);
+        assert_eq!(gps.fix_quality, 2); // DGPS
+        assert_eq!(gps.satellites_used, 12);
+    }
+
+    /// P1 #10：无定位（fix_quality=0）不应报错，经纬度保持旧值
+    #[test]
+    fn test_gga_no_fix() {
+        // fix_quality=0 表示无效定位
+        let line = "$GNGGA,123519,,,,,0,00,99.0,,,,,,,*47\r\n";
+        let mut gps = GpsInfo::default();
+        gps.latitude = 31.1; // 旧值
+        gps.longitude = 121.5;
+        parse_nmea(line, &mut gps);
+        assert_eq!(gps.fix_quality, 0);
+        assert_eq!(gps.satellites_used, 0);
+        // 无 fix 时空经纬度字段，不应覆盖旧值
+        assert!((gps.latitude - 31.1).abs() < 1e-9);
+        assert!((gps.longitude - 121.5).abs() < 1e-9);
+    }
+
+    /// P1 #10：RMC 空速度（静止）应解析为 0，不 panic
+    #[test]
+    fn test_rmc_empty_speed() {
+        // 静止状态：速度和航向为空
+        let line = "$GNRMC,123519.00,A,3110.100,N,12130.500,E,,,051226,,,A*49\r\n";
+        let mut gps = GpsInfo::default();
+        parse_nmea(line, &mut gps);
+        assert!(gps.fix_valid);
+        assert_eq!(gps.speed_kmh, 0.0, "空速度应为 0");
+        assert_eq!(gps.track_deg, 0.0);
+    }
+
+    /// P1 #10：GSV 中 SNR 为空（卫星不可用）应解析为 0
+    #[test]
+    fn test_gsv_empty_snr() {
+        // 某些卫星 SNR 为空（刚进入视野）
+        let line = "$GNGSV,1,1,03,01,40,083,,02,17,309,43,03,50,180,41*59\r\n";
+        let mut gps = GpsInfo::default();
+        parse_nmea(line, &mut gps);
+        assert_eq!(gps.sats.len(), 3);
+        assert_eq!(gps.sats[0].svid, 1);
+        assert_eq!(gps.sats[0].snr, 0.0, "空 SNR 应为 0");
+        assert_eq!(gps.sats[1].snr, 43.0);
+    }
+
+    /// P1 #10：完整 NMEA 句子流（GGA+RMC+GSA+GSV 组合）应正确合并
+    #[test]
+    fn test_full_sentence_stream() {
+        let gga = "$GNGGA,092500.00,3110.100,N,12130.500,E,1,08,0.9,41.5,M,10.0,M,,*4A\r\n";
+        let rmc = "$GNRMC,092500.00,A,3110.100,N,12130.500,E,5.5,45.0,051226,,,A*7B\r\n";
+        let gsa = "$GNGSA,A,3,01,02,03,04,05,06,07,08,,,,,1.8,0.9,1.5*20\r\n";
+        let gsv = "$GNGSV,1,1,08,01,40,083,42,02,17,309,43,03,50,180,41,04,30,270,40*62\r\n";
+        let mut gps = GpsInfo::default();
+        for line in [gga, rmc, gsa, gsv] {
+            parse_nmea(line, &mut gps);
+        }
+        // GGA
+        assert_eq!(gps.fix_quality, 1);
+        assert_eq!(gps.satellites_used, 8);
+        // RMC
+        assert!(gps.fix_valid);
+        assert!((gps.speed_kmh - 5.5 * 1.852).abs() < 1e-6);
+        // GSA
+        assert_eq!(gps.used_sats.len(), 8);
+        assert!((gps.pdop - 1.8).abs() < 1e-6);
+        // GSV
+        assert_eq!(gps.satellites_in_view, 8);
+        assert_eq!(gps.sats.len(), 4);
+    }
 }
