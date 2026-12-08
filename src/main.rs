@@ -171,6 +171,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         route_alternatives: Vec::new(),
         selected_alt: 0,
         avoid_points: Vec::new(),
+        region_tree: None,
+        region_current: "world".into(),
     }));
     {
         let mut st = state.borrow_mut();
@@ -616,6 +618,33 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     });
 
+    // P1 #9：区域树浏览 — 加载 regions.ocbf 并显示层级
+    let w_handle = window.as_weak();
+    let s = state.clone();
+    window.on_region_browse(move || {
+        if let Some(w) = w_handle.upgrade() {
+            load_and_show_regions(&w, &s);
+        }
+    });
+
+    // P1 #9：进入子区域
+    let w_handle = window.as_weak();
+    let s = state.clone();
+    window.on_region_enter(move |idx| {
+        if let Some(w) = w_handle.upgrade() {
+            enter_region(&w, &s, idx as usize);
+        }
+    });
+
+    // P1 #9：返回上一级
+    let w_handle = window.as_weak();
+    let s = state.clone();
+    window.on_region_back(move || {
+        if let Some(w) = w_handle.upgrade() {
+            region_back(&w, &s);
+        }
+    });
+
     // 启动即自动探测定位源；无硬件时 6 秒后由 poll_gps 回退到模拟流
     start_gps_source(&window, &state, "auto");
 
@@ -695,6 +724,10 @@ struct AppState {
     selected_alt: usize,
     /// P1 #2 避让点列表：用户点击地图标记的避让坐标
     avoid_points: Vec<(f64, f64)>,
+    /// P1 #9 区域树：OsmAnd regions.ocbf 层级浏览
+    region_tree: Option<ferrisnav::map::region_tree::RegionTree>,
+    /// 当前浏览的区域节点 key（默认 "world"）
+    region_current: String,
 }
 
 impl AppState {
@@ -1161,6 +1194,121 @@ fn apply_custom_tile(w: &FerrisNavWindow, state: &SharedState) {
     refresh_business_text(w, state);
     w.set_hint(msg.into());
     let _ = valid;
+}
+
+/// P1 #9：加载 regions.ocbf 并显示当前区域的子节点
+fn load_and_show_regions(w: &FerrisNavWindow, state: &SharedState) {
+    {
+        let mut st = state.borrow_mut();
+        if st.region_tree.is_none() {
+            match ferrisnav::map::region_tree::RegionTree::builtin_path() {
+                p if p.exists() => {
+                    match ferrisnav::map::region_tree::RegionTree::open(&p) {
+                        Ok(tree) => {
+                            st.region_tree = Some(tree);
+                            w.set_hint("区域树已加载".into());
+                        }
+                        Err(e) => w.set_hint(format!("区域树解析失败: {}", e).into()),
+                    }
+                }
+                _ => w.set_hint("未找到 regions.ocbf，请先下载离线地图".into()),
+            }
+        }
+    }
+    show_current_region(w, state);
+}
+
+/// P1 #9：显示当前区域的子节点列表
+fn show_current_region(w: &FerrisNavWindow, state: &SharedState) {
+    let lines = {
+        let st = state.borrow();
+        let tree = match &st.region_tree {
+            Some(t) => t,
+            None => {
+                w.set_download_lines(string_model(vec!["请先加载区域树".into()]));
+                w.set_download_text("".into());
+                return;
+            }
+        };
+        let current_key = &st.region_current;
+        let current_idx = tree.index_of(current_key);
+        let children: Vec<String> = match current_idx {
+            Some(ci) => {
+                let node = tree.node(ci).unwrap();
+                node.children.iter()
+                    .map(|&child_idx| {
+                        let child = tree.node(child_idx).unwrap();
+                        let name = if !child.name_zh.is_empty() { &child.name_zh } else { &child.name_en };
+                        if child.children.is_empty() {
+                            format!("{} · 下载", name)
+                        } else {
+                            format!("{} →", name)
+                        }
+                    })
+                    .collect()
+            }
+            None => vec!["世界".into()],
+        };
+        // 显示当前路径
+        let path_name = current_idx
+            .map(|ci| {
+                let n = tree.node(ci).unwrap();
+                if !n.name_zh.is_empty() { n.name_zh.clone() } else { n.name_en.clone() }
+            })
+            .unwrap_or_else(|| "世界".into());
+        w.set_download_text(format!("当前位置：{}（{} 个子区域）", path_name, children.len()).into());
+        children
+    };
+    w.set_download_lines(string_model(lines));
+}
+
+/// P1 #9：进入选中的子区域
+fn enter_region(w: &FerrisNavWindow, state: &SharedState, idx: usize) {
+    let next_key = {
+        let st = state.borrow();
+        let tree = match &st.region_tree {
+            Some(t) => t,
+            None => return,
+        };
+        let current_idx = match tree.index_of(&st.region_current) {
+            Some(i) => i,
+            None => return,
+        };
+        let node = tree.node(current_idx).unwrap();
+        node.children.get(idx).map(|&child_idx| {
+            let child = tree.node(child_idx).unwrap();
+            child.key.clone()
+        })
+    };
+    if let Some(key) = next_key {
+        state.borrow_mut().region_current = key;
+        show_current_region(w, state);
+    }
+}
+
+/// P1 #9：返回上一级
+fn region_back(w: &FerrisNavWindow, state: &SharedState) {
+    let parent_key = {
+        let st = state.borrow();
+        let tree = match &st.region_tree {
+            Some(t) => t,
+            None => return,
+        };
+        let current_idx = match tree.index_of(&st.region_current) {
+            Some(i) => i,
+            None => return,
+        };
+        let node = tree.node(current_idx).unwrap();
+        if node.parent.is_empty() {
+            None
+        } else {
+            Some(node.parent.clone())
+        }
+    };
+    if let Some(parent) = parent_key {
+        state.borrow_mut().region_current = parent;
+        show_current_region(w, state);
+    }
 }
 
 /// 后台拉取 OsmAnd get_indexes.php，不阻塞 UI
@@ -2645,6 +2793,34 @@ mod tests {
         assert_eq!(super::score_match("麦当劳", "麦当劳"), 100);
         assert!(super::score_match("麦当劳甜品站", "麦当劳") > super::score_match("北京麦当劳", "麦当劳"));
         assert!(super::score_match("北京麦当劳", "麦当劳") > super::score_match("M记", "麦当劳"));
+    }
+
+    /// P1 #9：区域树导航：index_of/node/children 访问
+    #[test]
+    fn region_tree_navigation() {
+        // 构造一个迷你树：world → asia → china → shanghai
+        use ferrisnav::map::region_tree::{RegionNode, RegionTree};
+        let mut tree = RegionTree::default();
+        let world = tree.push(RegionNode {
+            key: "world".into(), name_zh: "世界".into(), name_en: "World".into(),
+            ..Default::default()
+        });
+        let asia = tree.push(RegionNode {
+            key: "asia".into(), name_zh: "亚洲".into(), name_en: "Asia".into(),
+            parent: "world".into(), ..Default::default()
+        });
+        let china = tree.push(RegionNode {
+            key: "china".into(), name_zh: "中国".into(), name_en: "China".into(),
+            parent: "asia".into(), ..Default::default()
+        });
+        tree.nodes[world].children = vec![asia];
+        tree.nodes[asia].children = vec![china];
+
+        // 验证导航
+        assert_eq!(tree.index_of("world"), Some(world));
+        assert_eq!(tree.node(world).unwrap().children.len(), 1);
+        assert_eq!(tree.node(asia).unwrap().name_zh, "亚洲");
+        assert_eq!(tree.node(china).unwrap().parent, "asia");
     }
 
     /// P1 #7：去重逻辑

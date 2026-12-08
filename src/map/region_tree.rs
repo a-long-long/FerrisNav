@@ -79,7 +79,7 @@ impl RegionTree {
         Ok(tree)
     }
 
-    fn push(&mut self, node: RegionNode) -> usize {
+    pub fn push(&mut self, node: RegionNode) -> usize {
         let idx = self.nodes.len();
         self.by_key.insert(node.key.clone(), idx);
         self.nodes.push(node);
@@ -88,6 +88,12 @@ impl RegionTree {
 
     pub fn len(&self) -> usize { self.nodes.len() }
     pub fn is_empty(&self) -> bool { self.nodes.is_empty() }
+
+    /// P1 #9：按 key 查找节点索引
+    pub fn index_of(&self, key: &str) -> Option<usize> { self.by_key.get(key).copied() }
+
+    /// P1 #9：按索引取节点引用
+    pub fn node(&self, idx: usize) -> Option<&RegionNode> { self.nodes.get(idx) }
 
     /// 按中文/英文/下载名搜索
     pub fn search(&self, query: &str, limit: usize) -> Vec<&RegionNode> {

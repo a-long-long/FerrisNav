@@ -126,6 +126,9 @@ export component FerrisNavWindow inherits Window {
     callback download-start(int);
     callback route-switch-alt();
     callback route-add-avoid();
+    callback region-browse();
+    callback region-enter(int);
+    callback region-back();
 
     // 计算属性
     out property <color> card-fill: root.night ? Palette.card-dark : Palette.card-light;
@@ -849,6 +852,26 @@ export component FerrisNavWindow inherits Window {
                         }
                         TouchArea { clicked => { root.download-refresh(); } }
                     }
+                    // P1 #9：区域树浏览按钮
+                    Rectangle {
+                        x: 120px; y: 0; width: 110px; height: 34px;
+                        background: root.night ? #333 : #ddd; border-radius: 8px;
+                        Text {
+                            text: "区域浏览"; color: root.text-fill; font-size: 11px;
+                            vertical-alignment: center; horizontal-alignment: center;
+                        }
+                        TouchArea { clicked => { root.region-browse(); } }
+                    }
+                    // P1 #9：返回上级
+                    Rectangle {
+                        x: 240px; y: 0; width: 60px; height: 34px;
+                        background: root.night ? #333 : #ddd; border-radius: 8px;
+                        Text {
+                            text: "返回"; color: root.text-fill; font-size: 11px;
+                            vertical-alignment: center; horizontal-alignment: center;
+                        }
+                        TouchArea { clicked => { root.region-back(); } }
+                    }
                     VerticalLayout {
                         y: 42px; width: 100%; spacing: 3px;
                         for line[i] in root.download-lines : Rectangle {
@@ -868,6 +891,8 @@ export component FerrisNavWindow inherits Window {
                                 }
                                 TouchArea { clicked => { root.download-start(i); } }
                             }
+                            // P1 #9：整行点击进入子区域
+                            TouchArea { clicked => { root.region-enter(i); } }
                         }
                     }
                     Text {
