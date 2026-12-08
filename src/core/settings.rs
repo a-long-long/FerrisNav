@@ -167,6 +167,10 @@ pub const K_UISEARCH: &str = "search.core";
 pub const K_ONLINESEARCH: &str = "search.online";
 pub const K_HILLSHADE: &str = "map.hillshade";
 pub const K_GPS_PROBE_SECONDS: &str = "gps.probeSeconds"; // P2 #7：自动探测回退时长（秒），默认 6
+// P2 #12 在线路由引擎选择（osrm/graphhopper/ors）+ API Key
+pub const K_ONLINE_ENGINE: &str = "routing.onlineEngine";
+pub const K_GH_KEY: &str = "routing.graphhopperKey";
+pub const K_ORS_KEY: &str = "routing.orsKey";
 pub const K_CONTOURS: &str = "map.contours";
 pub const K_HILL_STRENGTH: &str = "map.hillStrength";
 pub const K_HILL_Z: &str = "map.hillZ";

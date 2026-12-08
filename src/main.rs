@@ -1275,8 +1275,19 @@ fn poll_gps(w: &FerrisNavWindow, state: &SharedState) {
                     let from = (info.latitude, info.longitude);
                     let mut st = state.borrow_mut();
                     st.last_reroute = Some(std::time::Instant::now());
+                    // P2 #12：偏航重规划也走当前选中的在线引擎
+                    let engine_key = st.settings.get(
+                        ferrisnav::core::settings::K_ONLINE_ENGINE, "osrm");
+                    let engine = ferrisnav::route::online_engine::OnlineEngine::from_str(&engine_key);
+                    let api_key = match engine {
+                        ferrisnav::route::online_engine::OnlineEngine::GraphHopper =>
+                            st.settings.get(ferrisnav::core::settings::K_GH_KEY, ""),
+                        ferrisnav::route::online_engine::OnlineEngine::Ors =>
+                            st.settings.get(ferrisnav::core::settings::K_ORS_KEY, ""),
+                        _ => String::new(),
+                    };
                     st.osrm_pending = Some((from, dest, "当前位置".into(), dest_name.clone()));
-                    st.osrm_planner.request(from, dest);
+                    st.osrm_planner.request_engine(from, dest, engine, &api_key);
                     drop(st);
                     w.set_route_text(format!("偏航 {:.0}m，正在重新规划…", dist_m).into());
                     w.set_hint(format!("已偏离路线 {:.0}m，自动重规划中", dist_m).into());
@@ -2553,14 +2564,24 @@ fn plan_route(w: &FerrisNavWindow, state: &SharedState) {
             render_map_frame(w, state, &pts);
         }
         None => {
-            // P1 #3：A* 失败 → 自动 OSRM 在线兜底
+            // P1 #3：A* 失败 → 自动在线路由兜底（P2 #12 支持 OSRM/GraphHopper/ORS 引擎选择）
             let mut st = state.borrow_mut();
+            let engine_key = st.settings.get(
+                ferrisnav::core::settings::K_ONLINE_ENGINE, "osrm");
+            let engine = ferrisnav::route::online_engine::OnlineEngine::from_str(&engine_key);
+            let api_key = match engine {
+                ferrisnav::route::online_engine::OnlineEngine::GraphHopper =>
+                    st.settings.get(ferrisnav::core::settings::K_GH_KEY, ""),
+                ferrisnav::route::online_engine::OnlineEngine::Ors =>
+                    st.settings.get(ferrisnav::core::settings::K_ORS_KEY, ""),
+                _ => String::new(),
+            };
             st.route_points.clear();
             st.osrm_pending = Some((from, to, from_label.to_string(), dest_name.clone()));
-            st.osrm_planner.request(from, to);
-            w.set_route_text(format!("路线：本地路网未连通，正在请求在线路由（OSRM）…\n{} → {}",
-                from_label, dest_name).into());
-            w.set_hint("A* 未找到路径，已自动切换到 OSRM 在线路由".into());
+            st.osrm_planner.request_engine(from, to, engine, &api_key);
+            w.set_route_text(format!("路线：本地路网未连通，正在请求在线路由（{}）…\n{} → {}",
+                engine.display_name(), from_label, dest_name).into());
+            w.set_hint(format!("A* 未找到路径，已自动切换到 {} 在线路由", engine.display_name()).into());
             render_map_frame(w, state, &[]);
         }
     }

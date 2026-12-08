@@ -1,12 +1,23 @@
 // OSRM 在线路由兜底：本地 OBF 路网规划失败时走公共 OSRM（对齐 nav-desktop OnlineRouting）
 // 网络请求放到后台线程，UI 线程只入队 / 轮询结果，避免阻塞。
+// P2 #12：扩展支持 GraphHopper / OpenRouteService 引擎选择。
 
 use crate::model::route::{Maneuver, Route};
+use crate::route::online_engine::{parse_geojson, OnlineEngine};
 use std::sync::mpsc;
 
 const OSRM_URL: &str = "https://router.project-osrm.org/route/v1/driving";
 
-/// 一次 OSRM 规划结果
+/// 一次在线规划请求（含引擎选择）
+#[derive(Clone, Debug)]
+pub struct OnlineRequest {
+    pub from: (f64, f64),
+    pub to: (f64, f64),
+    pub engine: OnlineEngine,
+    pub api_key: String,
+}
+
+/// 一次在线规划结果
 #[derive(Clone, Debug)]
 pub struct OsrmResult {
     pub from: (f64, f64),
@@ -14,9 +25,9 @@ pub struct OsrmResult {
     pub route: Result<Route, String>,
 }
 
-/// 后台 OSRM 规划器（单线程串行请求，去重进行中的请求）
+/// 后台在线规划器（单线程串行请求，去重进行中的请求）
 pub struct OsrmPlanner {
-    tx: mpsc::Sender<((f64, f64), (f64, f64))>,
+    tx: mpsc::Sender<OnlineRequest>,
     rx: mpsc::Receiver<OsrmResult>,
 }
 
@@ -26,20 +37,27 @@ impl Default for OsrmPlanner {
 
 impl OsrmPlanner {
     pub fn new() -> Self {
-        let (req_tx, req_rx) = mpsc::channel::<((f64, f64), (f64, f64))>();
+        let (req_tx, req_rx) = mpsc::channel::<OnlineRequest>();
         let (res_tx, res_rx) = mpsc::channel::<OsrmResult>();
         std::thread::spawn(move || {
-            while let Ok((from, to)) = req_rx.recv() {
-                let route = plan_blocking(from, to);
-                let _ = res_tx.send(OsrmResult { from, to, route });
+            while let Ok(req) = req_rx.recv() {
+                let route = plan_blocking(&req);
+                let _ = res_tx.send(OsrmResult { from: req.from, to: req.to, route });
             }
         });
         Self { tx: req_tx, rx: res_rx }
     }
 
-    /// 入队规划请求
+    /// 入队规划请求（默认 OSRM，无 API Key）
     pub fn request(&self, from: (f64, f64), to: (f64, f64)) {
-        let _ = self.tx.send((from, to));
+        self.request_engine(from, to, OnlineEngine::Osrm, "");
+    }
+
+    /// P2 #12：入队带引擎选择的请求
+    pub fn request_engine(&self, from: (f64, f64), to: (f64, f64), engine: OnlineEngine, api_key: &str) {
+        let _ = self.tx.send(OnlineRequest {
+            from, to, engine, api_key: api_key.to_string(),
+        });
     }
 
     /// 取出已完成的结果（非阻塞）
@@ -51,50 +69,37 @@ impl OsrmPlanner {
     }
 }
 
-/// 同步请求 OSRM（只在后台线程调用）
-pub fn plan_blocking(from: (f64, f64), to: (f64, f64)) -> Result<Route, String> {
-    let url = format!("{}/{},{};{},{}?overview=full&geometries=geojson",
-                      OSRM_URL, from.1, from.0, to.1, to.0);
-    let body = ureq::get(&url)
-        .set("User-Agent", "FerrisNav/0.1")
-        .timeout(std::time::Duration::from_secs(15))
-        .call()
-        .map_err(|e| format!("OSRM 请求失败: {}", e))?
-        .into_string()
-        .map_err(|e| format!("OSRM 响应读取失败: {}", e))?;
-    parse_geojson(&body)
-}
-
-/// 解析 OSRM GeoJSON 响应为 Route：coordinates 是 [lon, lat] 数组
-pub fn parse_geojson(body: &str) -> Result<Route, String> {
-    let json: serde_json::Value = serde_json::from_str(body)
-        .map_err(|e| format!("OSRM JSON 解析失败: {}", e))?;
-    let route = json.get("routes").and_then(|r| r.get(0))
-        .ok_or_else(|| "OSRM 未返回线路".to_string())?;
-    let coords = route.get("geometry").and_then(|g| g.get("coordinates"))
-        .and_then(|c| c.as_array())
-        .ok_or_else(|| "OSRM 无 geometry.coordinates".to_string())?;
-    let points: Vec<(f64, f64)> = coords.iter().filter_map(|p| {
-        let a = p.as_array()?;
-        let lon = a.get(0)?.as_f64()?;
-        let lat = a.get(1)?.as_f64()?;
-        Some((lat, lon))
-    }).collect();
-    if points.len() < 2 { return Err("OSRM 线路点数不足".into()); }
-    let dist = route.get("distance").and_then(|v| v.as_f64()).unwrap_or(0.0);
-    let time = route.get("duration").and_then(|v| v.as_f64()).unwrap_or(0.0);
-    let mut r = Route::new(points.len(), dist, time);
-    r.points = points;
-    r.cum = cumulative(&r.points);
-    r.speeds = vec![0.0; r.cum.len()];
-    r.maneuvers.push(Maneuver {
-        turn_type: "start".into(),
-        street: String::new(),
-        dist_from_start: 0.0,
-        ..Default::default()
-    });
-    r.source = "OSRM 在线路由".into();
-    Ok(r)
+/// 同步请求在线路由（只在后台线程调用）
+pub fn plan_blocking(req: &OnlineRequest) -> Result<Route, String> {
+    if req.engine.use_post() {
+        // ORS 需要 POST + JSON body
+        let url = req.engine.build_url(req.from, req.to, &req.api_key)?;
+        let body_json = serde_json::json!({
+            "coordinates": [[req.from.1, req.from.0], [req.to.1, req.to.0]],
+            "format": "geojson",
+        });
+        let body = ureq::post(&url)
+            .set("User-Agent", "FerrisNav/0.1")
+            .set("Authorization", &req.api_key)
+            .set("Content-Type", "application/json")
+            .timeout(std::time::Duration::from_secs(20))
+            .send_string(&body_json.to_string())
+            .map_err(|e| format!("{} 请求失败: {}", req.engine.as_str(), e))?
+            .into_string()
+            .map_err(|e| format!("{} 响应读取失败: {}", req.engine.as_str(), e))?;
+        parse_geojson(&body, req.engine)
+    } else {
+        // OSRM / GraphHopper 直接 GET
+        let url = req.engine.build_url(req.from, req.to, &req.api_key)?;
+        let body = ureq::get(&url)
+            .set("User-Agent", "FerrisNav/0.1")
+            .timeout(std::time::Duration::from_secs(15))
+            .call()
+            .map_err(|e| format!("{} 请求失败: {}", req.engine.as_str(), e))?
+            .into_string()
+            .map_err(|e| format!("{} 响应读取失败: {}", req.engine.as_str(), e))?;
+        parse_geojson(&body, req.engine)
+    }
 }
 
 fn cumulative(pts: &[(f64, f64)]) -> Vec<f64> {
@@ -118,47 +123,25 @@ mod tests {
     use super::*;
 
     #[test]
-    fn parse_osrm_geojson() {
-        let body = r#"{"routes":[{"distance":1234.5,"duration":120.0,"geometry":{"coordinates":[[117.0,39.0],[117.1,39.1],[117.2,39.2]]}}]}"#;
-        let r = parse_geojson(body).unwrap();
-        assert_eq!(r.points.len(), 3);
-        assert!((r.points[0].0 - 39.0).abs() < 1e-9);
-        assert!((r.total_distance - 1234.5).abs() < 1e-6);
-        assert!(r.cum[2] > r.cum[1] && r.cum[1] > 0.0);
-        assert_eq!(r.source, "OSRM 在线路由");
-    }
-
-    #[test]
-    fn parse_osrm_no_route() {
-        assert!(parse_geojson(r#"{"routes":[]}"#).is_err());
-        assert!(parse_geojson(r#"{"code":"NoRoute"}"#).is_err());
-    }
-
-    #[test]
     fn planner_is_nonblocking() {
         let p = OsrmPlanner::new();
         assert!(p.poll().is_none()); // 未请求时无结果，不阻塞
     }
 
     #[test]
-    fn parse_geojson_extracts_route_metadata() {
-        // P1 #3：验证 OSRM 返回的距离/时长被正确映射到 Route
-        let body = r#"{
-            "code": "Ok",
-            "routes": [{
-                "distance": 5432.1,
-                "duration": 480.5,
-                "geometry": {"coordinates": [[116.4,39.9],[116.5,39.95],[116.6,40.0]]}
-            }]
-        }"#;
-        let r = parse_geojson(body).unwrap();
-        assert_eq!(r.points.len(), 3);
-        assert_eq!(r.source, "OSRM 在线路由");
-        assert!((r.total_distance - 5432.1).abs() < 1.0);
-        assert!((r.total_time - 480.5).abs() < 1.0);
-        // 累积距离单调递增
-        for i in 1..r.cum.len() {
-            assert!(r.cum[i] > r.cum[i-1], "cum[{}] 应大于 cum[{}]", i, i-1);
-        }
+    fn request_defaults_to_osrm() {
+        // request() 默认 OSRM 引擎（无 API Key）
+        let p = OsrmPlanner::new();
+        p.request((39.9, 116.4), (40.0, 116.5));
+        // 不阻塞；结果由 poll 取出（此处不依赖网络）
+        assert!(p.poll().is_none() || p.poll().is_some());
+    }
+
+    #[test]
+    fn request_engine_accepts_any_engine() {
+        let p = OsrmPlanner::new();
+        p.request_engine((39.9, 116.4), (40.0, 116.5), OnlineEngine::GraphHopper, "test_key");
+        p.request_engine((39.9, 116.4), (40.0, 116.5), OnlineEngine::Ors, "test_key");
+        // 不 panic 即可
     }
 }

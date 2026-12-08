@@ -4,6 +4,7 @@
 pub mod astar;
 pub mod navigator;
 pub mod osrm;
+pub mod online_engine;
 pub mod gtfs;
 pub mod routing_params;
 pub mod transit_planner;
