@@ -7,9 +7,16 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use ferrisnav::map::obf::{MapObject, ObfFile};
+use slint::ComponentHandle;
 use std::collections::HashMap;
 
 slint::include_modules!();
+
+/// 应用窗口全屏状态：无标题栏，设置项可切换
+fn apply_fullscreen(window: &FerrisNavWindow, fullscreen: bool) {
+    window.window().set_fullscreen(fullscreen);
+    window.set_fullscreen_checked(fullscreen);
+}
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<String> = std::env::args().collect();
@@ -76,6 +83,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // 业务状态：收藏 / 设置 / 轨迹 / 路线 / 下载（与核心库共用持久化格式）
     let boot_settings = ferrisnav::core::settings::Settings::load();
+    apply_fullscreen(&window, boot_settings.get_bool(ferrisnav::core::settings::K_START_FULLSCREEN, true));
     let map_dir = {
         let d = boot_settings.get(ferrisnav::core::settings::K_MAPDIR, "");
         if d.is_empty() {
@@ -281,8 +289,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 w.set_hint("设置 · 配置 / 单位 / 地图 / 语音 / 定位 / 图层 / 下载".into());
                 return;
             }
-            let (msg, night_changed, night) = {
+            let (msg, night_changed, night, fullscreen) = {
                 let mut st = s.borrow_mut();
+                let mut fullscreen = None;
                 let val = if value.as_str() == "toggle" {
                     toggle_setting(&mut st, key.as_str())
                 } else {
@@ -304,15 +313,24 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     "voice.enabled" => {
                         st.settings.put_bool("voice.enabled", val == "1" || val == "true");
                     }
+                    ferrisnav::core::settings::K_START_FULLSCREEN => {
+                        let fs = val == "1" || val == "true";
+                        st.settings.put_bool(ferrisnav::core::settings::K_START_FULLSCREEN, fs);
+                        fullscreen = Some(fs);
+                    }
                     _ => st.settings.put(key.as_str(), &val),
                 }
                 st.settings.save();
                 (format!("设置 {} = {}", key.as_str(), val),
                  key.as_str() == ferrisnav::core::settings::K_DAYNIGHT,
-                 st.settings.get_bool(ferrisnav::core::settings::K_DAYNIGHT, true))
+                 st.settings.get_bool(ferrisnav::core::settings::K_DAYNIGHT, true),
+                 fullscreen)
             };
             if night_changed {
                 w.set_night(night);
+            }
+            if let Some(fs) = fullscreen {
+                apply_fullscreen(&w, fs);
             }
             refresh_business_text(&w, &s);
             w.set_hint(msg.into());
@@ -2734,6 +2752,11 @@ fn toggle_setting(st: &mut AppState, key: &str) -> String {
         sk::K_GTFS_ENABLED => {
             let v = !st.settings.get_bool(sk::K_GTFS_ENABLED, true);
             st.settings.put_bool(sk::K_GTFS_ENABLED, v);
+            v.to_string()
+        }
+        sk::K_START_FULLSCREEN => {
+            let v = !st.settings.get_bool(sk::K_START_FULLSCREEN, true);
+            st.settings.put_bool(sk::K_START_FULLSCREEN, v);
             v.to_string()
         }
         "voice.enabled" => {
