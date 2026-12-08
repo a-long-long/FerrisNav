@@ -1468,6 +1468,7 @@ dependencies = [
 name = "ferrisnav"
 version = "0.1.0"
 dependencies = [
+ "ab_glyph",
  "bluer",
  "image 0.24.9",
  "quick-xml 0.31.0",

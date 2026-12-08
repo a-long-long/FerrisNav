@@ -36,6 +36,9 @@ rusqlite = { version = "0.31", features = ["bundled"] }
 # OBF 地图包下载（zip 解压）
 zip = "2"
 
+# 字体栅格化（路名/POI 注记）
+ab_glyph = "0.2"
+
 # 坐标转换（复用 nmea_reader）
 # 已内嵌于 coords/mod.rs
 

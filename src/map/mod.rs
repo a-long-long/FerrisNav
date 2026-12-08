@@ -22,6 +22,7 @@ pub mod terrain;
 pub mod terrain_export;
 pub mod tiles;
 pub mod apply_if;
+pub mod text;
 
 pub use obf::{MapObject, ObfFile};
 pub use obf_address::{AddressEntry, AddressIndex, AddrKind};

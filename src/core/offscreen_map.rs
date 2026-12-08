@@ -106,6 +106,13 @@ pub fn render_to_image(input: &OffscreenMapInput) -> Result<RgbaImage, String> {
         }
     }
 
+    // 2c. P0 #2: 路名/POI 文字注记（带避让格）
+    if let Some(obf) = input.obf_file {
+        crate::map::text::draw_labels(
+            &mut img, input.obf_objects, obf, &proj, input.night,
+        );
+    }
+
     // 3. 路线绿线（粗线 + 深色 casing）
     if !input.route_points.is_empty() && input.route_points.len() >= 2 {
         draw_polyline_styled(&mut img, input.route_points, &proj,
