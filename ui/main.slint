@@ -43,10 +43,11 @@ global Palette {
 }
 
 export component FerrisNavWindow inherits Window {
-    width: 480px;
-    height: 800px;
+    preferred-width: 480px;
+    preferred-height: 800px;
     title: "FerrisNav";
     background: root.night ? Palette.bg-dark : Palette.bg-light;
+    full-screen: root.fullscreen-checked;
     no-frame: root.fullscreen-checked;
 
     // ---- Rust 注入的状态 ----

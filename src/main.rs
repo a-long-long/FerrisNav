@@ -14,7 +14,6 @@ slint::include_modules!();
 
 /// 应用窗口全屏状态：无标题栏，设置项可切换
 fn apply_fullscreen(window: &FerrisNavWindow, fullscreen: bool) {
-    window.window().set_fullscreen(fullscreen);
     window.set_fullscreen_checked(fullscreen);
 }
 
