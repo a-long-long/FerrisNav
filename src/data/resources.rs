@@ -246,6 +246,45 @@ impl ResourceRecord {
     pub fn file_path(&self, dir: &Path) -> PathBuf { dir.join(&self.file_name) }
 }
 
+/// P2 资源增量更新规划条目
+#[derive(Clone, Debug, PartialEq)]
+pub struct IncrementalPlan {
+    pub id: String,
+    pub new_version: String,
+    /// 约定的 diff URL（服务器不一定有，需要 HEAD 探测）
+    pub diff_url: String,
+    /// 全量下载 URL（diff 不存在时回退）
+    pub full_url: String,
+}
+
+/// 由全量 URL 派生 diff URL。
+/// OsmAnd 服务器约定：把 `file=<name>.obf.zip` 改成 `file=<name>.<old>.diff.<new>.obf.zip`。
+/// 这里我们没有 old_version（detect_updates 后 rec.version 已是 new），所以构造出的是占位 URL，
+/// 由调用方决定是否真的探测；本函数只保证输出仍是合法的 URL（不是 panic）。
+fn derive_diff_url(full_url: &str, new_version: &str) -> String {
+    // 找不到 file= 参数时原样返回
+    let Some(pos) = full_url.find("file=") else { return full_url.to_string() };
+    let after = &full_url[pos + 5..];
+    // file 参数值到下一个 & 或结尾
+    let end = after.find('&').unwrap_or(after.len());
+    let file_value = &after[..end];
+    // 在 .obf / .zip 之前插入 .diff.<new>
+    // 例如: China+East.obf.zip → China+East.diff.2026-12-07.obf.zip
+    let insert_at = file_value.find(".obf").unwrap_or(file_value.len());
+    let new_file_value = format!(
+        "{}.diff.{}{}",
+        &file_value[..insert_at],
+        new_version,
+        &file_value[insert_at..]
+    );
+    format!(
+        "{}file={}{}",
+        &full_url[..pos],
+        new_file_value,
+        &after[end..]
+    )
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ResourceManifest {
     #[serde(default)]
@@ -684,6 +723,33 @@ impl ResourceManager {
         }
         if !updated.is_empty() { self.save()?; }
         Ok(updated)
+    }
+
+    /// P2 资源增量更新规划：对每个待更新资源，构造增量补丁 URL。
+    /// OsmAnd 服务器约定：`<base>/<name>.<old_ver>.diff.<new_ver>.obf.zip`。
+    /// 返回 (id, old_version, new_version, diff_url, full_url) 列表。
+    /// 调用方（下载器）负责 HEAD 探测 diff URL 是否存在；404 则回退 full_url。
+    pub fn plan_incremental_updates(&self) -> Vec<IncrementalPlan> {
+        let mut plans = Vec::new();
+        for rec in &self.manifest.entries {
+            if rec.state != ResourceState::Updating { continue; }
+            if rec.version.is_empty() { continue; } // 新版本号已由 detect_updates 写入
+            if rec.source_url.is_empty() { continue; }
+            // source_url 是全量 URL，例如:
+            //   https://download.osmand.net/download?standard=yes&file=China+East.obf.zip
+            // diff URL 约定（基于 base + 文件名）：
+            //   .../China+East.2026-11-01.diff.2026-12-07.obf.zip
+            // 这里我们不假设服务器真的支持，只构造出约定 URL，由 downloader 探测。
+            let full_url = rec.source_url.clone();
+            let diff_url = derive_diff_url(&full_url, &rec.version);
+            plans.push(IncrementalPlan {
+                id: rec.id.clone(),
+                new_version: rec.version.clone(),
+                diff_url,
+                full_url,
+            });
+        }
+        plans
     }
 
     /// 列出当前处于 Updating（待更新）状态的资源。
@@ -1269,6 +1335,73 @@ mod tests {
         assert!(wiki.is_some(), "应有 Wiki 记录");
         assert!(travel.is_some(), "应有 Travel 记录");
         assert!(srtm.is_some(), "应有 Srtm 记录");
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    // ---- P2 资源增量更新 ----
+
+    #[test]
+    fn derive_diff_url_inserts_diff_marker() {
+        let full = "https://download.osmand.net/download?standard=yes&file=China+East.obf.zip";
+        let diff = super::derive_diff_url(full, "2026-12-07");
+        assert_eq!(
+            diff,
+            "https://download.osmand.net/download?standard=yes&file=China+East.diff.2026-12-07.obf.zip"
+        );
+    }
+
+    #[test]
+    fn derive_diff_url_handles_travel_extension() {
+        // P2 #2 wiki/travel 扩展包
+        let full = "https://download.osmand.net/download?file=China+East_wiki.obf.zip&other=1";
+        let diff = super::derive_diff_url(full, "2026-11-15");
+        assert!(diff.contains("China+East_wiki.diff.2026-11-15.obf.zip"));
+        assert!(diff.contains("&other=1"), "保留后续 query 参数");
+    }
+
+    #[test]
+    fn derive_diff_url_without_file_param_returns_original() {
+        // 找不到 file= 时原样返回（不 panic）
+        let url = "https://example.com/index";
+        assert_eq!(super::derive_diff_url(url, "v1"), url);
+    }
+
+    #[test]
+    fn plan_incremental_updates_lists_updating_records() {
+        let dir = temp_dir("plan-inc");
+        let mut mgr = ResourceManager::new(dir.clone());
+        // 手工塞两条记录：一条 Updating + source_url，一条 Installed（应被忽略）
+        mgr.manifest.entries.push(ResourceRecord {
+            id: "China East".into(),
+            kind: ResourceKind::Map,
+            region: "China".into(),
+            version: "2026-12-07".into(),
+            size: 100_000_000,
+            checksum: String::new(),
+            file_name: "China+East.obf.zip".into(),
+            state: ResourceState::Updating,
+            origin: ResourceOrigin::Download,
+            source_url: "https://download.osmand.net/download?file=China+East.obf.zip".into(),
+        });
+        mgr.manifest.entries.push(ResourceRecord {
+            id: "Installed Already".into(),
+            kind: ResourceKind::Map,
+            region: "X".into(),
+            version: "2026-12-01".into(),
+            size: 100,
+            checksum: String::new(),
+            file_name: "X.obf.zip".into(),
+            state: ResourceState::Installed,
+            origin: ResourceOrigin::Download,
+            source_url: "https://example.com/X.obf.zip".into(),
+        });
+        let plans = mgr.plan_incremental_updates();
+        assert_eq!(plans.len(), 1);
+        assert_eq!(plans[0].id, "China East");
+        assert_eq!(plans[0].new_version, "2026-12-07");
+        assert!(plans[0].diff_url.contains(".diff.2026-12-07."));
+        assert!(plans[0].full_url.contains("China+East.obf.zip"));
 
         let _ = fs::remove_dir_all(&dir);
     }
