@@ -191,7 +191,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         st.tracks = load_track_list(&st.settings);
         st.follow_gps = st.settings.get_bool("gps.follow", true);
         window.set_gps_follow(st.follow_gps);
-        let night = st.settings.get_bool(ferrisnav::core::settings::K_DAYNIGHT, true);
+        let night = st.settings.get_bool(ferrisnav::core::settings::K_DAYNIGHT, false);
         window.set_night(night);
     }
 
@@ -323,7 +323,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 st.settings.save();
                 (format!("设置 {} = {}", key.as_str(), val),
                  key.as_str() == ferrisnav::core::settings::K_DAYNIGHT,
-                 st.settings.get_bool(ferrisnav::core::settings::K_DAYNIGHT, true),
+                 st.settings.get_bool(ferrisnav::core::settings::K_DAYNIGHT, false),
                  fullscreen)
             };
             if night_changed {
@@ -2730,7 +2730,7 @@ fn toggle_setting(st: &mut AppState, key: &str) -> String {
     use ferrisnav::core::settings as sk;
     match key {
         sk::K_DAYNIGHT => {
-            let v = !st.settings.get_bool(sk::K_DAYNIGHT, true);
+            let v = !st.settings.get_bool(sk::K_DAYNIGHT, false);
             st.settings.put_bool(sk::K_DAYNIGHT, v);
             v.to_string()
         }

@@ -46,7 +46,7 @@ export component FerrisNavWindow inherits Window {
     width: 480px;
     height: 800px;
     title: "FerrisNav";
-    background: Palette.bg-dark;
+    background: root.night ? Palette.bg-dark : Palette.bg-light;
     no-frame: root.fullscreen-checked;
 
     // ---- Rust 注入的状态 ----
@@ -55,7 +55,7 @@ export component FerrisNavWindow inherits Window {
     in-out property <float> view-lon: 121.47;
     in-out property <float> zoom: 14;
     in-out property <string> hint: "";
-    in-out property <bool> night: true;
+    in-out property <bool> night: false;
     in-out property <bool> fullscreen-checked: true;
     in-out property <string> vehicle: "car";
     // 业务数据（Rust 注入，字符串列表用于可点击行，文本用于详情）
