@@ -73,13 +73,13 @@ pub fn render_to_png(path: &str, input: &OffscreenMapInput) -> Result<(), String
     img.save(path).map_err(|e| format!("保存 PNG 失败: {}", e))
 }
 
-/// 离屏渲染为 RGBA 字节（Slint `SharedPixelBuffer` 直接消费，避免 PNG 往返）
+/// 离屏渲染为 RGBA 字节（避免 PNG 往返，便于直接消费）
 pub fn render_to_rgba(input: &OffscreenMapInput) -> Result<(u32, u32, Vec<u8>), String> {
     let img = render_to_image(input)?;
     Ok((img.width(), img.height(), img.into_raw()))
 }
 
-/// 渲染核心：返回 RGBA 图像，PNG 导出与 GUI 帧共用同一管线
+/// 渲染核心：返回 RGBA 图像，PNG 导出与离屏帧共用同一管线
 pub fn render_to_image(input: &OffscreenMapInput) -> Result<RgbaImage, String> {
     if input.width == 0 || input.height == 0 {
         return Err("导出尺寸必须 > 0".into());

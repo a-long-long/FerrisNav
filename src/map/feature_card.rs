@@ -3,7 +3,7 @@
 
 use crate::map::obf::MapObject;
 
-/// 一张要素卡（可序列化到 Slint 属性）
+/// 一张要素卡（可序列化为结构化数据）
 #[derive(Clone, Debug, Default)]
 pub struct FeatureCard {
     pub title: String,

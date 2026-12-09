@@ -1,0 +1,4621 @@
+// 由 tools/gen_ui_from_osmand.py 从 E:/Osmand/nav-desktop 自动生成，请勿手改。
+import { Button, LineEdit, CheckBox, ScrollView } from "std-widgets.slint";
+
+// nav-desktop 桌面形态：主菜单 13 段、14 浮层、20+ 对话框的全部可见文案。
+// 控件文案来自 src/main/**/*.java 的中文字符串字面量，并补充主菜单/快捷芯片/右列按钮。
+export component DesktopApp inherits Window {
+    width: 1280px;
+    height: 800px;
+    title: "OsmAnd 桌面导航（Slint 复刻）";
+    in-out property <string> hint: "桌面 UI 已加载 nav-desktop 控件目录";
+    in-out property <image> map-frame;
+    callback locate-pressed();
+    callback control-activated(string);
+    ScrollView {
+        VerticalLayout {
+            spacing: 4px;
+            Button { text: "我的位置"; clicked => { root.locate-pressed(); root.control-activated("我的位置"); } }
+            Image { source: root.map-frame; width: 240px; height: 400px; }
+            LineEdit { text: "搜索地点…"; }
+            Text { text: "=== 核心壳 / 快捷项 ==="; font-size: 13px; }
+            // 搜索地点…
+            Button { text: "搜索地点…"; clicked => { root.control-activated("搜索地点…"); } }
+            // 加油站
+            Text { text: "加油站"; }
+            // 停车场
+            Text { text: "停车场"; }
+            // 美食
+            Text { text: "美食"; }
+            // 酒店
+            Text { text: "酒店"; }
+            // 厕所
+            Text { text: "厕所"; }
+            // 超市
+            Text { text: "超市"; }
+            // 地铁站
+            Text { text: "地铁站"; }
+            // 景点
+            Text { text: "景点"; }
+            // 结果
+            Text { text: "结果"; }
+            // 收藏
+            Button { text: "收藏"; clicked => { root.control-activated("收藏"); } }
+            // 历史
+            Text { text: "历史"; }
+            // 常规
+            Text { text: "常规"; }
+            // 地形
+            Text { text: "地形"; }
+            // 3D 视图
+            Text { text: "3D 视图"; }
+            // 确定
+            Button { text: "确定"; clicked => { root.control-activated("确定"); } }
+            // 取消
+            Button { text: "取消"; clicked => { root.control-activated("取消"); } }
+            // 关闭
+            Button { text: "关闭"; clicked => { root.control-activated("关闭"); } }
+            // 我的位置
+            Button { text: "我的位置"; clicked => { root.control-activated("我的位置"); } }
+            // 放大
+            Button { text: "放大"; clicked => { root.control-activated("放大"); } }
+            // 缩小
+            Button { text: "缩小"; clicked => { root.control-activated("缩小"); } }
+            // 正北朝上
+            Button { text: "正北朝上"; clicked => { root.control-activated("正北朝上"); } }
+            // 主菜单
+            Text { text: "主菜单"; }
+            // 搜索地点（也可用 Ctrl+F）
+            Button { text: "搜索地点（也可用 Ctrl+F）"; clicked => { root.control-activated("搜索地点（也可用 Ctrl+F）"); } }
+            // === src/main/osmand/nav/AppServices.java ===
+            Text { text: "=== src/main/osmand/nav/AppServices.java ==="; font-size: 13px; }
+            // 惰性默认实例
+            Text { text: "惰性默认实例"; }
+            // 两个实例
+            Text { text: "两个实例"; }
+            // 先用静态访问器写入、后首次触碰本注册表
+            Text { text: "先用静态访问器写入、后首次触碰本注册表"; }
+            // 登记
+            Text { text: "登记"; }
+            // 经 ctx 取子系统
+            Text { text: "经 ctx 取子系统"; }
+            // 可注入假实现
+            Text { text: "可注入假实现"; }
+            // 经 {@code ctx} 取子系统
+            Text { text: "经 {@code ctx} 取子系统"; }
+            // 活句柄
+            Text { text: "活句柄"; }
+            // 不能把 live() 代理设为当前句柄（会自引用递归）
+            Button { text: "不能把 live() 代理设为当前句柄（会自引用递归）"; clicked => { root.control-activated("不能把 live() 代理设为当前句柄（会自引用递归）"); } }
+            // 活
+            Text { text: "活"; }
+            // 先换句柄、再构造该对象
+            Text { text: "先换句柄、再构造该对象"; }
+            // 现取
+            Text { text: "现取"; }
+            // 当前 {@link #INST}
+            Text { text: "当前 {@link #INST}"; }
+            // 双实例覆盖
+            Text { text: "双实例覆盖"; }
+            // === src/main/osmand/nav/AutoLocate.java ===
+            Text { text: "=== src/main/osmand/nav/AutoLocate.java ==="; font-size: 13px; }
+            // 启动即定位：扫描串口 / 蓝牙设备…
+            Button { text: "启动即定位：扫描串口 / 蓝牙设备…"; clicked => { root.control-activated("启动即定位：扫描串口 / 蓝牙设备…"); } }
+            // 已自动连接定位设备：
+            CheckBox { text: "已自动连接定位设备："; checked: false; toggled => { root.control-activated("已自动连接定位设备："); } }
+            // （菜单「串口 / 蓝牙 GPS」可换）
+            Button { text: "（菜单「串口 / 蓝牙 GPS」可换）"; clicked => { root.control-activated("（菜单「串口 / 蓝牙 GPS」可换）"); } }
+            // 已自动连接 UDP 定位源（端口
+            CheckBox { text: "已自动连接 UDP 定位源（端口"; checked: false; toggled => { root.control-activated("已自动连接 UDP 定位源（端口"); } }
+            // === src/main/osmand/nav/core/DayNight.java ===
+            Text { text: "=== src/main/osmand/nav/core/DayNight.java ==="; font-size: 13px; }
+            // 自动（日出日落）
+            CheckBox { text: "自动（日出日落）"; checked: false; toggled => { root.control-activated("自动（日出日落）"); } }
+            // 白天
+            Text { text: "白天"; }
+            // 夜间
+            Text { text: "夜间"; }
+            // 年中的第几天
+            Text { text: "年中的第几天"; }
+            // 当前时刻
+            Text { text: "当前时刻"; }
+            // 距日出
+            Text { text: "距日出"; }
+            // 夜间 · 日出 06:12 / 日落 18:13 · 距日出 8小时5分
+            Text { text: "夜间 · 日出 06:12 / 日落 18:13 · 距日出 8小时5分"; }
+            // · 日出日落计算失败
+            Text { text: "· 日出日落计算失败"; }
+            // 白天 · 极昼（全天有太阳）
+            Text { text: "白天 · 极昼（全天有太阳）"; }
+            // 夜间 · 极夜（全天无太阳）
+            Text { text: "夜间 · 极夜（全天无太阳）"; }
+            // 日出
+            Text { text: "日出"; }
+            // 日落
+            Text { text: "日落"; }
+            // 距日落
+            Text { text: "距日落"; }
+            // 天
+            Text { text: "天"; }
+            // 小时
+            Text { text: "小时"; }
+            // 分
+            Text { text: "分"; }
+            // 分钟
+            Text { text: "分钟"; }
+            // 位置
+            Text { text: "位置"; }
+            // 时区
+            Text { text: "时区"; }
+            // 时刻
+            Text { text: "时刻"; }
+            // 无
+            Text { text: "无"; }
+            // 极昼=
+            Text { text: "极昼="; }
+            // 极夜=
+            Text { text: "极夜="; }
+            // 白天=
+            Text { text: "白天="; }
+            // === src/main/osmand/nav/core/Geo.java ===
+            Text { text: "=== src/main/osmand/nav/core/Geo.java ==="; font-size: 13px; }
+            // WGS84（GPS 世界大地坐标系）
+            Text { text: "WGS84（GPS 世界大地坐标系）"; }
+            // CGCS2000（2000 国家大地坐标系）
+            Text { text: "CGCS2000（2000 国家大地坐标系）"; }
+            // 关闭网格
+            Button { text: "关闭网格"; clicked => { root.control-activated("关闭网格"); } }
+            // WGS84 · 经纬网
+            Text { text: "WGS84 · 经纬网"; }
+            // WGS84 · UTM 公里网
+            Text { text: "WGS84 · UTM 公里网"; }
+            // CGCS2000 · 经纬网
+            Text { text: "CGCS2000 · 经纬网"; }
+            // CGCS2000 · 高斯 3°带
+            Text { text: "CGCS2000 · 高斯 3°带"; }
+            // CGCS2000 · 高斯 6°带
+            Text { text: "CGCS2000 · 高斯 6°带"; }
+            // CGCS 3°带
+            Text { text: "CGCS 3°带"; }
+            // CGCS 6°带
+            Text { text: "CGCS 6°带"; }
+            // 高斯-克吕格 3°带
+            Text { text: "高斯-克吕格 3°带"; }
+            // 高斯-克吕格 6°带
+            Text { text: "高斯-克吕格 6°带"; }
+            // 跟随网格模式
+            CheckBox { text: "跟随网格模式"; checked: false; toggled => { root.control-activated("跟随网格模式"); } }
+            // 十进制度（39.908700°）
+            Text { text: "十进制度（39.908700°）"; }
+            // 度分（39°54.5′）
+            Text { text: "度分（39°54.5′）"; }
+            // 度分秒（39°54′31.1″）
+            Text { text: "度分秒（39°54′31.1″）"; }
+            // %s  X=%,.2f  Y=%,.2f（%d 带，中央子午线 %.0f°）  |  %.6f°, %.6f°
+            Text { text: "%s  X=%,.2f  Y=%,.2f（%d 带，中央子午线 %.0f°）  |  %.6f°, %.6f°"; }
+            // === src/main/osmand/nav/core/GpuAccel.java ===
+            Text { text: "=== src/main/osmand/nav/core/GpuAccel.java ==="; font-size: 13px; }
+            // 有没有 GPU
+            Text { text: "有没有 GPU"; }
+            // GPU 加速已禁用（-Dnav.gpu=off），Prism 走 SW 软件管线
+            Text { text: "GPU 加速已禁用（-Dnav.gpu=off），Prism 走 SW 软件管线"; }
+            // 探测到软件渲染器（
+            Text { text: "探测到软件渲染器（"; }
+            // ），Prism 强制 SW 管线
+            Text { text: "），Prism 强制 SW 管线"; }
+            // （GPU 为真硬件时可用 -Dnav.gpu=on 强制 ES2）
+            Text { text: "（GPU 为真硬件时可用 -Dnav.gpu=on 强制 ES2）"; }
+            // 探测到硬件渲染器（
+            Text { text: "探测到硬件渲染器（"; }
+            // ），Prism 走 ES2 GPU 加速
+            Text { text: "），Prism 走 ES2 GPU 加速"; }
+            // 发现 DRM 渲染节点 /dev/dri/renderD128（无 glxinfo），按硬件 GPU 处理，Prism 
+            Text { text: "发现 DRM 渲染节点 /dev/dri/renderD128（无 glxinfo），按硬件 GPU 处理，Prism 走 ES2"; }
+            // 无 GPU 信号（无 glxinfo、无渲染节点），不改 Prism 属性，由 JavaFX 默认管线序决定
+            Text { text: "无 GPU 信号（无 glxinfo、无渲染节点），不改 Prism 属性，由 JavaFX 默认管线序决定"; }
+            // GPU 探测异常，保持 JavaFX 默认管线:
+            Text { text: "GPU 探测异常，保持 JavaFX 默认管线:"; }
+            // === src/main/osmand/nav/core/Lang.java ===
+            Text { text: "=== src/main/osmand/nav/core/Lang.java ==="; font-size: 13px; }
+            // 简体中文
+            Text { text: "简体中文"; }
+            // 日本語
+            Text { text: "日本語"; }
+            // 本地名称
+            Text { text: "本地名称"; }
+            // 跟随本地语文
+            CheckBox { text: "跟随本地语文"; checked: false; toggled => { root.control-activated("跟随本地语文"); } }
+            // === src/main/osmand/nav/core/Log.java ===
+            Text { text: "=== src/main/osmand/nav/core/Log.java ==="; font-size: 13px; }
+            // 用了 stdout
+            Text { text: "用了 stdout"; }
+            // 只看警告
+            Text { text: "只看警告"; }
+            // setInstance 替换了既有实例…
+            Button { text: "setInstance 替换了既有实例…"; clicked => { root.control-activated("setInstance 替换了既有实例…"); } }
+            // 动作失败、用户数据/配置/地图数据受影响
+            Text { text: "动作失败、用户数据/配置/地图数据受影响"; }
+            // 关
+            Text { text: "关"; }
+            // 昂贵消息先判断再拼串
+            Text { text: "昂贵消息先判断再拼串"; }
+            // setInstance 替换了既有实例，旧实例内存态不迁移（绑定时序预警）
+            Text { text: "setInstance 替换了既有实例，旧实例内存态不迁移（绑定时序预警）"; }
+            // === src/main/osmand/nav/core/Net.java ===
+            Text { text: "=== src/main/osmand/nav/core/Net.java ==="; font-size: 13px; }
+            // 把连接建好、配好、护好
+            Text { text: "把连接建好、配好、护好"; }
+            // 空主机名（SSRF 防护已拦截）
+            Text { text: "空主机名（SSRF 防护已拦截）"; }
+            // 无法解析主机（SSRF 防护已拦截）:
+            Text { text: "无法解析主机（SSRF 防护已拦截）:"; }
+            // 拒绝访问私有/环回/链路本地地址（SSRF 防护）:
+            Text { text: "拒绝访问私有/环回/链路本地地址（SSRF 防护）:"; }
+            // 远端解析
+            Text { text: "远端解析"; }
+            // 环境变量
+            Text { text: "环境变量"; }
+            // 系统属性 http.proxyHost
+            Text { text: "系统属性 http.proxyHost"; }
+            // SOCKS 代理
+            Text { text: "SOCKS 代理"; }
+            // HTTP 代理
+            Text { text: "HTTP 代理"; }
+            // === src/main/osmand/nav/core/Parking.java ===
+            Text { text: "=== src/main/osmand/nav/core/Parking.java ==="; font-size: 13px; }
+            // 刚停下
+            Text { text: "刚停下"; }
+            // 已停
+            Text { text: "已停"; }
+            // 停车点 ·
+            Button { text: "停车点 ·"; clicked => { root.control-activated("停车点 ·"); } }
+            // === src/main/osmand/nav/core/Platform.java ===
+            Text { text: "=== src/main/osmand/nav/core/Platform.java ==="; font-size: 13px; }
+            // | 字体：
+            Text { text: "| 字体："; }
+            // （首选
+            Text { text: "（首选"; }
+            // 缺字形，已退回逻辑字体）
+            Text { text: "缺字形，已退回逻辑字体）"; }
+            // | （模拟）
+            Button { text: "| （模拟）"; clicked => { root.control-activated("| （模拟）"); } }
+            // 微软雅黑
+            Text { text: "微软雅黑"; }
+            // 文泉驿正黑
+            Text { text: "文泉驿正黑"; }
+            // 难字形
+            Text { text: "难字形"; }
+            // “”‘’、。，；：？！（）【】《》…—·
+            Text { text: "“”‘’、。，；：？！（）【】《》…—·"; }
+            // 中文导航
+            Text { text: "中文导航"; }
+            // 已装字体族
+            Text { text: "已装字体族"; }
+            // 探测
+            Text { text: "探测"; }
+            // 有没有中文字体
+            Text { text: "有没有中文字体"; }
+            // 带字重的族
+            Text { text: "带字重的族"; }
+            // 裸名 + 空格
+            Text { text: "裸名 + 空格"; }
+            // 没中文字体
+            Text { text: "没中文字体"; }
+            // 装了**而且**覆盖够
+            Text { text: "装了**而且**覆盖够"; }
+            // 装了
+            Text { text: "装了"; }
+            // 这个平台想优先用谁
+            Text { text: "这个平台想优先用谁"; }
+            // 保持默认字体不变
+            Text { text: "保持默认字体不变"; }
+            // 装了且覆盖够
+            Text { text: "装了且覆盖够"; }
+            // 零方框
+            Text { text: "零方框"; }
+            // 绘制字体是逻辑字体
+            Text { text: "绘制字体是逻辑字体"; }
+            // 系统没中文字体
+            Text { text: "系统没中文字体"; }
+            // 系统有没有中文字体
+            Text { text: "系统有没有中文字体"; }
+            // 该装哪个字体
+            Text { text: "该装哪个字体"; }
+            // 要么全有、要么全无
+            Text { text: "要么全有、要么全无"; }
+            // 先删后改名
+            Text { text: "先删后改名"; }
+            // 平台默认值
+            Text { text: "平台默认值"; }
+            // 当前拿到的是不是 Windows 专用默认值
+            Text { text: "当前拿到的是不是 Windows 专用默认值"; }
+            // 未找到官方规则表
+            Text { text: "未找到官方规则表"; }
+            // 缺资源
+            Text { text: "缺资源"; }
+            // 同一份数据在不同平台上表现不一样
+            Text { text: "同一份数据在不同平台上表现不一样"; }
+            // 有没有这个程序
+            Text { text: "有没有这个程序"; }
+            // === src/main/osmand/nav/core/Settings.java ===
+            Text { text: "=== src/main/osmand/nav/core/Settings.java ==="; font-size: 13px; }
+            // 读取设置失败:
+            Button { text: "读取设置失败:"; clicked => { root.control-activated("读取设置失败:"); } }
+            // 合并写
+            Text { text: "合并写"; }
+            // 读取现有配置失败（将按内存态整体重写）:
+            Text { text: "读取现有配置失败（将按内存态整体重写）:"; }
+            // 复活
+            Text { text: "复活"; }
+            // 保存设置失败:
+            Button { text: "保存设置失败:"; clicked => { root.control-activated("保存设置失败:"); } }
+            // 已删除
+            Button { text: "已删除"; clicked => { root.control-activated("已删除"); } }
+            // 默认关闭
+            Button { text: "默认关闭"; clicked => { root.control-activated("默认关闭"); } }
+            // === src/main/osmand/nav/core/StyleZh.java ===
+            Text { text: "=== src/main/osmand/nav/core/StyleZh.java ==="; font-size: 13px; }
+            // OSM 制图助手
+            Text { text: "OSM 制图助手"; }
+            // 徒步路线难度等级
+            Button { text: "徒步路线难度等级"; clicked => { root.control-activated("徒步路线难度等级"); } }
+            // 高山徒步难度分级方案
+            Text { text: "高山徒步难度分级方案"; }
+            // 按类型着色建筑物
+            Text { text: "按类型着色建筑物"; }
+            // GPX 颜色
+            Text { text: "GPX 颜色"; }
+            // GPX 宽度
+            Text { text: "GPX 宽度"; }
+            // 深度配色方案
+            Text { text: "深度配色方案"; }
+            // 线宽度
+            Text { text: "线宽度"; }
+            // 航海等深线
+            Text { text: "航海等深线"; }
+            // 虚线等深线
+            Text { text: "虚线等深线"; }
+            // 航道颜色
+            Text { text: "航道颜色"; }
+            // 隐藏通行限制
+            Text { text: "隐藏通行限制"; }
+            // 深水区域
+            Button { text: "深水区域"; clicked => { root.control-activated("深水区域"); } }
+            // 建筑
+            Text { text: "建筑"; }
+            // 等深线
+            Text { text: "等深线"; }
+            // 航道
+            Text { text: "航道"; }
+            // 渡轮航线
+            Text { text: "渡轮航线"; }
+            // 隐藏门牌号码
+            Text { text: "隐藏门牌号码"; }
+            // 兴趣点图标
+            Text { text: "兴趣点图标"; }
+            // 灯弧区来源
+            Text { text: "灯弧区来源"; }
+            // 灯弧区
+            Text { text: "灯弧区"; }
+            // 军事区域
+            Button { text: "军事区域"; clicked => { root.control-activated("军事区域"); } }
+            // 次要等深线
+            Text { text: "次要等深线"; }
+            // OSM 航海标志（部分）
+            Text { text: "OSM 航海标志（部分）"; }
+            // 非车辆公路
+            Text { text: "非车辆公路"; }
+            // 地上物体
+            Text { text: "地上物体"; }
+            // 兴趣点（POI）标签
+            Text { text: "兴趣点（POI）标签"; }
+            // 离散水深
+            Text { text: "离散水深"; }
+            // 文本
+            Text { text: "文本"; }
+            // 潮间带
+            Text { text: "潮间带"; }
+            // 地下物体
+            Text { text: "地下物体"; }
+            // 水系
+            Text { text: "水系"; }
+            // 树木和灌木丛
+            Text { text: "树木和灌木丛"; }
+            // 马道难度
+            Text { text: "马道难度"; }
+            // 较少细节
+            Text { text: "较少细节"; }
+            // 灯光详情
+            Text { text: "灯光详情"; }
+            // 更多细节
+            Text { text: "更多细节"; }
+            // 自然保护区和保护区
+            Text { text: "自然保护区和保护区"; }
+            // 边界线
+            Text { text: "边界线"; }
+            // 多边形
+            Text { text: "多边形"; }
+            // OSMC 步道标记
+            Button { text: "OSMC 步道标记"; clicked => { root.control-activated("OSMC 步道标记"); } }
+            // 滑雪道修整
+            Text { text: "滑雪道修整"; }
+            // 滑雪道与路线
+            Button { text: "滑雪道与路线"; clicked => { root.control-activated("滑雪道与路线"); } }
+            // 公共交通（实验视图）
+            Text { text: "公共交通（实验视图）"; }
+            // 道路风格
+            Text { text: "道路风格"; }
+            // 安全等深线
+            Text { text: "安全等深线"; }
+            // 海床细节
+            Text { text: "海床细节"; }
+            // 贝壳样式
+            Button { text: "贝壳样式"; clicked => { root.control-activated("贝壳样式"); } }
+            // 建筑部件（3D）
+            Text { text: "建筑部件（3D）"; }
+            // 显示访问限制
+            CheckBox { text: "显示访问限制"; checked: false; toggled => { root.control-activated("显示访问限制"); } }
+            // 公交线路
+            Text { text: "公交线路"; }
+            // 缆车线路
+            Text { text: "缆车线路"; }
+            // 电子海图标记
+            Button { text: "电子海图标记"; clicked => { root.control-activated("电子海图标记"); } }
+            // 显示低排放区
+            CheckBox { text: "显示低排放区"; checked: false; toggled => { root.control-activated("显示低排放区"); } }
+            // 轻轨线路
+            Text { text: "轻轨线路"; }
+            // 单轨列车线路
+            Text { text: "单轨列车线路"; }
+            // 提议的对象
+            Text { text: "提议的对象"; }
+            // 穿梭客车路线
+            Button { text: "穿梭客车路线"; clicked => { root.control-activated("穿梭客车路线"); } }
+            // 显示道路质量
+            CheckBox { text: "显示道路质量"; checked: false; toggled => { root.control-activated("显示道路质量"); } }
+            // 显示路面材质
+            CheckBox { text: "显示路面材质"; checked: false; toggled => { root.control-activated("显示路面材质"); } }
+            // 显示过路费限制
+            CheckBox { text: "显示过路费限制"; checked: false; toggled => { root.control-activated("显示过路费限制"); } }
+            // 火车线路
+            Text { text: "火车线路"; }
+            // 有轨电车线路
+            Text { text: "有轨电车线路"; }
+            // 无轨电车线路
+            Text { text: "无轨电车线路"; }
+            // 提高水路隧道的可视性
+            Text { text: "提高水路隧道的可视性"; }
+            // 离散水深间距
+            Text { text: "离散水深间距"; }
+            // 离散水深尺寸
+            Text { text: "离散水深尺寸"; }
+            // 街道照明
+            Text { text: "街道照明"; }
+            // 仅在夜晚显示
+            CheckBox { text: "仅在夜晚显示"; checked: false; toggled => { root.control-activated("仅在夜晚显示"); } }
+            // 地铁路线
+            Button { text: "地铁路线"; clicked => { root.control-activated("地铁路线"); } }
+            // 道路表面完整性
+            Text { text: "道路表面完整性"; }
+            // 潮间带样式
+            Button { text: "潮间带样式"; clicked => { root.control-activated("潮间带样式"); } }
+            // 公交站
+            Text { text: "公交站"; }
+            // 使用默认建筑配色
+            Text { text: "使用默认建筑配色"; }
+            // 水体颜色
+            Text { text: "水体颜色"; }
+            // 白水运动
+            Text { text: "白水运动"; }
+            // 路线的难度分级类别。
+            Button { text: "路线的难度分级类别。"; clicked => { root.control-activated("路线的难度分级类别。"); } }
+            // GPX颜色
+            Text { text: "GPX颜色"; }
+            // 等深线宽度
+            Text { text: "等深线宽度"; }
+            // 显示等深线和标记。
+            CheckBox { text: "显示等深线和标记。"; checked: false; toggled => { root.control-activated("显示等深线和标记。"); } }
+            // 航道的颜色
+            Text { text: "航道的颜色"; }
+            // 隐藏深度区域
+            Button { text: "隐藏深度区域"; clicked => { root.control-activated("隐藏深度区域"); } }
+            // 隐藏等深线
+            Text { text: "隐藏等深线"; }
+            // 隐藏航道
+            Text { text: "隐藏航道"; }
+            // 隐藏渡轮航线
+            Text { text: "隐藏渡轮航线"; }
+            // 隐藏灯弧区来源
+            Text { text: "隐藏灯弧区来源"; }
+            // 隐藏灯弧区
+            Text { text: "隐藏灯弧区"; }
+            // 隐藏军事区域
+            Button { text: "隐藏军事区域"; clicked => { root.control-activated("隐藏军事区域"); } }
+            // 隐藏次要等深线
+            Text { text: "隐藏次要等深线"; }
+            // 隐藏 OSM 航海标志（部分）
+            Text { text: "隐藏 OSM 航海标志（部分）"; }
+            // 隐藏离散水深
+            Text { text: "隐藏离散水深"; }
+            // 隐藏潮间带
+            Text { text: "隐藏潮间带"; }
+            // 隐藏水系
+            Text { text: "隐藏水系"; }
+            // 默认：海标名称（灯光特征.组.周期），可选择第1至第3扇区或第1、2、3、4、5扇区灯光特征的附加信息
+            Text { text: "默认：海标名称（灯光特征.组.周期），可选择第1至第3扇区或第1、2、3、4、5扇区灯光特征的附加信息"; }
+            // 展示自然保护区、保护区和国家公园。
+            Text { text: "展示自然保护区、保护区和国家公园。"; }
+            // 不显示区域(行政区划级别5-9)的边界。
+            CheckBox { text: "不显示区域(行政区划级别5-9)的边界。"; checked: false; toggled => { root.control-activated("不显示区域(行政区划级别5-9)的边界。"); } }
+            // 使地图上的所有陆地区域透明显示。
+            CheckBox { text: "使地图上的所有陆地区域透明显示。"; checked: false; toggled => { root.control-activated("使地图上的所有陆地区域透明显示。"); } }
+            // 关于海床surface_qualification、杂草或海草的组合表面类型、类别和分类单元的附加文本信息
+            Button { text: "关于海床surface_qualification、杂草或海草的组合表面类型、类别和分类单元的附加文本信息"; clicked => { root.control-activated("关于海床surface_qualification、杂草或海草的组合表面类型、类别和分类单元的附加文本信息"); } }
+            // 海底贝壳样式
+            Button { text: "海底贝壳样式"; clicked => { root.control-activated("海底贝壳样式"); } }
+            // 显示电子海图标记
+            CheckBox { text: "显示电子海图标记"; checked: false; toggled => { root.control-activated("显示电子海图标记"); } }
+            // 在地图上显示低排放区。不会影响路线规划。
+            CheckBox { text: "在地图上显示低排放区。不会影响路线规划。"; checked: false; toggled => { root.control-activated("在地图上显示低排放区。不会影响路线规划。"); } }
+            // 显示道路收费限制
+            CheckBox { text: "显示道路收费限制"; checked: false; toggled => { root.control-activated("显示道路收费限制"); } }
+            // 潮间带的样式
+            Button { text: "潮间带的样式"; clicked => { root.control-activated("潮间带的样式"); } }
+            // 水域的颜色
+            Text { text: "水域的颜色"; }
+            // 德国道路地图
+            Text { text: "德国道路地图"; }
+            // 美国道路地图
+            Text { text: "美国道路地图"; }
+            // 高对比度道路
+            Text { text: "高对比度道路"; }
+            // 粗边框
+            Text { text: "粗边框"; }
+            // 苍白
+            Text { text: "苍白"; }
+            // 红色
+            Text { text: "红色"; }
+            // 橙色
+            Text { text: "橙色"; }
+            // 淡蓝色
+            Text { text: "淡蓝色"; }
+            // 蓝色
+            Text { text: "蓝色"; }
+            // 紫色
+            Text { text: "紫色"; }
+            // 粉红色
+            Text { text: "粉红色"; }
+            // 半透明红色
+            Text { text: "半透明红色"; }
+            // 半透明橙色
+            Text { text: "半透明橙色"; }
+            // 半透明淡蓝色
+            Text { text: "半透明淡蓝色"; }
+            // 半透明蓝色
+            Text { text: "半透明蓝色"; }
+            // 半透明紫色
+            Text { text: "半透明紫色"; }
+            // 半透明粉红色
+            Text { text: "半透明粉红色"; }
+            // 黄色
+            Text { text: "黄色"; }
+            // 浅绿色
+            Text { text: "浅绿色"; }
+            // 绿色
+            Text { text: "绿色"; }
+            // 半透明黄色
+            Text { text: "半透明黄色"; }
+            // 半透明浅绿色
+            Text { text: "半透明浅绿色"; }
+            // 半透明绿色
+            Text { text: "半透明绿色"; }
+            // 半透明青色
+            Text { text: "半透明青色"; }
+            // 细
+            Text { text: "细"; }
+            // 中等
+            Text { text: "中等"; }
+            // 加粗
+            Text { text: "加粗"; }
+            // 精细
+            Text { text: "精细"; }
+            // 小
+            Text { text: "小"; }
+            // 仅名称
+            Text { text: "仅名称"; }
+            // 省略
+            Text { text: "省略"; }
+            // 分区
+            Text { text: "分区"; }
+            // 分区 1
+            Text { text: "分区 1"; }
+            // 分区 2
+            Text { text: "分区 2"; }
+            // 分区 3
+            Text { text: "分区 3"; }
+            // 分区 4
+            Text { text: "分区 4"; }
+            // 分区 5
+            Text { text: "分区 5"; }
+            // 类别
+            Text { text: "类别"; }
+            // 全部
+            Text { text: "全部"; }
+            // 白色
+            Text { text: "白色"; }
+            // 灰色
+            Text { text: "灰色"; }
+            // 偏白
+            Text { text: "偏白"; }
+            // 深绿
+            Text { text: "深绿"; }
+            // 湿地
+            Text { text: "湿地"; }
+            // 岩石
+            Text { text: "岩石"; }
+            // 石块
+            Text { text: "石块"; }
+            // 粗
+            Text { text: "粗"; }
+            // 甲、乙
+            Text { text: "甲、乙"; }
+            // === src/main/osmand/nav/core/Ui.java ===
+            Text { text: "=== src/main/osmand/nav/core/Ui.java ==="; font-size: 13px; }
+            // 沿当前道路继续行驶
+            Text { text: "沿当前道路继续行驶"; }
+            // 后左转
+            Text { text: "后左转"; }
+            // 后稍向左转
+            Text { text: "后稍向左转"; }
+            // 后急向左转
+            Text { text: "后急向左转"; }
+            // 后右转
+            Text { text: "后右转"; }
+            // 后稍向右转
+            Text { text: "后稍向右转"; }
+            // 后急向右转
+            Text { text: "后急向右转"; }
+            // 后靠左行驶
+            Text { text: "后靠左行驶"; }
+            // 后靠右行驶
+            Text { text: "后靠右行驶"; }
+            // 后掉头
+            Text { text: "后掉头"; }
+            // 后进入环岛
+            Text { text: "后进入环岛"; }
+            // 后到达目的地
+            Text { text: "后到达目的地"; }
+            // 直行
+            Text { text: "直行"; }
+            // 左转
+            Text { text: "左转"; }
+            // 稍左转
+            Text { text: "稍左转"; }
+            // 急左转
+            Text { text: "急左转"; }
+            // 右转
+            Text { text: "右转"; }
+            // 稍右转
+            Text { text: "稍右转"; }
+            // 急右转
+            Text { text: "急右转"; }
+            // 靠左
+            Text { text: "靠左"; }
+            // 靠右
+            Text { text: "靠右"; }
+            // 掉头
+            Text { text: "掉头"; }
+            // 环岛
+            Text { text: "环岛"; }
+            // 目的地
+            Text { text: "目的地"; }
+            // 继续
+            Text { text: "继续"; }
+            // 预计 14:35 到达
+            Text { text: "预计 14:35 到达"; }
+            // 预计
+            Text { text: "预计"; }
+            // 到达
+            Text { text: "到达"; }
+            // %d 小时 %d 分
+            Text { text: "%d 小时 %d 分"; }
+            // %d 分钟
+            Text { text: "%d 分钟"; }
+            // 不到 1 分钟
+            Text { text: "不到 1 分钟"; }
+            // …
+            Button { text: "…"; clicked => { root.control-activated("…"); } }
+            // === src/main/osmand/nav/core/Units.java ===
+            Text { text: "=== src/main/osmand/nav/core/Units.java ==="; font-size: 13px; }
+            // 1.2 公里
+            Text { text: "1.2 公里"; }
+            // 公制（米 / 公里 · km/h）
+            Text { text: "公制（米 / 公里 · km/h）"; }
+            // 公制
+            Text { text: "公制"; }
+            // 英制（英尺 / 英里 · mph）
+            Text { text: "英制（英尺 / 英里 · mph）"; }
+            // 英制
+            Text { text: "英制"; }
+            // 航海（海里 / 节）
+            Text { text: "航海（海里 / 节）"; }
+            // 航海
+            Text { text: "航海"; }
+            // 0.6 英里
+            Text { text: "0.6 英里"; }
+            // %,.0f 英尺
+            Text { text: "%,.0f 英尺"; }
+            // %.1f 英里
+            Text { text: "%.1f 英里"; }
+            // %,.0f 英里
+            Text { text: "%,.0f 英里"; }
+            // %.1f 海里
+            Text { text: "%.1f 海里"; }
+            // %,.0f 海里
+            Text { text: "%,.0f 海里"; }
+            // %.1f 米
+            Text { text: "%.1f 米"; }
+            // 米
+            Text { text: "米"; }
+            // %.1f 公里
+            Text { text: "%.1f 公里"; }
+            // %,.0f 公里
+            Text { text: "%,.0f 公里"; }
+            // 公里
+            Text { text: "公里"; }
+            // 英里
+            Text { text: "英里"; }
+            // 海里
+            Text { text: "海里"; }
+            // 前方 1.5 公里
+            Text { text: "前方 1.5 公里"; }
+            // 3 英里
+            Text { text: "3 英里"; }
+            // %,.0f 平方英尺
+            Text { text: "%,.0f 平方英尺"; }
+            // %.2f 英亩
+            Text { text: "%.2f 英亩"; }
+            // %.2f 平方英里
+            Text { text: "%.2f 平方英里"; }
+            // %,.0f 平方米
+            Text { text: "%,.0f 平方米"; }
+            // %.2f 公顷
+            Text { text: "%.2f 公顷"; }
+            // %.2f 平方公里
+            Text { text: "%.2f 平方公里"; }
+            // 数字大、单位小
+            Text { text: "数字大、单位小"; }
+            // 节
+            Text { text: "节"; }
+            // === src/main/osmand/nav/data/AddressSearch.java ===
+            Text { text: "=== src/main/osmand/nav/data/AddressSearch.java ==="; font-size: 13px; }
+            // 中关村大街 27号
+            Text { text: "中关村大街 27号"; }
+            // 城市
+            Text { text: "城市"; }
+            // 门牌
+            Text { text: "门牌"; }
+            // 街道
+            Text { text: "街道"; }
+            // 地点
+            Text { text: "地点"; }
+            // (未命名)
+            Text { text: "(未命名)"; }
+            // 号
+            Text { text: "号"; }
+            // 中关村大街27
+            Text { text: "中关村大街27"; }
+            // ^(.+?)\\s*([0-9]+[A-Za-z]?)\\s*(号)?$
+            Text { text: "^(.+?)\\s*([0-9]+[A-Za-z]?)\\s*(号)?$"; }
+            // ^(.+?)([0-9]+[A-Za-z]?)\\s*号$
+            Text { text: "^(.+?)([0-9]+[A-Za-z]?)\\s*号$"; }
+            // === src/main/osmand/nav/data/Avoid.java ===
+            Text { text: "=== src/main/osmand/nav/data/Avoid.java ==="; font-size: 13px; }
+            // 跨会话保留的用户数据
+            Text { text: "跨会话保留的用户数据"; }
+            // 未命名道路
+            Text { text: "未命名道路"; }
+            // === src/main/osmand/nav/data/Favorites.java ===
+            Text { text: "=== src/main/osmand/nav/data/Favorites.java ==="; font-size: 13px; }
+            // 我的收藏
+            Button { text: "我的收藏"; clicked => { root.control-activated("我的收藏"); } }
+            // 红
+            Text { text: "红"; }
+            // 橙
+            Text { text: "橙"; }
+            // 黄
+            Text { text: "黄"; }
+            // 绿
+            Text { text: "绿"; }
+            // 青
+            Text { text: "青"; }
+            // 蓝
+            Text { text: "蓝"; }
+            // 靛
+            Text { text: "靛"; }
+            // 紫
+            Text { text: "紫"; }
+            // 粉
+            Text { text: "粉"; }
+            // 棕
+            Text { text: "棕"; }
+            // 蓝灰
+            Text { text: "蓝灰"; }
+            // 导入完成：新增
+            Button { text: "导入完成：新增"; clicked => { root.control-activated("导入完成：新增"); } }
+            // 个收藏
+            Button { text: "个收藏"; clicked => { root.control-activated("个收藏"); } }
+            // ，跳过重复
+            Text { text: "，跳过重复"; }
+            // 个
+            Text { text: "个"; }
+            // ，分组
+            Text { text: "，分组"; }
+            // 本就全局唯一
+            Text { text: "本就全局唯一"; }
+            // GPX 读取失败:
+            Text { text: "GPX 读取失败:"; }
+            // GPX 解析出错:
+            Text { text: "GPX 解析出错:"; }
+            // 未命名收藏
+            Button { text: "未命名收藏"; clicked => { root.control-activated("未命名收藏"); } }
+            // 全丢
+            Text { text: "全丢"; }
+            // favorites.gpx 原子替换失败:
+            Text { text: "favorites.gpx 原子替换失败:"; }
+            // 保存失败:
+            Text { text: "保存失败:"; }
+            // 读取收藏失败
+            Button { text: "读取收藏失败"; clicked => { root.control-activated("读取收藏失败"); } }
+            // 保存收藏失败
+            Button { text: "保存收藏失败"; clicked => { root.control-activated("保存收藏失败"); } }
+            // 替换收藏文件失败
+            Button { text: "替换收藏文件失败"; clicked => { root.control-activated("替换收藏文件失败"); } }
+            // === src/main/osmand/nav/data/Geocoder.java ===
+            Text { text: "=== src/main/osmand/nav/data/Geocoder.java ==="; font-size: 13px; }
+            // 当前区域没有地图数据
+            Button { text: "当前区域没有地图数据"; clicked => { root.control-activated("当前区域没有地图数据"); } }
+            // 中国 河北省 石家庄市 青园街道 中山东路
+            Text { text: "中国 河北省 石家庄市 青园街道 中山东路"; }
+            // 某某路
+            Text { text: "某某路"; }
+            // 在线反查失败，冷却
+            Text { text: "在线反查失败，冷却"; }
+            // 北京
+            Text { text: "北京"; }
+            // 天津
+            Text { text: "天津"; }
+            // 上海
+            Text { text: "上海"; }
+            // 重庆
+            Text { text: "重庆"; }
+            // 河北
+            Text { text: "河北"; }
+            // 山西
+            Text { text: "山西"; }
+            // 辽宁
+            Text { text: "辽宁"; }
+            // 吉林
+            Text { text: "吉林"; }
+            // 黑龙江
+            Text { text: "黑龙江"; }
+            // 江苏
+            Text { text: "江苏"; }
+            // 浙江
+            Text { text: "浙江"; }
+            // 安徽
+            Text { text: "安徽"; }
+            // 福建
+            Text { text: "福建"; }
+            // 江西
+            Text { text: "江西"; }
+            // 山东
+            Text { text: "山东"; }
+            // 河南
+            Text { text: "河南"; }
+            // 湖北
+            Text { text: "湖北"; }
+            // 湖南
+            Text { text: "湖南"; }
+            // 广东
+            Text { text: "广东"; }
+            // 海南
+            Text { text: "海南"; }
+            // 四川
+            Text { text: "四川"; }
+            // 贵州
+            Text { text: "贵州"; }
+            // 云南
+            Text { text: "云南"; }
+            // 陕西
+            Text { text: "陕西"; }
+            // 甘肃
+            Text { text: "甘肃"; }
+            // 青海
+            Text { text: "青海"; }
+            // 内蒙古
+            Text { text: "内蒙古"; }
+            // 广西
+            Text { text: "广西"; }
+            // 西藏
+            Text { text: "西藏"; }
+            // 宁夏
+            Text { text: "宁夏"; }
+            // 新疆
+            Text { text: "新疆"; }
+            // 香港
+            Text { text: "香港"; }
+            // 澳门
+            Text { text: "澳门"; }
+            // 台湾
+            Text { text: "台湾"; }
+            // === src/main/osmand/nav/data/Gpx.java ===
+            Text { text: "=== src/main/osmand/nav/data/Gpx.java ==="; font-size: 13px; }
+            // 解析出错:
+            Text { text: "解析出错:"; }
+            // 读取失败:
+            Text { text: "读取失败:"; }
+            // 路线
+            Button { text: "路线"; clicked => { root.control-activated("路线"); } }
+            // 路线导出失败:
+            Button { text: "路线导出失败:"; clicked => { root.control-activated("路线导出失败:"); } }
+            // 距离 %.0f 米，预计 %d 分钟
+            Text { text: "距离 %.0f 米，预计 %d 分钟"; }
+            // 行程
+            Text { text: "行程"; }
+            // 距起点
+            Text { text: "距起点"; }
+            // 起点
+            Text { text: "起点"; }
+            // 途经点
+            Text { text: "途经点"; }
+            // 该轨迹没有海拔数据
+            Button { text: "该轨迹没有海拔数据"; clicked => { root.control-activated("该轨迹没有海拔数据"); } }
+            // === src/main/osmand/nav/data/GpxBuilder.java ===
+            Text { text: "=== src/main/osmand/nav/data/GpxBuilder.java ==="; font-size: 13px; }
+            // 建文档 + 建 metadata + 设 name
+            Text { text: "建文档 + 建 metadata + 设 name"; }
+            // 仅坐标的 WptPt
+            Text { text: "仅坐标的 WptPt"; }
+            // === src/main/osmand/nav/data/GpxTrack.java ===
+            Text { text: "=== src/main/osmand/nav/data/GpxTrack.java ==="; font-size: 13px; }
+            // 沿轨迹模拟
+            Button { text: "沿轨迹模拟"; clicked => { root.control-activated("沿轨迹模拟"); } }
+            // 解析失败
+            Text { text: "解析失败"; }
+            // === src/main/osmand/nav/data/MapData.java ===
+            Text { text: "=== src/main/osmand/nav/data/MapData.java ==="; font-size: 13px; }
+            // 同一份地图目录在不同平台上读进来，重叠区域的取舍可能不同
+            Button { text: "同一份地图目录在不同平台上读进来，重叠区域的取舍可能不同"; clicked => { root.control-activated("同一份地图目录在不同平台上读进来，重叠区域的取舍可能不同"); } }
+            // 跳过 obf
+            Text { text: "跳过 obf"; }
+            // 个（海图/旅行/与标准重复的仅道路）:
+            Text { text: "个（海图/旅行/与标准重复的仅道路）:"; }
+            // 无法打开
+            Text { text: "无法打开"; }
+            // 按屏幕大小自适应初始视野
+            Text { text: "按屏幕大小自适应初始视野"; }
+            // 范围外 ⇒ 肯定没有要素
+            Text { text: "范围外 ⇒ 肯定没有要素"; }
+            // 读取失败
+            Text { text: "读取失败"; }
+            // 等高线读取失败
+            Text { text: "等高线读取失败"; }
+            // 沿线
+            Text { text: "沿线"; }
+            // 有地点语义
+            Text { text: "有地点语义"; }
+            // === src/main/osmand/nav/data/MapDownloader.java ===
+            Text { text: "=== src/main/osmand/nav/data/MapDownloader.java ==="; font-size: 13px; }
+            // 阿富汗
+            Text { text: "阿富汗"; }
+            // 阿尔巴尼亚
+            Text { text: "阿尔巴尼亚"; }
+            // 阿尔及利亚
+            Text { text: "阿尔及利亚"; }
+            // 安道尔
+            Text { text: "安道尔"; }
+            // 安哥拉
+            Text { text: "安哥拉"; }
+            // 安圭拉
+            Text { text: "安圭拉"; }
+            // 南极洲
+            Text { text: "南极洲"; }
+            // 安提瓜和巴布达
+            Text { text: "安提瓜和巴布达"; }
+            // 阿根廷
+            Text { text: "阿根廷"; }
+            // 亚美尼亚
+            Text { text: "亚美尼亚"; }
+            // 阿鲁巴
+            Text { text: "阿鲁巴"; }
+            // 澳大利亚和大洋洲
+            Text { text: "澳大利亚和大洋洲"; }
+            // 奥地利
+            Text { text: "奥地利"; }
+            // 阿塞拜疆
+            Text { text: "阿塞拜疆"; }
+            // 亚速尔群岛
+            Text { text: "亚速尔群岛"; }
+            // 巴哈马
+            Text { text: "巴哈马"; }
+            // 巴林
+            Text { text: "巴林"; }
+            // 孟加拉国
+            Text { text: "孟加拉国"; }
+            // 巴巴多斯
+            Text { text: "巴巴多斯"; }
+            // 白俄罗斯
+            Text { text: "白俄罗斯"; }
+            // 比利时
+            Text { text: "比利时"; }
+            // 伯利兹
+            Text { text: "伯利兹"; }
+            // 贝宁
+            Text { text: "贝宁"; }
+            // 百慕大
+            Text { text: "百慕大"; }
+            // 不丹
+            Text { text: "不丹"; }
+            // 玻利维亚
+            Text { text: "玻利维亚"; }
+            // 波黑
+            Text { text: "波黑"; }
+            // 博茨瓦纳
+            Text { text: "博茨瓦纳"; }
+            // 巴西
+            Text { text: "巴西"; }
+            // 英属印度洋领地
+            Text { text: "英属印度洋领地"; }
+            // 文莱
+            Text { text: "文莱"; }
+            // 保加利亚
+            Text { text: "保加利亚"; }
+            // 布基纳法索
+            Text { text: "布基纳法索"; }
+            // 布隆迪
+            Text { text: "布隆迪"; }
+            // 柬埔寨
+            Text { text: "柬埔寨"; }
+            // 喀麦隆
+            Text { text: "喀麦隆"; }
+            // 加拿大
+            Text { text: "加拿大"; }
+            // 佛得角
+            Text { text: "佛得角"; }
+            // 加勒比群岛
+            Text { text: "加勒比群岛"; }
+            // 开曼群岛
+            Text { text: "开曼群岛"; }
+            // 中非共和国
+            Text { text: "中非共和国"; }
+            // 乍得
+            Text { text: "乍得"; }
+            // 海峡群岛
+            Text { text: "海峡群岛"; }
+            // 智利
+            Text { text: "智利"; }
+            // 中国
+            Text { text: "中国"; }
+            // 圣诞岛
+            Text { text: "圣诞岛"; }
+            // 哥伦比亚
+            Text { text: "哥伦比亚"; }
+            // 科摩罗
+            Text { text: "科摩罗"; }
+            // 刚果（布）
+            Text { text: "刚果（布）"; }
+            // 刚果（金）
+            Text { text: "刚果（金）"; }
+            // 哥斯达黎加
+            Text { text: "哥斯达黎加"; }
+            // 克罗地亚
+            Text { text: "克罗地亚"; }
+            // 古巴
+            Text { text: "古巴"; }
+            // 塞浦路斯
+            Text { text: "塞浦路斯"; }
+            // 捷克
+            Text { text: "捷克"; }
+            // 丹麦
+            Text { text: "丹麦"; }
+            // 吉布提
+            Text { text: "吉布提"; }
+            // 多米尼克
+            Text { text: "多米尼克"; }
+            // 多米尼加
+            Text { text: "多米尼加"; }
+            // 东帝汶
+            Text { text: "东帝汶"; }
+            // 厄瓜多尔
+            Text { text: "厄瓜多尔"; }
+            // 埃及
+            Text { text: "埃及"; }
+            // 萨尔瓦多
+            Text { text: "萨尔瓦多"; }
+            // 赤道几内亚
+            Text { text: "赤道几内亚"; }
+            // 厄立特里亚
+            Text { text: "厄立特里亚"; }
+            // 爱沙尼亚
+            Text { text: "爱沙尼亚"; }
+            // 埃塞俄比亚
+            Text { text: "埃塞俄比亚"; }
+            // 福克兰群岛
+            Text { text: "福克兰群岛"; }
+            // 法罗群岛
+            Text { text: "法罗群岛"; }
+            // 芬兰
+            Text { text: "芬兰"; }
+            // 法国
+            Text { text: "法国"; }
+            // 法属圭亚那
+            Text { text: "法属圭亚那"; }
+            // 法属南部领地
+            Text { text: "法属南部领地"; }
+            // 加蓬
+            Text { text: "加蓬"; }
+            // 冈比亚
+            Text { text: "冈比亚"; }
+            // 英国
+            Text { text: "英国"; }
+            // 格鲁吉亚
+            Text { text: "格鲁吉亚"; }
+            // 德国
+            Text { text: "德国"; }
+            // 加纳
+            Text { text: "加纳"; }
+            // 希腊
+            Text { text: "希腊"; }
+            // 格陵兰
+            Text { text: "格陵兰"; }
+            // 格林纳达
+            Text { text: "格林纳达"; }
+            // 瓜德罗普
+            Text { text: "瓜德罗普"; }
+            // 危地马拉
+            Text { text: "危地马拉"; }
+            // 几内亚
+            Text { text: "几内亚"; }
+            // 几内亚比绍
+            Text { text: "几内亚比绍"; }
+            // 圭亚那
+            Text { text: "圭亚那"; }
+            // 海地
+            Text { text: "海地"; }
+            // 洪都拉斯
+            Text { text: "洪都拉斯"; }
+            // 匈牙利
+            Text { text: "匈牙利"; }
+            // 冰岛
+            Text { text: "冰岛"; }
+            // 印度
+            Text { text: "印度"; }
+            // 印度尼西亚
+            Text { text: "印度尼西亚"; }
+            // 伊朗
+            Text { text: "伊朗"; }
+            // 伊拉克
+            Text { text: "伊拉克"; }
+            // 爱尔兰
+            Text { text: "爱尔兰"; }
+            // 马恩岛
+            Text { text: "马恩岛"; }
+            // 以色列
+            Text { text: "以色列"; }
+            // 意大利
+            Text { text: "意大利"; }
+            // 科特迪瓦
+            Text { text: "科特迪瓦"; }
+            // 牙买加
+            Text { text: "牙买加"; }
+            // 日本
+            Text { text: "日本"; }
+            // 约旦
+            Text { text: "约旦"; }
+            // 哈萨克斯坦
+            Text { text: "哈萨克斯坦"; }
+            // 肯尼亚
+            Text { text: "肯尼亚"; }
+            // 科索沃
+            Text { text: "科索沃"; }
+            // 科威特
+            Text { text: "科威特"; }
+            // 吉尔吉斯斯坦
+            Text { text: "吉尔吉斯斯坦"; }
+            // 老挝
+            Text { text: "老挝"; }
+            // 拉脱维亚
+            Text { text: "拉脱维亚"; }
+            // 黎巴嫩
+            Text { text: "黎巴嫩"; }
+            // 莱索托
+            Text { text: "莱索托"; }
+            // 利比里亚
+            Text { text: "利比里亚"; }
+            // 利比亚
+            Text { text: "利比亚"; }
+            // 列支敦士登
+            Text { text: "列支敦士登"; }
+            // 立陶宛
+            Text { text: "立陶宛"; }
+            // 卢森堡
+            Text { text: "卢森堡"; }
+            // 北马其顿
+            Text { text: "北马其顿"; }
+            // 马达加斯加
+            Text { text: "马达加斯加"; }
+            // 马德拉
+            Text { text: "马德拉"; }
+            // 马拉维
+            Text { text: "马拉维"; }
+            // 马来西亚
+            Text { text: "马来西亚"; }
+            // 马尔代夫
+            Text { text: "马尔代夫"; }
+            // 马里
+            Text { text: "马里"; }
+            // 马耳他
+            Text { text: "马耳他"; }
+            // 马提尼克
+            Text { text: "马提尼克"; }
+            // 毛里塔尼亚
+            Text { text: "毛里塔尼亚"; }
+            // 毛里求斯
+            Text { text: "毛里求斯"; }
+            // 马约特
+            Text { text: "马约特"; }
+            // 墨西哥
+            Text { text: "墨西哥"; }
+            // 摩尔多瓦
+            Text { text: "摩尔多瓦"; }
+            // 摩纳哥
+            Text { text: "摩纳哥"; }
+            // 蒙古
+            Text { text: "蒙古"; }
+            // 黑山
+            Text { text: "黑山"; }
+            // 蒙特塞拉特
+            Text { text: "蒙特塞拉特"; }
+            // 摩洛哥
+            Text { text: "摩洛哥"; }
+            // 莫桑比克
+            Text { text: "莫桑比克"; }
+            // 缅甸
+            Text { text: "缅甸"; }
+            // 纳米比亚
+            Text { text: "纳米比亚"; }
+            // 尼泊尔
+            Text { text: "尼泊尔"; }
+            // 荷兰
+            Text { text: "荷兰"; }
+            // 荷属安的列斯
+            Text { text: "荷属安的列斯"; }
+            // 新西兰
+            Text { text: "新西兰"; }
+            // 尼加拉瓜
+            Text { text: "尼加拉瓜"; }
+            // 尼日尔
+            Text { text: "尼日尔"; }
+            // 尼日利亚
+            Text { text: "尼日利亚"; }
+            // 朝鲜
+            Text { text: "朝鲜"; }
+            // 挪威
+            Text { text: "挪威"; }
+            // 大洋洲
+            Text { text: "大洋洲"; }
+            // 阿曼
+            Text { text: "阿曼"; }
+            // 巴基斯坦
+            Text { text: "巴基斯坦"; }
+            // 巴勒斯坦
+            Text { text: "巴勒斯坦"; }
+            // 巴拿马
+            Text { text: "巴拿马"; }
+            // 巴布亚新几内亚
+            Text { text: "巴布亚新几内亚"; }
+            // 巴拉圭
+            Text { text: "巴拉圭"; }
+            // 秘鲁
+            Text { text: "秘鲁"; }
+            // 菲律宾
+            Text { text: "菲律宾"; }
+            // 波兰
+            Text { text: "波兰"; }
+            // 葡萄牙
+            Text { text: "葡萄牙"; }
+            // 波多黎各
+            Text { text: "波多黎各"; }
+            // 卡塔尔
+            Text { text: "卡塔尔"; }
+            // 留尼汪
+            Text { text: "留尼汪"; }
+            // 罗马尼亚
+            Text { text: "罗马尼亚"; }
+            // 俄罗斯
+            Text { text: "俄罗斯"; }
+            // 卢旺达
+            Text { text: "卢旺达"; }
+            // 圣巴泰勒米
+            Text { text: "圣巴泰勒米"; }
+            // 圣赫勒拿
+            Text { text: "圣赫勒拿"; }
+            // 圣基茨和尼维斯
+            Text { text: "圣基茨和尼维斯"; }
+            // 圣卢西亚
+            Text { text: "圣卢西亚"; }
+            // 圣马丁
+            Text { text: "圣马丁"; }
+            // 圣皮埃尔和密克隆
+            Text { text: "圣皮埃尔和密克隆"; }
+            // 圣文森特和格林纳丁斯
+            Text { text: "圣文森特和格林纳丁斯"; }
+            // 圣马力诺
+            Text { text: "圣马力诺"; }
+            // 圣多美和普林西比
+            Text { text: "圣多美和普林西比"; }
+            // 沙特阿拉伯
+            Text { text: "沙特阿拉伯"; }
+            // 塞内加尔
+            Text { text: "塞内加尔"; }
+            // 塞尔维亚
+            Text { text: "塞尔维亚"; }
+            // 塞舌尔
+            Text { text: "塞舌尔"; }
+            // 塞拉利昂
+            Text { text: "塞拉利昂"; }
+            // 新加坡
+            Text { text: "新加坡"; }
+            // 斯洛伐克
+            Text { text: "斯洛伐克"; }
+            // 斯洛文尼亚
+            Text { text: "斯洛文尼亚"; }
+            // 索马里
+            Text { text: "索马里"; }
+            // 南非
+            Text { text: "南非"; }
+            // 南乔治亚和南桑威奇群岛
+            Text { text: "南乔治亚和南桑威奇群岛"; }
+            // 韩国
+            Text { text: "韩国"; }
+            // 南苏丹
+            Text { text: "南苏丹"; }
+            // 西班牙
+            Text { text: "西班牙"; }
+            // 南沙群岛
+            Text { text: "南沙群岛"; }
+            // 斯里兰卡
+            Text { text: "斯里兰卡"; }
+            // 苏丹
+            Text { text: "苏丹"; }
+            // 苏里南
+            Text { text: "苏里南"; }
+            // 斯威士兰
+            Text { text: "斯威士兰"; }
+            // 瑞典
+            Text { text: "瑞典"; }
+            // 瑞士
+            Text { text: "瑞士"; }
+            // 叙利亚
+            Text { text: "叙利亚"; }
+            // 塔吉克斯坦
+            Text { text: "塔吉克斯坦"; }
+            // 坦桑尼亚
+            Text { text: "坦桑尼亚"; }
+            // 泰国
+            Text { text: "泰国"; }
+            // 多哥
+            Text { text: "多哥"; }
+            // 德涅斯特河沿岸
+            Text { text: "德涅斯特河沿岸"; }
+            // 特立尼达和多巴哥
+            Text { text: "特立尼达和多巴哥"; }
+            // 突尼斯
+            Text { text: "突尼斯"; }
+            // 土耳其
+            Text { text: "土耳其"; }
+            // 土库曼斯坦
+            Text { text: "土库曼斯坦"; }
+            // 特克斯和凯科斯群岛
+            Text { text: "特克斯和凯科斯群岛"; }
+            // 乌干达
+            Text { text: "乌干达"; }
+            // 乌克兰
+            Text { text: "乌克兰"; }
+            // 阿联酋
+            Text { text: "阿联酋"; }
+            // 美国
+            Text { text: "美国"; }
+            // 乌拉圭
+            Text { text: "乌拉圭"; }
+            // 委内瑞拉
+            Text { text: "委内瑞拉"; }
+            // 越南
+            Text { text: "越南"; }
+            // 英属维尔京群岛
+            Text { text: "英属维尔京群岛"; }
+            // 美属维尔京群岛
+            Text { text: "美属维尔京群岛"; }
+            // 西撒哈拉
+            Text { text: "西撒哈拉"; }
+            // 全球
+            Text { text: "全球"; }
+            // 也门
+            Text { text: "也门"; }
+            // 赞比亚
+            Text { text: "赞比亚"; }
+            // 津巴布韦
+            Text { text: "津巴布韦"; }
+            // 世界简图
+            Text { text: "世界简图"; }
+            // 世界底图
+            Text { text: "世界底图"; }
+            // 航海标志
+            Text { text: "航海标志"; }
+            // 全国地图
+            Text { text: "全国地图"; }
+            // 亚洲
+            Text { text: "亚洲"; }
+            // 欧洲
+            Text { text: "欧洲"; }
+            // 非洲
+            Text { text: "非洲"; }
+            // 北美洲
+            Text { text: "北美洲"; }
+            // 南美洲
+            Text { text: "南美洲"; }
+            // 中美洲
+            Text { text: "中美洲"; }
+            // 俄罗斯（欧亚）
+            Text { text: "俄罗斯（欧亚）"; }
+            // 其他
+            Text { text: "其他"; }
+            // 等高线
+            Text { text: "等高线"; }
+            // 山体阴影
+            Text { text: "山体阴影"; }
+            // 坡度图
+            Text { text: "坡度图"; }
+            // 仅道路
+            Text { text: "仅道路"; }
+            // 海图水深
+            Text { text: "海图水深"; }
+            // 旅行/维基
+            Text { text: "旅行/维基"; }
+            // 标准地图
+            Text { text: "标准地图"; }
+            // 高程图
+            Text { text: "高程图"; }
+            // 天气图层
+            Button { text: "天气图层"; clicked => { root.control-activated("天气图层"); } }
+            // 本次会话里官方上新/下架的区域
+            Button { text: "本次会话里官方上新/下架的区域"; clicked => { root.control-activated("本次会话里官方上新/下架的区域"); } }
+            // 索引（XML 专项源）：
+            Text { text: "索引（XML 专项源）："; }
+            // 个条目
+            Text { text: "个条目"; }
+            // XML 索引拉取失败，回退 list.php（将只有标准地图）:
+            Text { text: "XML 索引拉取失败，回退 list.php（将只有标准地图）:"; }
+            // 索引为空
+            Text { text: "索引为空"; }
+            // 索引为空或格式无法识别
+            Text { text: "索引为空或格式无法识别"; }
+            // 大小是否变化
+            Text { text: "大小是否变化"; }
+            // 中华人民共和国
+            Text { text: "中华人民共和国"; }
+            // 澳大利亚
+            Text { text: "澳大利亚"; }
+            // 沙特
+            Text { text: "沙特"; }
+            // 取消即删
+            Button { text: "取消即删"; clicked => { root.control-activated("取消即删"); } }
+            // === src/main/osmand/nav/data/MapMarkers.java ===
+            Text { text: "=== src/main/osmand/nav/data/MapMarkers.java ==="; font-size: 13px; }
+            // 读取标记失败:
+            Button { text: "读取标记失败:"; clicked => { root.control-activated("读取标记失败:"); } }
+            // 写入标记失败:
+            Button { text: "写入标记失败:"; clicked => { root.control-activated("写入标记失败:"); } }
+            // === src/main/osmand/nav/data/MapPoi.java ===
+            Text { text: "=== src/main/osmand/nav/data/MapPoi.java ==="; font-size: 13px; }
+            // 未命名
+            Text { text: "未命名"; }
+            // 维基条目
+            Text { text: "维基条目"; }
+            // 维基
+            Text { text: "维基"; }
+            // 天安门
+            Text { text: "天安门"; }
+            // 天津大北环线
+            Text { text: "天津大北环线"; }
+            // 没命中白名单
+            Text { text: "没命中白名单"; }
+            // 不是地点
+            Text { text: "不是地点"; }
+            // 这是什么地方
+            Text { text: "这是什么地方"; }
+            // 这是座桥
+            Text { text: "这是座桥"; }
+            // 维基导游
+            Text { text: "维基导游"; }
+            // 这是什么
+            Text { text: "这是什么"; }
+            // 有名字
+            Text { text: "有名字"; }
+            // 津赤路
+            Text { text: "津赤路"; }
+            // 次干道
+            Text { text: "次干道"; }
+            // 津赤路 · 次干道
+            Text { text: "津赤路 · 次干道"; }
+            // 这里是什么地方
+            Text { text: "这里是什么地方"; }
+            // 锡林浩特-泰州
+            Text { text: "锡林浩特-泰州"; }
+            // 两地名连线
+            Text { text: "两地名连线"; }
+            // 火车站
+            Text { text: "火车站"; }
+            // 轨道交通
+            Text { text: "轨道交通"; }
+            // 机场设施
+            Text { text: "机场设施"; }
+            // 水域
+            Text { text: "水域"; }
+            // 林地
+            Text { text: "林地"; }
+            // 自然地物
+            Text { text: "自然地物"; }
+            // 生活设施
+            Text { text: "生活设施"; }
+            // 充电站
+            Text { text: "充电站"; }
+            // 餐厅
+            Text { text: "餐厅"; }
+            // 快餐
+            Text { text: "快餐"; }
+            // 咖啡厅
+            Text { text: "咖啡厅"; }
+            // 酒吧娱乐
+            Text { text: "酒吧娱乐"; }
+            // 银行
+            Text { text: "银行"; }
+            // 医院
+            Text { text: "医院"; }
+            // 药店
+            Text { text: "药店"; }
+            // 诊所
+            Text { text: "诊所"; }
+            // 公共厕所
+            Text { text: "公共厕所"; }
+            // 学校
+            Text { text: "学校"; }
+            // 图书馆
+            Text { text: "图书馆"; }
+            // 警察局
+            Text { text: "警察局"; }
+            // 消防站
+            Text { text: "消防站"; }
+            // 邮局
+            Text { text: "邮局"; }
+            // 电影院
+            Text { text: "电影院"; }
+            // 洗车
+            Text { text: "洗车"; }
+            // 市场
+            Text { text: "市场"; }
+            // 宗教场所
+            Text { text: "宗教场所"; }
+            // 政务机构
+            Text { text: "政务机构"; }
+            // 商店
+            Text { text: "商店"; }
+            // 便利店
+            Text { text: "便利店"; }
+            // 商场
+            Text { text: "商场"; }
+            // 汽车维修
+            Text { text: "汽车维修"; }
+            // 汽车经销
+            Text { text: "汽车经销"; }
+            // 汽车配件
+            Text { text: "汽车配件"; }
+            // 面包糕点
+            Text { text: "面包糕点"; }
+            // 花店
+            Text { text: "花店"; }
+            // 美容美发
+            Text { text: "美容美发"; }
+            // 服装鞋帽
+            Text { text: "服装鞋帽"; }
+            // 数码电子
+            Text { text: "数码电子"; }
+            // 家居建材
+            Text { text: "家居建材"; }
+            // 旅游景点
+            Text { text: "旅游景点"; }
+            // 住宿
+            Text { text: "住宿"; }
+            // 博物馆
+            Text { text: "博物馆"; }
+            // 休闲场所
+            Text { text: "休闲场所"; }
+            // 公园
+            Text { text: "公园"; }
+            // 体育场馆
+            Text { text: "体育场馆"; }
+            // 游泳馆
+            Text { text: "游泳馆"; }
+            // 游乐场
+            Text { text: "游乐场"; }
+            // 道路
+            Text { text: "道路"; }
+            // 高速/快速路
+            Text { text: "高速/快速路"; }
+            // 主干道
+            Text { text: "主干道"; }
+            // 支路
+            Text { text: "支路"; }
+            // 步行道
+            Text { text: "步行道"; }
+            // 人行横道
+            Text { text: "人行横道"; }
+            // 居民点
+            Text { text: "居民点"; }
+            // 镇
+            Text { text: "镇"; }
+            // 村
+            Text { text: "村"; }
+            // 片区
+            Text { text: "片区"; }
+            // === src/main/osmand/nav/data/MapUpdater.java ===
+            Text { text: "=== src/main/osmand/nav/data/MapUpdater.java ==="; font-size: 13px; }
+            // 为什么它要更新
+            Button { text: "为什么它要更新"; clicked => { root.control-activated("为什么它要更新"); } }
+            // 需要更新
+            Button { text: "需要更新"; clicked => { root.control-activated("需要更新"); } }
+            // 个，跳过
+            Text { text: "个，跳过"; }
+            // 个（与上次相同）
+            Text { text: "个（与上次相同）"; }
+            // 本地没装过
+            Text { text: "本地没装过"; }
+            // 这个区域已经是这个日期/这个大小了
+            Button { text: "这个区域已经是这个日期/这个大小了"; clicked => { root.control-activated("这个区域已经是这个日期/这个大小了"); } }
+            // 本地没有，首次下载
+            Button { text: "本地没有，首次下载"; clicked => { root.control-activated("本地没有，首次下载"); } }
+            // 本地记录损坏，重新下载一次
+            Button { text: "本地记录损坏，重新下载一次"; clicked => { root.control-activated("本地记录损坏，重新下载一次"); } }
+            // 官方已更新
+            Button { text: "官方已更新"; clicked => { root.control-activated("官方已更新"); } }
+            // 大小变了
+            Text { text: "大小变了"; }
+            // 与上次相同
+            Text { text: "与上次相同"; }
+            // 用户把下载目标指到内网
+            Button { text: "用户把下载目标指到内网"; clicked => { root.control-activated("用户把下载目标指到内网"); } }
+            // 下载真能续传 / 取消真能中止
+            Button { text: "下载真能续传 / 取消真能中止"; clicked => { root.control-activated("下载真能续传 / 取消真能中止"); } }
+            // 开始下载
+            Button { text: "开始下载"; clicked => { root.control-activated("开始下载"); } }
+            // 未检测到代理，直连
+            Text { text: "未检测到代理，直连"; }
+            // 经
+            Text { text: "经"; }
+            // ，连接超时
+            Text { text: "，连接超时"; }
+            // s / 读取超时
+            Text { text: "s / 读取超时"; }
+            // 无法创建目录
+            Text { text: "无法创建目录"; }
+            // 下载失败（第
+            Button { text: "下载失败（第"; clicked => { root.control-activated("下载失败（第"); } }
+            // 次），2s 后重试:
+            Text { text: "次），2s 后重试:"; }
+            // 无法安装文件
+            Text { text: "无法安装文件"; }
+            // 断到一半
+            Text { text: "断到一半"; }
+            // 压缩包内没有可用文件
+            Text { text: "压缩包内没有可用文件"; }
+            // === src/main/osmand/nav/data/ObfBuilder.java ===
+            Text { text: "=== src/main/osmand/nav/data/ObfBuilder.java ==="; font-size: 13px; }
+            // PBF → SQLite 临时库 → R 树 → OBF
+            Text { text: "PBF → SQLite 临时库 → R 树 → OBF"; }
+            // 失败：
+            Text { text: "失败："; }
+            // 读取源文件
+            Text { text: "读取源文件"; }
+            // 索引城市
+            Text { text: "索引城市"; }
+            // 预处理行政区关系
+            Text { text: "预处理行政区关系"; }
+            // 预处理行政区道路
+            Text { text: "预处理行政区道路"; }
+            // 城市与行政区关联
+            Text { text: "城市与行政区关联"; }
+            // 预处理地址
+            Text { text: "预处理地址"; }
+            // 处理节点
+            Text { text: "处理节点"; }
+            // 处理道路
+            Text { text: "处理道路"; }
+            // 处理关系
+            Text { text: "处理关系"; }
+            // 低层级道路索引
+            Text { text: "低层级道路索引"; }
+            // 打包地图索引
+            Text { text: "打包地图索引"; }
+            // 序列化地址
+            Text { text: "序列化地址"; }
+            // 处理邮编边界
+            Text { text: "处理邮编边界"; }
+            // 写地图索引
+            Text { text: "写地图索引"; }
+            // 写路由索引
+            Text { text: "写路由索引"; }
+            // 写地址索引
+            Text { text: "写地址索引"; }
+            // 写 POI 索引
+            Text { text: "写 POI 索引"; }
+            // 写公共交通索引
+            Text { text: "写公共交通索引"; }
+            // 准备
+            Text { text: "准备"; }
+            // 完成
+            Text { text: "完成"; }
+            // 处理中
+            Text { text: "处理中"; }
+            // 已取消
+            Button { text: "已取消"; clicked => { root.control-activated("已取消"); } }
+            // 官方生成器没有产出文件
+            Text { text: "官方生成器没有产出文件"; }
+            // 构建任务异常:
+            Text { text: "构建任务异常:"; }
+            // 源文件不存在
+            Text { text: "源文件不存在"; }
+            // 不支持的格式（需要 .pbf / .osm / .osm.gz）
+            Text { text: "不支持的格式（需要 .pbf / .osm / .osm.gz）"; }
+            // 没有可用的输出目录
+            Text { text: "没有可用的输出目录"; }
+            // 无法创建输出目录
+            Text { text: "无法创建输出目录"; }
+            // 无法创建工作目录
+            Text { text: "无法创建工作目录"; }
+            // POI 类别表装载失败（继续）:
+            Text { text: "POI 类别表装载失败（继续）:"; }
+            // 未找到 rendering_types.xml，用内置规则表
+            Text { text: "未找到 rendering_types.xml，用内置规则表"; }
+            // 无法把结果移到
+            Text { text: "无法把结果移到"; }
+            // 阶段名 + 百分比
+            Text { text: "阶段名 + 百分比"; }
+            // 文件不存在
+            Text { text: "文件不存在"; }
+            // 地图段
+            Text { text: "地图段"; }
+            // POI索引
+            Text { text: "POI索引"; }
+            // 地址索引
+            Text { text: "地址索引"; }
+            // 路由索引
+            Text { text: "路由索引"; }
+            // 公交索引
+            Text { text: "公交索引"; }
+            // 读回失败:
+            Text { text: "读回失败:"; }
+            // === src/main/osmand/nav/data/PoiCategories.java ===
+            Text { text: "=== src/main/osmand/nav/data/PoiCategories.java ==="; font-size: 13px; }
+            // 扫要素按 tag 过滤
+            Text { text: "扫要素按 tag 过滤"; }
+            // 各处原有行为
+            Text { text: "各处原有行为"; }
+            // 北京大学
+            Text { text: "北京大学"; }
+            // 大学
+            Text { text: "大学"; }
+            // 加油站,加油,加油点,中石化,中石油
+            Text { text: "加油站,加油,加油点,中石化,中石油"; }
+            // 充电站,充电桩,充电
+            Text { text: "充电站,充电桩,充电"; }
+            // 停车场,停车,停车位
+            Text { text: "停车场,停车,停车位"; }
+            // 餐厅,餐馆,饭店,美食,吃饭,小吃
+            Text { text: "餐厅,餐馆,饭店,美食,吃饭,小吃"; }
+            // 餐饮
+            Text { text: "餐饮"; }
+            // 咖啡,咖啡厅,咖啡馆
+            Text { text: "咖啡,咖啡厅,咖啡馆"; }
+            // 酒店,宾馆,住宿,客栈
+            Text { text: "酒店,宾馆,住宿,客栈"; }
+            // 旅馆
+            Text { text: "旅馆"; }
+            // 厕所,卫生间,洗手间,公厕
+            Text { text: "厕所,卫生间,洗手间,公厕"; }
+            // atm,取款机,自动取款
+            CheckBox { text: "atm,取款机,自动取款"; checked: false; toggled => { root.control-activated("atm,取款机,自动取款"); } }
+            // 医院,急诊
+            Text { text: "医院,急诊"; }
+            // 药店,药房
+            Text { text: "药店,药房"; }
+            // 诊所,卫生院,社区医院
+            Text { text: "诊所,卫生院,社区医院"; }
+            // 便利店,小卖部,小超市
+            Text { text: "便利店,小卖部,小超市"; }
+            // 商场,购物中心,shopping
+            Text { text: "商场,购物中心,shopping"; }
+            // 大学,高校,学院
+            Text { text: "大学,高校,学院"; }
+            // 高校
+            Text { text: "高校"; }
+            // 地铁站,地铁
+            Text { text: "地铁站,地铁"; }
+            // 公交站,公交,车站,巴士
+            Text { text: "公交站,公交,车站,巴士"; }
+            // 火车站,高铁站,火车
+            Text { text: "火车站,高铁站,火车"; }
+            // 机场,航站楼
+            Text { text: "机场,航站楼"; }
+            // 机场
+            Text { text: "机场"; }
+            // 公园,绿地
+            Text { text: "公园,绿地"; }
+            // 景点,景区,旅游,游玩
+            Text { text: "景点,景区,旅游,游玩"; }
+            // 博物馆,美术馆
+            Text { text: "博物馆,美术馆"; }
+            // 动物园
+            Text { text: "动物园"; }
+            // 健身,体育馆,游泳,运动
+            Text { text: "健身,体育馆,游泳,运动"; }
+            // 体育休闲
+            Text { text: "体育休闲"; }
+            // 警察,派出所,公安局
+            Text { text: "警察,派出所,公安局"; }
+            // 消防,消防队
+            Text { text: "消防,消防队"; }
+            // 邮局,快递,邮寄
+            Text { text: "邮局,快递,邮寄"; }
+            // 修车,汽修,维修,汽车修理
+            Text { text: "修车,汽修,维修,汽车修理"; }
+            // 4s店,汽车销售,汽贸
+            Text { text: "4s店,汽车销售,汽贸"; }
+            // 电影院,影院,电影
+            Text { text: "电影院,影院,电影"; }
+            // 酒吧,夜店,ktv
+            Text { text: "酒吧,夜店,ktv"; }
+            // 网吧
+            Text { text: "网吧"; }
+            // 市场,菜市场
+            Text { text: "市场,菜市场"; }
+            // 理发,美容,美发
+            Text { text: "理发,美容,美发"; }
+            // 面包,蛋糕,烘焙
+            Text { text: "面包,蛋糕,烘焙"; }
+            // 附近的/最近的/我要去…
+            Button { text: "附近的/最近的/我要去…"; clicked => { root.control-activated("附近的/最近的/我要去…"); } }
+            // 附近的
+            Text { text: "附近的"; }
+            // 附近
+            Text { text: "附近"; }
+            // 最近的
+            Text { text: "最近的"; }
+            // 周边
+            Text { text: "周边"; }
+            // 哪里有
+            Text { text: "哪里有"; }
+            // 找
+            Text { text: "找"; }
+            // 我要去
+            Text { text: "我要去"; }
+            // 去
+            Text { text: "去"; }
+            // === src/main/osmand/nav/data/PoiFilter.java ===
+            Text { text: "=== src/main/osmand/nav/data/PoiFilter.java ==="; font-size: 13px; }
+            // 加油充电
+            Text { text: "加油充电"; }
+            // 加气站
+            Text { text: "加气站"; }
+            // 咖啡与餐厅
+            Text { text: "咖啡与餐厅"; }
+            // 购物
+            Text { text: "购物"; }
+            // 食品店
+            Text { text: "食品店"; }
+            // 医疗
+            Text { text: "医疗"; }
+            // 银行ATM
+            Text { text: "银行ATM"; }
+            // 金融
+            Text { text: "金融"; }
+            // 交通
+            Text { text: "交通"; }
+            // 公共交通
+            Text { text: "公共交通"; }
+            // 个人交通
+            Text { text: "个人交通"; }
+            // 公园景点
+            Text { text: "公园景点"; }
+            // 观光
+            Text { text: "观光"; }
+            // 体育运动
+            Text { text: "体育运动"; }
+            // 教育文化
+            Text { text: "教育文化"; }
+            // 教育
+            Text { text: "教育"; }
+            // 汽车服务
+            Text { text: "汽车服务"; }
+            // 公共服务
+            Text { text: "公共服务"; }
+            // 应急设施
+            Text { text: "应急设施"; }
+            // 行政
+            Text { text: "行政"; }
+            // 办公
+            Text { text: "办公"; }
+            // 其它
+            Text { text: "其它"; }
+            // 重名
+            Text { text: "重名"; }
+            // === src/main/osmand/nav/data/PoiIcons.java ===
+            Text { text: "=== src/main/osmand/nav/data/PoiIcons.java ==="; font-size: 13px; }
+            // 图标库
+            Text { text: "图标库"; }
+            // 个 svg（
+            Text { text: "个 svg（"; }
+            // 官方 POI 类型装载失败:
+            Text { text: "官方 POI 类型装载失败:"; }
+            // === src/main/osmand/nav/data/PoiSearch.java ===
+            Text { text: "=== src/main/osmand/nav/data/PoiSearch.java ==="; font-size: 13px; }
+            // 扫地图要素再按 tag 过滤
+            Text { text: "扫地图要素再按 tag 过滤"; }
+            // 娱乐
+            Text { text: "娱乐"; }
+            // 人造设施
+            Text { text: "人造设施"; }
+            // 航海标记
+            Button { text: "航海标记"; clicked => { root.control-activated("航海标记"); } }
+            // 自定义
+            Text { text: "自定义"; }
+            // 住宅区
+            Text { text: "住宅区"; }
+            // 商业区
+            Text { text: "商业区"; }
+            // 工业区
+            Text { text: "工业区"; }
+            // 商业零售
+            Text { text: "商业零售"; }
+            // 施工工地
+            Text { text: "施工工地"; }
+            // 桥梁
+            Text { text: "桥梁"; }
+            // 隧道
+            Text { text: "隧道"; }
+            // 社区中心
+            Text { text: "社区中心"; }
+            // 联合办公
+            Text { text: "联合办公"; }
+            // 学院
+            Text { text: "学院"; }
+            // 幼儿园
+            Text { text: "幼儿园"; }
+            // 牙科
+            Text { text: "牙科"; }
+            // 酒吧
+            Text { text: "酒吧"; }
+            // 夜店
+            Text { text: "夜店"; }
+            // 青年旅舍
+            Text { text: "青年旅舍"; }
+            // 汽车旅馆
+            Text { text: "汽车旅馆"; }
+            // 百货
+            Text { text: "百货"; }
+            // 美发
+            Text { text: "美发"; }
+            // 美容
+            Text { text: "美容"; }
+            // 剧院
+            Text { text: "剧院"; }
+            // 地铁出入口
+            Text { text: "地铁出入口"; }
+            // 航站楼
+            Text { text: "航站楼"; }
+            // 花园
+            Text { text: "花园"; }
+            // 健身房
+            Text { text: "健身房"; }
+            // 体育场
+            Text { text: "体育场"; }
+            // 美术馆
+            Text { text: "美术馆"; }
+            // 观景点
+            Text { text: "观景点"; }
+            // 艺术作品
+            Text { text: "艺术作品"; }
+            // 市政厅
+            Text { text: "市政厅"; }
+            // 法院
+            Text { text: "法院"; }
+            // 使馆
+            Text { text: "使馆"; }
+            // === src/main/osmand/nav/data/RegionFinder.java ===
+            Text { text: "=== src/main/osmand/nav/data/RegionFinder.java ==="; font-size: 13px; }
+            // 该区域没有地图数据
+            Button { text: "该区域没有地图数据"; clicked => { root.control-activated("该区域没有地图数据"); } }
+            // === src/main/osmand/nav/data/Regions.java ===
+            Text { text: "=== src/main/osmand/nav/data/Regions.java ==="; font-size: 13px; }
+            // 世界 → 洲 → 国家 → 省/州
+            Text { text: "世界 → 洲 → 国家 → 省/州"; }
+            // 已加载 / 已试过
+            Button { text: "已加载 / 已试过"; clicked => { root.control-activated("已加载 / 已试过"); } }
+            // 区域
+            Button { text: "区域"; clicked => { root.control-activated("区域"); } }
+            // 个，可下载
+            Button { text: "个，可下载"; clicked => { root.control-activated("个，可下载"); } }
+            // 个（
+            Text { text: "个（"; }
+            // 世界
+            Text { text: "世界"; }
+            // === src/main/osmand/nav/data/RenderStyle.java ===
+            Text { text: "=== src/main/osmand/nav/data/RenderStyle.java ==="; font-size: 13px; }
+            // 默认（OsmAnd Default）
+            Text { text: "默认（OsmAnd Default）"; }
+            // 明亮（LightRS）
+            Text { text: "明亮（LightRS）"; }
+            // 通用（UniRS）
+            Text { text: "通用（UniRS）"; }
+            // 地形（Topo）
+            Text { text: "地形（Topo）"; }
+            // 地形图同化（Topo-map）
+            Text { text: "地形图同化（Topo-map）"; }
+            // 巡游视图（高对比）
+            Text { text: "巡游视图（高对比）"; }
+            // 越野（Offroad）
+            Text { text: "越野（Offroad）"; }
+            // 滑雪（Ski map）
+            Text { text: "滑雪（Ski map）"; }
+            // 雪地摩托
+            Text { text: "雪地摩托"; }
+            // 沙漠（Desert）
+            Text { text: "沙漠（Desert）"; }
+            // 海洋（Marine）
+            Text { text: "海洋（Marine）"; }
+            // 航海（Nautical）
+            Text { text: "航海（Nautical）"; }
+            // 公共交通线路
+            Text { text: "公共交通线路"; }
+            // 徒步/骑行/马术路线
+            Button { text: "徒步/骑行/马术路线"; clicked => { root.control-activated("徒步/骑行/马术路线"); } }
+            // 天气
+            Text { text: "天气"; }
+            // 美国公共土地
+            Text { text: "美国公共土地"; }
+            // 美国保护区
+            Text { text: "美国保护区"; }
+            // 美国私有土地
+            Text { text: "美国私有土地"; }
+            // 自定义样式
+            Button { text: "自定义样式"; clicked => { root.control-activated("自定义样式"); } }
+            // 自定义：
+            Text { text: "自定义："; }
+            // 已装载样式
+            Button { text: "已装载样式"; clicked => { root.control-activated("已装载样式"); } }
+            // （规则属性
+            Text { text: "（规则属性"; }
+            // ，自定义项
+            Text { text: "，自定义项"; }
+            // ，附加
+            Text { text: "，附加"; }
+            // 装载样式失败
+            Button { text: "装载样式失败"; clicked => { root.control-activated("装载样式失败"); } }
+            // 找不到样式
+            Button { text: "找不到样式"; clicked => { root.control-activated("找不到样式"); } }
+            // 常量预扫失败:
+            Text { text: "常量预扫失败:"; }
+            // 依赖样式
+            Button { text: "依赖样式"; clicked => { root.control-activated("依赖样式"); } }
+            // 附加样式
+            Button { text: "附加样式"; clicked => { root.control-activated("附加样式"); } }
+            // 装载失败:
+            Text { text: "装载失败:"; }
+            // === src/main/osmand/nav/data/SearchCore.java ===
+            Text { text: "=== src/main/osmand/nav/data/SearchCore.java ==="; font-size: 13px; }
+            // 门牌 / POI 分类 / 地址索引 / 名称扫描
+            Text { text: "门牌 / POI 分类 / 地址索引 / 名称扫描"; }
+            // 中关村
+            Text { text: "中关村"; }
+            // 北京 中关村
+            Text { text: "北京 中关村"; }
+            // 选中细化
+            Text { text: "选中细化"; }
+            // 从上次选中词继续
+            Text { text: "从上次选中词继续"; }
+            // 搜索失败 <
+            Button { text: "搜索失败 <"; clicked => { root.control-activated("搜索失败 <"); } }
+            // 超市/厕所
+            Text { text: "超市/厕所"; }
+            // 容器
+            Text { text: "容器"; }
+            // 细化失败 :
+            Text { text: "细化失败 :"; }
+            // 查看该类别的全部地点
+            Button { text: "查看该类别的全部地点"; clicked => { root.control-activated("查看该类别的全部地点"); } }
+            // 村镇
+            Text { text: "村镇"; }
+            // 行政区
+            Text { text: "行政区"; }
+            // 邮编
+            Text { text: "邮编"; }
+            // 路口
+            Text { text: "路口"; }
+            // 地点类别
+            Text { text: "地点类别"; }
+            // 坐标
+            Text { text: "坐标"; }
+            // 收藏分组
+            Button { text: "收藏分组"; clicked => { root.control-activated("收藏分组"); } }
+            // 航点
+            Text { text: "航点"; }
+            // 轨迹
+            Button { text: "轨迹"; clicked => { root.control-activated("轨迹"); } }
+            // 地区
+            Text { text: "地区"; }
+            // === src/main/osmand/nav/data/Terrain.java ===
+            Text { text: "=== src/main/osmand/nav/data/Terrain.java ==="; font-size: 13px; }
+            // 全局像素坐标
+            Text { text: "全局像素坐标"; }
+            // 预取瓦片
+            Text { text: "预取瓦片"; }
+            // 块 (z=
+            Text { text: "块 (z="; }
+            // 无数据
+            Text { text: "无数据"; }
+            // === src/main/osmand/nav/data/TerrainContours.java ===
+            Text { text: "=== src/main/osmand/nav/data/TerrainContours.java ==="; font-size: 13px; }
+            // 点
+            Text { text: "点"; }
+            // === src/main/osmand/nav/data/TerrainSampling.java ===
+            Text { text: "=== src/main/osmand/nav/data/TerrainSampling.java ==="; font-size: 13px; }
+            // 取全局像素坐标处高程
+            Text { text: "取全局像素坐标处高程"; }
+            // 本行 + 下一块
+            Text { text: "本行 + 下一块"; }
+            // === src/main/osmand/nav/data/TerrainSqlite.java ===
+            Text { text: "=== src/main/osmand/nav/data/TerrainSqlite.java ==="; font-size: 13px; }
+            // 瓦片库读取失败
+            Text { text: "瓦片库读取失败"; }
+            // === src/main/osmand/nav/data/TerrainTiles.java ===
+            Text { text: "=== src/main/osmand/nav/data/TerrainTiles.java ==="; font-size: 13px; }
+            // 命中
+            Text { text: "命中"; }
+            // /下载
+            Button { text: "/下载"; clicked => { root.control-activated("/下载"); } }
+            // /待取
+            Text { text: "/待取"; }
+            // 高程瓦片写入失败:
+            Text { text: "高程瓦片写入失败:"; }
+            // 首次进入地形区域
+            Button { text: "首次进入地形区域"; clicked => { root.control-activated("首次进入地形区域"); } }
+            // === src/main/osmand/nav/data/Tiles.java ===
+            Text { text: "=== src/main/osmand/nav/data/Tiles.java ==="; font-size: 13px; }
+            // OpenStreetMap 标准
+            Text { text: "OpenStreetMap 标准"; }
+            // OpenTopoMap 地形
+            Text { text: "OpenTopoMap 地形"; }
+            // Esri 卫星影像
+            Text { text: "Esri 卫星影像"; }
+            // Carto 浅色
+            Text { text: "Carto 浅色"; }
+            // Carto 深色
+            Text { text: "Carto 深色"; }
+            // OpenCycleMap 骑行
+            Text { text: "OpenCycleMap 骑行"; }
+            // 看起来很权威
+            Text { text: "看起来很权威"; }
+            // 打开 MBTiles 失败:
+            Text { text: "打开 MBTiles 失败:"; }
+            // 要么全有要么全无
+            Text { text: "要么全有要么全无"; }
+            // 瓦片缓存写入失败:
+            Button { text: "瓦片缓存写入失败:"; clicked => { root.control-activated("瓦片缓存写入失败:"); } }
+            // === src/main/osmand/nav/data/TrackRecorder.java ===
+            Text { text: "=== src/main/osmand/nav/data/TrackRecorder.java ==="; font-size: 13px; }
+            // 移动 5 米或间隔 2 秒
+            Button { text: "移动 5 米或间隔 2 秒"; clicked => { root.control-activated("移动 5 米或间隔 2 秒"); } }
+            // 录制轨迹
+            Button { text: "录制轨迹"; clicked => { root.control-activated("录制轨迹"); } }
+            // === src/main/osmand/nav/data/Wikivoyage.java ===
+            Text { text: "=== src/main/osmand/nav/data/Wikivoyage.java ==="; font-size: 13px; }
+            // 旅行攻略包
+            Text { text: "旅行攻略包"; }
+            // 个:
+            Text { text: "个:"; }
+            // 跳过
+            Text { text: "跳过"; }
+            // === src/main/osmand/nav/MainMenuFx.java ===
+            Text { text: "=== src/main/osmand/nav/MainMenuFx.java ==="; font-size: 13px; }
+            // 开关翻面后
+            Text { text: "开关翻面后\n * 菜单仍开着"; }
+            // 退出（Esc）
+            Button { text: "退出（Esc）"; clicked => { root.control-activated("退出（Esc）"); } }
+            // 加载地图目录…
+            Button { text: "加载地图目录…"; clicked => { root.control-activated("加载地图目录…"); } }
+            // 模拟定位（沿路线）
+            Button { text: "模拟定位（沿路线）"; clicked => { root.control-activated("模拟定位（沿路线）"); } }
+            // 请先规划路线，再启动模拟定位
+            Button { text: "请先规划路线，再启动模拟定位"; clicked => { root.control-activated("请先规划路线，再启动模拟定位"); } }
+            // 系统定位（Windows）
+            Button { text: "系统定位（Windows）"; clicked => { root.control-activated("系统定位（Windows）"); } }
+            // 串口 / 蓝牙 GPS（SPP）…
+            Button { text: "串口 / 蓝牙 GPS（SPP）…"; clicked => { root.control-activated("串口 / 蓝牙 GPS（SPP）…"); } }
+            // NMEA over UDP…
+            Button { text: "NMEA over UDP…"; clicked => { root.control-activated("NMEA over UDP…"); } }
+            // UDP 端口号
+            Text { text: "UDP 端口号"; }
+            // 地图朝向：北朝上
+            Button { text: "地图朝向：北朝上"; clicked => { root.control-activated("地图朝向：北朝上"); } }
+            // 地图朝向：航向朝上
+            Button { text: "地图朝向：航向朝上"; clicked => { root.control-activated("地图朝向：航向朝上"); } }
+            // 地图朝向：手动旋转
+            Button { text: "地图朝向：手动旋转"; clicked => { root.control-activated("地图朝向：手动旋转"); } }
+            // POI 显示类别…
+            CheckBox { text: "POI 显示类别…"; checked: false; toggled => { root.control-activated("POI 显示类别…"); } }
+            // 地图源…
+            Button { text: "地图源…"; clicked => { root.control-activated("地图源…"); } }
+            // 清除路线
+            Button { text: "清除路线"; clicked => { root.control-activated("清除路线"); } }
+            // 地图标记
+            Button { text: "地图标记"; clicked => { root.control-activated("地图标记"); } }
+            // 把地图中心加入标记…
+            Button { text: "把地图中心加入标记…"; clicked => { root.control-activated("把地图中心加入标记…"); } }
+            // 标记名称
+            Button { text: "标记名称"; clicked => { root.control-activated("标记名称"); } }
+            // 标记位置
+            Button { text: "标记位置"; clicked => { root.control-activated("标记位置"); } }
+            // 标记列表…
+            Button { text: "标记列表…"; clicked => { root.control-activated("标记列表…"); } }
+            // 标记
+            Button { text: "标记"; clicked => { root.control-activated("标记"); } }
+            // 导入 GPX 轨迹…
+            Button { text: "导入 GPX 轨迹…"; clicked => { root.control-activated("导入 GPX 轨迹…"); } }
+            // 沿轨迹模拟定位
+            Button { text: "沿轨迹模拟定位"; clicked => { root.control-activated("沿轨迹模拟定位"); } }
+            // 请先导入 GPX 轨迹
+            Button { text: "请先导入 GPX 轨迹"; clicked => { root.control-activated("请先导入 GPX 轨迹"); } }
+            // 清除 GPX 轨迹
+            Button { text: "清除 GPX 轨迹"; clicked => { root.control-activated("清除 GPX 轨迹"); } }
+            // 轨迹配色：单色
+            Button { text: "轨迹配色：单色"; clicked => { root.control-activated("轨迹配色：单色"); } }
+            // 轨迹配色：按速度
+            Button { text: "轨迹配色：按速度"; clicked => { root.control-activated("轨迹配色：按速度"); } }
+            // 轨迹配色：按海拔
+            Button { text: "轨迹配色：按海拔"; clicked => { root.control-activated("轨迹配色：按海拔"); } }
+            // 记录停车点（地图中心）
+            Button { text: "记录停车点（地图中心）"; clicked => { root.control-activated("记录停车点（地图中心）"); } }
+            // 清除停车点
+            Button { text: "清除停车点"; clicked => { root.control-activated("清除停车点"); } }
+            // 下载地图…
+            Button { text: "下载地图…"; clicked => { root.control-activated("下载地图…"); } }
+            // 路线参数…（routing.xml）
+            Button { text: "路线参数…（routing.xml）"; clicked => { root.control-activated("路线参数…（routing.xml）"); } }
+            // 在线路由兜底（OSRM）：
+            CheckBox { text: "在线路由兜底（OSRM）："; checked: false; toggled => { root.control-activated("在线路由兜底（OSRM）："); } }
+            // 开
+            Text { text: "开"; }
+            // 反向路线（交换起终点）
+            Button { text: "反向路线（交换起终点）"; clicked => { root.control-activated("反向路线（交换起终点）"); } }
+            // POI 分类…
+            Button { text: "POI 分类…"; clicked => { root.control-activated("POI 分类…"); } }
+            // 停止录制并保存轨迹
+            Button { text: "停止录制并保存轨迹"; clicked => { root.control-activated("停止录制并保存轨迹"); } }
+            // 开始记录轨迹
+            Button { text: "开始记录轨迹"; clicked => { root.control-activated("开始记录轨迹"); } }
+            // 轨迹信息…（GPX 统计）
+            Button { text: "轨迹信息…（GPX 统计）"; clicked => { root.control-activated("轨迹信息…（GPX 统计）"); } }
+            // 途经点…（多段行程）
+            Text { text: "途经点…（多段行程）"; }
+            // 沿路线找：加油站
+            Button { text: "沿路线找：加油站"; clicked => { root.control-activated("沿路线找：加油站"); } }
+            // 沿路线找：充电站
+            Button { text: "沿路线找：充电站"; clicked => { root.control-activated("沿路线找：充电站"); } }
+            // 充电
+            Text { text: "充电"; }
+            // 沿路线找：餐饮
+            Button { text: "沿路线找：餐饮"; clicked => { root.control-activated("沿路线找：餐饮"); } }
+            // 沿路线找：停车场
+            Button { text: "沿路线找：停车场"; clicked => { root.control-activated("沿路线找：停车场"); } }
+            // 告警提示…
+            Button { text: "告警提示…"; clicked => { root.control-activated("告警提示…"); } }
+            // 导出路线为 GPX…
+            Button { text: "导出路线为 GPX…"; clicked => { root.control-activated("导出路线为 GPX…"); } }
+            // 避让道路…
+            Button { text: "避让道路…"; clicked => { root.control-activated("避让道路…"); } }
+            // GPX 贴合路线…
+            Button { text: "GPX 贴合路线…"; clicked => { root.control-activated("GPX 贴合路线…"); } }
+            // 地图样式…
+            Button { text: "地图样式…"; clicked => { root.control-activated("地图样式…"); } }
+            // 区域管理…
+            Button { text: "区域管理…"; clicked => { root.control-activated("区域管理…"); } }
+            // 地形设置…
+            Button { text: "地形设置…"; clicked => { root.control-activated("地形设置…"); } }
+            // 3D 视图设置…
+            Button { text: "3D 视图设置…"; clicked => { root.control-activated("3D 视图设置…"); } }
+            // 导入 PBF/OSM 生成地图…
+            Button { text: "导入 PBF/OSM 生成地图…"; clicked => { root.control-activated("导入 PBF/OSM 生成地图…"); } }
+            // 按坐标定位…
+            Button { text: "按坐标定位…"; clicked => { root.control-activated("按坐标定位…"); } }
+            // 复制当前中心坐标
+            Button { text: "复制当前中心坐标"; clicked => { root.control-activated("复制当前中心坐标"); } }
+            // 已复制到剪贴板
+            Button { text: "已复制到剪贴板"; clicked => { root.control-activated("已复制到剪贴板"); } }
+            // 帮助
+            Button { text: "帮助"; clicked => { root.control-activated("帮助"); } }
+            // OsmAnd 桌面导航 · 使用帮助
+            Button { text: "OsmAnd 桌面导航 · 使用帮助"; clicked => { root.control-activated("OsmAnd 桌面导航 · 使用帮助"); } }
+            // 数据读取/路由：官方 OsmAnd-java；矢量绘制：Java2D；地图数：
+            Text { text: "数据读取/路由：官方 OsmAnd-java；矢量绘制：Java2D；地图数："; }
+            // 个 obf
+            Text { text: "个 obf"; }
+            // 关于
+            Button { text: "关于"; clicked => { root.control-activated("关于"); } }
+            // OsmAnd 桌面导航
+            Text { text: "OsmAnd 桌面导航\n数据读取/路由：官方 OsmAnd-java\n矢量绘制：Java2D\n地图数："; }
+            // 出行方式
+            Button { text: "出行方式"; clicked => { root.control-activated("出行方式"); } }
+            // 汽车
+            Text { text: "汽车"; }
+            // 卡车
+            Text { text: "卡车"; }
+            // 自行车
+            Text { text: "自行车"; }
+            // 步行
+            Text { text: "步行"; }
+            // 把地图中心加入收藏…
+            Button { text: "把地图中心加入收藏…"; clicked => { root.control-activated("把地图中心加入收藏…"); } }
+            // 收藏位置
+            Button { text: "收藏位置"; clicked => { root.control-activated("收藏位置"); } }
+            // 新建分组…
+            Button { text: "新建分组…"; clicked => { root.control-activated("新建分组…"); } }
+            // 分组名称
+            Text { text: "分组名称"; }
+            // 新建分组
+            Button { text: "新建分组"; clicked => { root.control-activated("新建分组"); } }
+            // 分组管理…
+            Button { text: "分组管理…"; clicked => { root.control-activated("分组管理…"); } }
+            // 导入收藏（GPX）…
+            Button { text: "导入收藏（GPX）…"; clicked => { root.control-activated("导入收藏（GPX）…"); } }
+            // 导出收藏（GPX）…
+            Button { text: "导出收藏（GPX）…"; clicked => { root.control-activated("导出收藏（GPX）…"); } }
+            // 坐标网格与坐标系
+            Button { text: "坐标网格与坐标系"; clicked => { root.control-activated("坐标网格与坐标系"); } }
+            // 测量
+            Button { text: "测量"; clicked => { root.control-activated("测量"); } }
+            // 测量距离（多点折线）
+            Button { text: "测量距离（多点折线）"; clicked => { root.control-activated("测量距离（多点折线）"); } }
+            // 测量面积（多边形）
+            Button { text: "测量面积（多边形）"; clicked => { root.control-activated("测量面积（多边形）"); } }
+            // 撤销上一个点
+            Button { text: "撤销上一个点"; clicked => { root.control-activated("撤销上一个点"); } }
+            // 结束本轮测量
+            Button { text: "结束本轮测量"; clicked => { root.control-activated("结束本轮测量"); } }
+            // 测量结果…
+            Button { text: "测量结果…"; clicked => { root.control-activated("测量结果…"); } }
+            // 清除测量 / 退出测量
+            Button { text: "清除测量 / 退出测量"; clicked => { root.control-activated("清除测量 / 退出测量"); } }
+            // 导航时自动缩放
+            CheckBox { text: "导航时自动缩放"; checked: false; toggled => { root.control-activated("导航时自动缩放"); } }
+            // 导出地图为 PNG…
+            Button { text: "导出地图为 PNG…"; clicked => { root.control-activated("导出地图为 PNG…"); } }
+            // 全屏
+            Button { text: "全屏"; clicked => { root.control-activated("全屏"); } }
+            // 设置…
+            Button { text: "设置…"; clicked => { root.control-activated("设置…"); } }
+            // 点完其它项不再选中
+            Text { text: "点完其它项不再选中"; }
+            // === src/main/osmand/nav/model/Alarm.java ===
+            Text { text: "=== src/main/osmand/nav/model/Alarm.java ==="; font-size: 13px; }
+            // 摄像头
+            Text { text: "摄像头"; }
+            // ，全长
+            Text { text: "，全长"; }
+            // %d 米
+            Text { text: "%d 米"; }
+            // 进入隧道
+            Text { text: "进入隧道"; }
+            // 前方
+            Text { text: "前方"; }
+            // === src/main/osmand/nav/model/AlarmType.java ===
+            Text { text: "=== src/main/osmand/nav/model/AlarmType.java ==="; font-size: 13px; }
+            // 测速摄像头
+            Text { text: "测速摄像头"; }
+            // 前方有测速摄像头
+            Text { text: "前方有测速摄像头"; }
+            // 摄
+            Text { text: "摄"; }
+            // 限速
+            Text { text: "限速"; }
+            // 前方限速
+            Text { text: "前方限速"; }
+            // 速
+            Text { text: "速"; }
+            // 边防检查
+            Text { text: "边防检查"; }
+            // 前方有边防检查站
+            Text { text: "前方有边防检查站"; }
+            // 检
+            Text { text: "检"; }
+            // 铁路道口
+            Text { text: "铁路道口"; }
+            // 前方有铁路道口，注意观察
+            Text { text: "前方有铁路道口，注意观察"; }
+            // 铁
+            Text { text: "铁"; }
+            // 减速带
+            Text { text: "减速带"; }
+            // 前方有减速带
+            Text { text: "前方有减速带"; }
+            // 减
+            Text { text: "减"; }
+            // 收费站
+            Text { text: "收费站"; }
+            // 前方有收费站
+            Text { text: "前方有收费站"; }
+            // 费
+            Text { text: "费"; }
+            // 停车让行
+            Text { text: "停车让行"; }
+            // 前方需要停车让行
+            Text { text: "前方需要停车让行"; }
+            // 停
+            Text { text: "停"; }
+            // 前方有人行横道，注意行人
+            Text { text: "前方有人行横道，注意行人"; }
+            // 人
+            Text { text: "人"; }
+            // 危险路段
+            Text { text: "危险路段"; }
+            // 前方有危险路段
+            Text { text: "前方有危险路段"; }
+            // 险
+            Text { text: "险"; }
+            // 注意
+            Text { text: "注意"; }
+            // 请注意前方路况
+            Text { text: "请注意前方路况"; }
+            // 注
+            Text { text: "注"; }
+            // 前方进入隧道
+            Text { text: "前方进入隧道"; }
+            // 隧
+            Text { text: "隧"; }
+            // 闯红灯摄像头
+            Text { text: "闯红灯摄像头"; }
+            // 前方有闯红灯摄像头
+            Text { text: "前方有闯红灯摄像头"; }
+            // 灯
+            Text { text: "灯"; }
+            // 信号灯路口
+            Text { text: "信号灯路口"; }
+            // 前方有信号灯路口
+            Text { text: "前方有信号灯路口"; }
+            // 信
+            Text { text: "信"; }
+            // === src/main/osmand/nav/model/Route.java ===
+            Text { text: "=== src/main/osmand/nav/model/Route.java ==="; font-size: 13px; }
+            // 本地路网
+            Text { text: "本地路网"; }
+            // 回退切段
+            Text { text: "回退切段"; }
+            // === src/main/osmand/nav/model/SvgIcon.java ===
+            Text { text: "=== src/main/osmand/nav/model/SvgIcon.java ==="; font-size: 13px; }
+            // 画不出形状
+            Text { text: "画不出形状"; }
+            // 自身 &gt; style &gt; 父级默认
+            Text { text: "自身 &gt; style &gt; 父级默认"; }
+            // 画不出形状就跳过
+            Text { text: "画不出形状就跳过"; }
+            // === src/main/osmand/nav/model/Transit.java ===
+            Text { text: "=== src/main/osmand/nav/model/Transit.java ==="; font-size: 13px; }
+            // 103 路
+            Text { text: "103 路"; }
+            // 地铁 2 号线
+            Text { text: "地铁 2 号线"; }
+            // 36 分钟 · 换乘 1 次 · 步行 531 米
+            Text { text: "36 分钟 · 换乘 1 次 · 步行 531 米"; }
+            // 直达
+            Text { text: "直达"; }
+            // 换乘
+            Text { text: "换乘"; }
+            // 次
+            Text { text: "次"; }
+            // · 步行
+            Text { text: "· 步行"; }
+            // 103 路 → 686 路
+            Text { text: "103 路 → 686 路"; }
+            // === src/main/osmand/nav/NavApp.java ===
+            Text { text: "=== src/main/osmand/nav/NavApp.java ==="; font-size: 13px; }
+            // 当前注册句柄
+            Text { text: "当前注册句柄"; }
+            // 必须先换句柄再构造 NavApp
+            Text { text: "必须先换句柄再构造 NavApp"; }
+            // 注入对已构造对象生效
+            Text { text: "注入对已构造对象生效"; }
+            // NavApp 构造完成
+            Text { text: "NavApp 构造完成"; }
+            // OsmAnd 桌面导航
+            Text { text: "OsmAnd 桌面导航"; }
+            // 上次窗口几何
+            Text { text: "上次窗口几何"; }
+            // 切换坐标网格 / 坐标系
+            Button { text: "切换坐标网格 / 坐标系"; clicked => { root.control-activated("切换坐标网格 / 坐标系"); } }
+            // 主菜单（地图 / 昼夜 / POI / 收藏 / 退出…）
+            Button { text: "主菜单（地图 / 昼夜 / POI / 收藏 / 退出…）"; clicked => { root.control-activated("主菜单（地图 / 昼夜 / POI / 收藏 / 退出…）"); } }
+            // 窗口可见
+            Text { text: "窗口可见"; }
+            // 顺序写下来
+            Text { text: "顺序写下来"; }
+            // 点了搜索按钮，白框没出来
+            Button { text: "点了搜索按钮，白框没出来"; clicked => { root.control-activated("点了搜索按钮，白框没出来"); } }
+            // 然后/告警
+            Text { text: "然后/告警"; }
+            // 道路被当地点
+            Text { text: "道路被当地点"; }
+            // 此处没有地点数据
+            Text { text: "此处没有地点数据"; }
+            // 随便点一下看看
+            Text { text: "随便点一下看看"; }
+            // 测量要在 2D 视图下进行：3D 倾斜面上的屏幕位置无法反算经纬度。
+            Button { text: "测量要在 2D 视图下进行：3D 倾斜面上的屏幕位置无法反算经纬度。\n是否切回 2D 视图？"; clicked => { root.control-activated("测量要在 2D 视图下进行：3D 倾斜面上的屏幕位置无法反算经纬度。\n是否切回 2D 视图？"); } }
+            // 测量模式 ->
+            Button { text: "测量模式 ->"; clicked => { root.control-activated("测量模式 ->"); } }
+            // 测量结果:
+            Button { text: "测量结果:"; clicked => { root.control-activated("测量结果:"); } }
+            // （已复制到剪贴板）
+            Button { text: "（已复制到剪贴板）"; clicked => { root.control-activated("（已复制到剪贴板）"); } }
+            // 测量结果
+            Button { text: "测量结果"; clicked => { root.control-activated("测量结果"); } }
+            // 点一下会变成多少
+            Text { text: "点一下会变成多少"; }
+            // （1 像素 ≈
+            Text { text: "（1 像素 ≈"; }
+            // 放大：
+            Button { text: "放大："; clicked => { root.control-activated("放大："); } }
+            // 缩小：
+            Button { text: "缩小："; clicked => { root.control-activated("缩小："); } }
+            // 当前状态
+            Text { text: "当前状态"; }
+            // 我的位置：尚未定位，点击启动模拟定位
+            Button { text: "我的位置：尚未定位，点击启动模拟定位"; clicked => { root.control-activated("我的位置：尚未定位，点击启动模拟定位"); } }
+            // 我的位置：跟随中（点击取消跟随）
+            CheckBox { text: "我的位置：跟随中（点击取消跟随）"; checked: false; toggled => { root.control-activated("我的位置：跟随中（点击取消跟随）"); } }
+            // 我的位置：点一下回到当前位置并跟随
+            CheckBox { text: "我的位置：点一下回到当前位置并跟随"; checked: false; toggled => { root.control-activated("我的位置：点一下回到当前位置并跟随"); } }
+            // 正北朝上：当前已是正北
+            Button { text: "正北朝上：当前已是正北"; clicked => { root.control-activated("正北朝上：当前已是正北"); } }
+            // 正北朝上：清除旋转（当前 %.0f°）并取消跟随
+            CheckBox { text: "正北朝上：清除旋转（当前 %.0f°）并取消跟随"; checked: false; toggled => { root.control-activated("正北朝上：清除旋转（当前 %.0f°）并取消跟随"); } }
+            // 路线与行程：先选目的地（右键地图或顶部搜索）
+            Button { text: "路线与行程：先选目的地（右键地图或顶部搜索）"; clicked => { root.control-activated("路线与行程：先选目的地（右键地图或顶部搜索）"); } }
+            // 路线与行程：目的地已就绪，点击规划并展开行程
+            Button { text: "路线与行程：目的地已就绪，点击规划并展开行程"; clicked => { root.control-activated("路线与行程：目的地已就绪，点击规划并展开行程"); } }
+            // 路线与行程：行程已展开（点击收起，行程面板顶部可重新规划）
+            Button { text: "路线与行程：行程已展开（点击收起，行程面板顶部可重新规划）"; clicked => { root.control-activated("路线与行程：行程已展开（点击收起，行程面板顶部可重新规划）"); } }
+            // 路线与行程：查看逐段转向（点击展开）
+            Button { text: "路线与行程：查看逐段转向（点击展开）"; clicked => { root.control-activated("路线与行程：查看逐段转向（点击展开）"); } }
+            // 走完流程却没关窗
+            Text { text: "走完流程却没关窗"; }
+            // shutdown 异常，仍继续关窗
+            Text { text: "shutdown 异常，仍继续关窗"; }
+            // 该目录下没有 .obf 文件
+            Text { text: "该目录下没有 .obf 文件"; }
+            // 已加载
+            Button { text: "已加载"; clicked => { root.control-activated("已加载"); } }
+            // 个地图文件
+            Text { text: "个地图文件"; }
+            // 坐标网格：
+            Button { text: "坐标网格："; clicked => { root.control-activated("坐标网格："); } }
+            // （点击切换）
+            Text { text: "（点击切换）"; }
+            // 坐标网格：已关闭（点击切换）
+            Button { text: "坐标网格：已关闭（点击切换）"; clicked => { root.control-activated("坐标网格：已关闭（点击切换）"); } }
+            // 可输入：X,Y（投影坐标，米）   或   纬度,经度   或   度分秒 39 54 15, 116 24 27
+            Text { text: "可输入：X,Y（投影坐标，米）   或   纬度,经度   或   度分秒 39 54 15, 116 24 27"; }
+            // 可输入：纬度,经度   或   度分秒 39 54 15, 116 24 27
+            Text { text: "可输入：纬度,经度   或   度分秒 39 54 15, 116 24 27"; }
+            // 坐标定位
+            Text { text: "坐标定位"; }
+            // 无法识别该坐标：
+            Text { text: "无法识别该坐标："; }
+            // GPX 轨迹 (*.gpx)
+            Button { text: "GPX 轨迹 (*.gpx)"; clicked => { root.control-activated("GPX 轨迹 (*.gpx)"); } }
+            // 该文件没有可用的轨迹点
+            Button { text: "该文件没有可用的轨迹点"; clicked => { root.control-activated("该文件没有可用的轨迹点"); } }
+            // 轨迹已导入，全长
+            Button { text: "轨迹已导入，全长"; clicked => { root.control-activated("轨迹已导入，全长"); } }
+            // 地图朝向：
+            Button { text: "地图朝向："; clicked => { root.control-activated("地图朝向："); } }
+            // （拖动地图自由旋转，程序不覆盖）
+            Text { text: "（拖动地图自由旋转，程序不覆盖）"; }
+            // 已记录停车点（当前地图中心）——地图上蓝底 P 标记，放大后显示已停时长
+            CheckBox { text: "已记录停车点（当前地图中心）——地图上蓝底 P 标记，放大后显示已停时长"; checked: false; toggled => { root.control-activated("已记录停车点（当前地图中心）——地图上蓝底 P 标记，放大后显示已停时长"); } }
+            // 当前没有停车点记录
+            Button { text: "当前没有停车点记录"; clicked => { root.control-activated("当前没有停车点记录"); } }
+            // 停车点已清除
+            Button { text: "停车点已清除"; clicked => { root.control-activated("停车点已清除"); } }
+            // 请先规划一条路线，再沿路线找
+            Button { text: "请先规划一条路线，再沿路线找"; clicked => { root.control-activated("请先规划一条路线，再沿路线找"); } }
+            // 沿路线查找：
+            Button { text: "沿路线查找："; clicked => { root.control-activated("沿路线查找："); } }
+            // 没有「
+            Text { text: "没有「"; }
+            // 」这个类别，试试：加油站/充电/餐饮/停车场
+            Text { text: "」这个类别，试试：加油站/充电/餐饮/停车场"; }
+            // 沿线 600 m 带内没找到
+            Text { text: "沿线 600 m 带内没找到"; }
+            // 沿路线找到
+            Button { text: "沿路线找到"; clicked => { root.control-activated("沿路线找到"); } }
+            // 个「
+            Text { text: "个「"; }
+            // 」，按沿线里程排序
+            Text { text: "」，按沿线里程排序"; }
+            // 沿线查找失败：
+            Text { text: "沿线查找失败："; }
+            // 轨迹配色：
+            Button { text: "轨迹配色："; clicked => { root.control-activated("轨迹配色："); } }
+            // 按速度
+            Text { text: "按速度"; }
+            // 按海拔
+            Text { text: "按海拔"; }
+            // 单色
+            Text { text: "单色"; }
+            // （尚未导入轨迹，导入后生效）
+            Button { text: "（尚未导入轨迹，导入后生效）"; clicked => { root.control-activated("（尚未导入轨迹，导入后生效）"); } }
+            // 蓝牙 SPP 配对后分配 COM 口（如 COM7）
+            Text { text: "蓝牙 SPP 配对后分配 COM 口（如 COM7）"; }
+            // 蓝牙配对后生成 /dev/tty.设备名
+            Text { text: "蓝牙配对后生成 /dev/tty.设备名"; }
+            // /dev/rfcomm0（先 rfcomm bind）或 /dev/ttyUSB0
+            Text { text: "/dev/rfcomm0（先 rfcomm bind）或 /dev/ttyUSB0"; }
+            // 串口 / 蓝牙 GPS（SPP）
+            Button { text: "串口 / 蓝牙 GPS（SPP）"; clicked => { root.control-activated("串口 / 蓝牙 GPS（SPP）"); } }
+            // 输出 NMEA 的设备：
+            Button { text: "输出 NMEA 的设备："; clicked => { root.control-activated("输出 NMEA 的设备："); } }
+            // 定位设备
+            Text { text: "定位设备"; }
+            // 未扫描到定位数据源（串口 / 蓝牙 SPP / UDP 10110）。
+            Button { text: "未扫描到定位数据源（串口 / 蓝牙 SPP / UDP 10110）。"; clicked => { root.control-activated("未扫描到定位数据源（串口 / 蓝牙 SPP / UDP 10110）。"); } }
+            // 可连接设备后从菜单「串口 / 蓝牙 GPS」重试，或保持无定位。
+            Button { text: "可连接设备后从菜单「串口 / 蓝牙 GPS」重试，或保持无定位。"; clicked => { root.control-activated("可连接设备后从菜单「串口 / 蓝牙 GPS」重试，或保持无定位。"); } }
+            // 连接定位设备
+            Text { text: "连接定位设备"; }
+            // 不连接
+            Text { text: "不连接"; }
+            // 已偏离路线，正在重新规划
+            Button { text: "已偏离路线，正在重新规划"; clicked => { root.control-activated("已偏离路线，正在重新规划"); } }
+            // XX市
+            Text { text: "XX市"; }
+            // 市
+            Text { text: "市"; }
+            // 区
+            Text { text: "区"; }
+            // 县
+            Text { text: "县"; }
+            // 未下载
+            Button { text: "未下载"; clicked => { root.control-activated("未下载"); } }
+            // 运行后选的目录重启不生效
+            Text { text: "运行后选的目录重启不生效"; }
+            // 代理来自设置 net.proxy=
+            Button { text: "代理来自设置 net.proxy="; clicked => { root.control-activated("代理来自设置 net.proxy="); } }
+            // 加载地图目录:
+            Button { text: "加载地图目录:"; clicked => { root.control-activated("加载地图目录:"); } }
+            // 尚未加载任何地图文件
+            Button { text: "尚未加载任何地图文件"; clicked => { root.control-activated("尚未加载任何地图文件"); } }
+            // EDT 开始建 UI
+            Button { text: "EDT 开始建 UI"; clicked => { root.control-activated("EDT 开始建 UI"); } }
+            // 个 obf（
+            Text { text: "个 obf（"; }
+            // ms，与首帧并行）
+            Text { text: "ms，与首帧并行）"; }
+            // === src/main/osmand/nav/NavAvoid.java ===
+            Text { text: "=== src/main/osmand/nav/NavAvoid.java ==="; font-size: 13px; }
+            // 避让道路
+            Button { text: "避让道路"; clicked => { root.control-activated("避让道路"); } }
+            // 当前没有避让的道路。可在地图上右键 →「避开此处最近的道路」添加。
+            Button { text: "当前没有避让的道路。可在地图上右键 →「避开此处最近的道路」添加。"; clicked => { root.control-activated("当前没有避让的道路。可在地图上右键 →「避开此处最近的道路」添加。"); } }
+            // 共
+            Text { text: "共"; }
+            // 条避让道路（规划路线时自动绕开）：
+            CheckBox { text: "条避让道路（规划路线时自动绕开）："; checked: false; toggled => { root.control-activated("条避让道路（规划路线时自动绕开）："); } }
+            // 删除选中
+            Button { text: "删除选中"; clicked => { root.control-activated("删除选中"); } }
+            // 全部清除
+            Button { text: "全部清除"; clicked => { root.control-activated("全部清除"); } }
+            // 清除全部
+            Button { text: "清除全部"; clicked => { root.control-activated("清除全部"); } }
+            // 条避让记录？
+            Button { text: "条避让记录？"; clicked => { root.control-activated("条避让记录？"); } }
+            // === src/main/osmand/nav/NavContextMenu.java ===
+            Text { text: "=== src/main/osmand/nav/NavContextMenu.java ==="; font-size: 13px; }
+            // Esc=退出程序
+            Button { text: "Esc=退出程序"; clicked => { root.control-activated("Esc=退出程序"); } }
+            // 点了地图之后按 Esc 没反应
+            Text { text: "点了地图之后按 Esc 没反应"; }
+            // 原因
+            Text { text: "原因"; }
+            // 尚未加载任何地图数据
+            Button { text: "尚未加载任何地图数据"; clicked => { root.control-activated("尚未加载任何地图数据"); } }
+            // 该位置不在已加载地图范围内
+            Button { text: "该位置不在已加载地图范围内"; clicked => { root.control-activated("该位置不在已加载地图范围内"); } }
+            // 可从主菜单「下载地图」获取该区域
+            Button { text: "可从主菜单「下载地图」获取该区域"; clicked => { root.control-activated("可从主菜单「下载地图」获取该区域"); } }
+            // 退出程序
+            Button { text: "退出程序"; clicked => { root.control-activated("退出程序"); } }
+            // 设为目的地
+            Button { text: "设为目的地"; clicked => { root.control-activated("设为目的地"); } }
+            // 加入收藏…
+            Button { text: "加入收藏…"; clicked => { root.control-activated("加入收藏…"); } }
+            // 设为起点
+            Button { text: "设为起点"; clicked => { root.control-activated("设为起点"); } }
+            // 以此为中心
+            Text { text: "以此为中心"; }
+            // 添加为途经点
+            Button { text: "添加为途经点"; clicked => { root.control-activated("添加为途经点"); } }
+            // 避开/取消避开此处最近的道路
+            Button { text: "避开/取消避开此处最近的道路"; clicked => { root.control-activated("避开/取消避开此处最近的道路"); } }
+            // 用 POI 的真实名字设为目的地/收藏
+            Button { text: "用 POI 的真实名字设为目的地/收藏"; clicked => { root.control-activated("用 POI 的真实名字设为目的地/收藏"); } }
+            // 选定位置
+            Text { text: "选定位置"; }
+            // 前23 字+…
+            Button { text: "前23 字+…"; clicked => { root.control-activated("前23 字+…"); } }
+            // 设为目的地：
+            Button { text: "设为目的地："; clicked => { root.control-activated("设为目的地："); } }
+            // 加入收藏：
+            Button { text: "加入收藏："; clicked => { root.control-activated("加入收藏："); } }
+            // 避开
+            Text { text: "避开"; }
+            // 取消避开
+            Button { text: "取消避开"; clicked => { root.control-activated("取消避开"); } }
+            // 未加载地图，无法识别道路
+            Button { text: "未加载地图，无法识别道路"; clicked => { root.control-activated("未加载地图，无法识别道路"); } }
+            // 附近没有找到可通行的道路
+            Text { text: "附近没有找到可通行的道路"; }
+            // 已取消避开：
+            Button { text: "已取消避开："; clicked => { root.control-activated("已取消避开："); } }
+            // 已加入避让：
+            Button { text: "已加入避让："; clicked => { root.control-activated("已加入避让："); } }
+            // 正在重新规划路线…
+            Button { text: "正在重新规划路线…"; clicked => { root.control-activated("正在重新规划路线…"); } }
+            // 距当前中心
+            Text { text: "距当前中心"; }
+            // 另有
+            Text { text: "另有"; }
+            // 个标签
+            Text { text: "个标签"; }
+            // 右键点击可设为起点 / 目的地 / 途经点
+            Button { text: "右键点击可设为起点 / 目的地 / 途经点"; clicked => { root.control-activated("右键点击可设为起点 / 目的地 / 途经点"); } }
+            // === src/main/osmand/nav/NavCoverage.java ===
+            Text { text: "=== src/main/osmand/nav/NavCoverage.java ==="; font-size: 13px; }
+            // 无地图
+            Text { text: "无地图"; }
+            // 最近的已知城市：
+            Text { text: "最近的已知城市："; }
+            // （约
+            Text { text: "（约"; }
+            // geocode miss（退回离线）
+            Text { text: "geocode miss（退回离线）"; }
+            // === src/main/osmand/nav/NavDebug.java ===
+            Text { text: "=== src/main/osmand/nav/NavDebug.java ==="; font-size: 13px; }
+            // 自动测试
+            CheckBox { text: "自动测试"; checked: false; toggled => { root.control-activated("自动测试"); } }
+            // nav.auto 参数错误:
+            Text { text: "nav.auto 参数错误:"; }
+            // nav.from 参数错误:
+            Text { text: "nav.from 参数错误:"; }
+            // 调试目的地
+            Text { text: "调试目的地"; }
+            // nav.dest 参数错误:
+            Text { text: "nav.dest 参数错误:"; }
+            // 北京|中关村
+            Text { text: "北京|中关村"; }
+            // > 没有可细化的结果
+            Text { text: "> 没有可细化的结果"; }
+            // nav.grid 参数错误:
+            Text { text: "nav.grid 参数错误:"; }
+            // 无地图区域
+            Button { text: "无地图区域"; clicked => { root.control-activated("无地图区域"); } }
+            // 加入收藏 / 地图源 / 避让道路 / 区域管理 / 地图样式
+            Button { text: "加入收藏 / 地图源 / 避让道路 / 区域管理 / 地图样式"; clicked => { root.control-activated("加入收藏 / 地图源 / 避让道路 / 区域管理 / 地图样式"); } }
+            // 加入收藏
+            Button { text: "加入收藏"; clicked => { root.control-activated("加入收藏"); } }
+            // 地图源
+            Text { text: "地图源"; }
+            // 区域管理
+            Button { text: "区域管理"; clicked => { root.control-activated("区域管理"); } }
+            // 地图样式
+            Button { text: "地图样式"; clicked => { root.control-activated("地图样式"); } }
+            // export: 无路线
+            Button { text: "export: 无路线"; clicked => { root.control-activated("export: 无路线"); } }
+            // 调试导出
+            Button { text: "调试导出"; clicked => { root.control-activated("调试导出"); } }
+            // 测量(调试):
+            Button { text: "测量(调试):"; clicked => { root.control-activated("测量(调试):"); } }
+            // 导出 PNG 失败：底图未就绪
+            Button { text: "导出 PNG 失败：底图未就绪"; clicked => { root.control-activated("导出 PNG 失败：底图未就绪"); } }
+            // 导出 PNG:
+            Button { text: "导出 PNG:"; clicked => { root.control-activated("导出 PNG:"); } }
+            // 导出 PNG 失败:
+            Button { text: "导出 PNG 失败:"; clicked => { root.control-activated("导出 PNG 失败:"); } }
+            // 钉点(调试):
+            Text { text: "钉点(调试):"; }
+            // POI 显示类别
+            CheckBox { text: "POI 显示类别"; checked: false; toggled => { root.control-activated("POI 显示类别"); } }
+            // 手点没反应
+            Text { text: "手点没反应"; }
+            // nav.click 真鼠标点击 @ 窗口内
+            Text { text: "nav.click 真鼠标点击 @ 窗口内"; }
+            // nav.click 失败:
+            Text { text: "nav.click 失败:"; }
+            // === src/main/osmand/nav/NavIOMgr.java ===
+            Text { text: "=== src/main/osmand/nav/NavIOMgr.java ==="; font-size: 13px; }
+            // 请先规划路线
+            Button { text: "请先规划路线"; clicked => { root.control-activated("请先规划路线"); } }
+            // 导出路线为 GPX
+            Button { text: "导出路线为 GPX"; clicked => { root.control-activated("导出路线为 GPX"); } }
+            // 至
+            Text { text: "至"; }
+            // 导出失败（详见控制台）
+            Button { text: "导出失败（详见控制台）"; clicked => { root.control-activated("导出失败（详见控制台）"); } }
+            // 导出 GPX
+            Button { text: "导出 GPX"; clicked => { root.control-activated("导出 GPX"); } }
+            // 已导出：
+            Button { text: "已导出："; clicked => { root.control-activated("已导出："); } }
+            // 个轨迹点，
+            Button { text: "个轨迹点，"; clicked => { root.control-activated("个轨迹点，"); } }
+            // 个转向点（rte），途经点
+            Text { text: "个转向点（rte），途经点"; }
+            // 1 倍（与窗口一致，含地形/3D 层）
+            Text { text: "1 倍（与窗口一致，含地形/3D 层）"; }
+            // 2 倍（重渲底图，高清）
+            Text { text: "2 倍（重渲底图，高清）"; }
+            // 3 倍（重渲底图，高清但较慢）
+            Text { text: "3 倍（重渲底图，高清但较慢）"; }
+            // 选择导出倍率：
+            Button { text: "选择导出倍率："; clicked => { root.control-activated("选择导出倍率："); } }
+            // 导出地图为 PNG
+            Button { text: "导出地图为 PNG"; clicked => { root.control-activated("导出地图为 PNG"); } }
+            // 导出地图
+            Button { text: "导出地图"; clicked => { root.control-activated("导出地图"); } }
+            // 导出失败：底图尚未就绪
+            Button { text: "导出失败：底图尚未就绪"; clicked => { root.control-activated("导出失败：底图尚未就绪"); } }
+            // 已导出
+            Button { text: "已导出"; clicked => { root.control-activated("已导出"); } }
+            // KB，耗时
+            Text { text: "KB，耗时"; }
+            // 导出失败：
+            Button { text: "导出失败："; clicked => { root.control-activated("导出失败："); } }
+            // 处理中…
+            Button { text: "处理中…"; clicked => { root.control-activated("处理中…"); } }
+            // 生成失败：
+            Text { text: "生成失败："; }
+            // 生成 OBF 地图
+            Text { text: "生成 OBF 地图"; }
+            // 已生成并载入
+            Text { text: "已生成并载入"; }
+            // ，耗时
+            Text { text: "，耗时"; }
+            // 选择 PBF / OSM 源文件
+            Text { text: "选择 PBF / OSM 源文件"; }
+            // OSM 数据（.pbf / .osm / .osm.gz / .osm.bz2）
+            Text { text: "OSM 数据（.pbf / .osm / .osm.gz / .osm.bz2）"; }
+            // 不支持的文件格式，需要 .pbf / .osm / .osm.gz
+            Text { text: "不支持的文件格式，需要 .pbf / .osm / .osm.gz"; }
+            // 导入地图
+            Button { text: "导入地图"; clicked => { root.control-activated("导入地图"); } }
+            // 地图（道路 / 建筑 / 水域…）
+            Text { text: "地图（道路 / 建筑 / 水域…）"; }
+            // 兴趣点 POI（搜索用）
+            Button { text: "兴趣点 POI（搜索用）"; clicked => { root.control-activated("兴趣点 POI（搜索用）"); } }
+            // 地址索引（门牌 / 街道）
+            Text { text: "地址索引（门牌 / 街道）"; }
+            // 路由图（可导航）
+            Text { text: "路由图（可导航）"; }
+            // 公共交通（较慢）
+            Text { text: "公共交通（较慢）"; }
+            // 源文件：
+            Text { text: "源文件："; }
+            // 需要临时空间约为源文件的 3~5 倍（放在系统临时目录）
+            Text { text: "需要临时空间约为源文件的 3~5 倍（放在系统临时目录）"; }
+            // 生成到：
+            Text { text: "生成到："; }
+            // 准备…
+            Button { text: "准备…"; clicked => { root.control-activated("准备…"); } }
+            // 正在取消…
+            Button { text: "正在取消…"; clicked => { root.control-activated("正在取消…"); } }
+            // === src/main/osmand/nav/NavMenuToggles.java ===
+            Text { text: "=== src/main/osmand/nav/NavMenuToggles.java ==="; font-size: 13px; }
+            // 菜单勾选状态 ↔ 运行态
+            Text { text: "菜单勾选状态 ↔ 运行态"; }
+            // 逐字搬移 + 确定性前缀改写
+            Button { text: "逐字搬移 + 确定性前缀改写"; clicked => { root.control-activated("逐字搬移 + 确定性前缀改写"); } }
+            // 地点标注（POI 点）
+            Text { text: "地点标注（POI 点）"; }
+            // POI 用官方图标
+            Text { text: "POI 用官方图标"; }
+            // 天气图层（在线）
+            Button { text: "天气图层（在线）"; clicked => { root.control-activated("天气图层（在线）"); } }
+            // 在地图上显示收藏
+            CheckBox { text: "在地图上显示收藏"; checked: false; toggled => { root.control-activated("在地图上显示收藏"); } }
+            // 统一搜索核心（递进搜索）
+            Button { text: "统一搜索核心（递进搜索）"; clicked => { root.control-activated("统一搜索核心（递进搜索）"); } }
+            // 在线搜索（地名，本地没有也能搜）
+            Button { text: "在线搜索（地名，本地没有也能搜）"; clicked => { root.control-activated("在线搜索（地名，本地没有也能搜）"); } }
+            // 地形阴影
+            Text { text: "地形阴影"; }
+            // 3D 地形视图
+            Text { text: "3D 地形视图"; }
+            // 显示轨迹
+            CheckBox { text: "显示轨迹"; checked: false; toggled => { root.control-activated("显示轨迹"); } }
+            // 显示地图标记
+            CheckBox { text: "显示地图标记"; checked: false; toggled => { root.control-activated("显示地图标记"); } }
+            // 显示已加载地图边界
+            CheckBox { text: "显示已加载地图边界"; checked: false; toggled => { root.control-activated("显示已加载地图边界"); } }
+            // === src/main/osmand/nav/NavRoutePlanner.java ===
+            Text { text: "=== src/main/osmand/nav/NavRoutePlanner.java ==="; font-size: 13px; }
+            // 快速改目的地时，先出发的旧计算后完成、把旧路线写进 session 覆盖
+            Button { text: "快速改目的地时，先出发的旧计算后完成、把旧路线写进 session 覆盖\n     * 新目的地"; clicked => { root.control-activated("快速改目的地时，先出发的旧计算后完成、把旧路线写进 session 覆盖\n     * 新目的地"); } }
+            // 选择要贴合到路网的 GPX 轨迹
+            Button { text: "选择要贴合到路网的 GPX 轨迹"; clicked => { root.control-activated("选择要贴合到路网的 GPX 轨迹"); } }
+            // GPX 贴合路线
+            Button { text: "GPX 贴合路线"; clicked => { root.control-activated("GPX 贴合路线"); } }
+            // 请先导入 GPX 轨迹（菜单：导入 GPX 轨迹…）
+            Button { text: "请先导入 GPX 轨迹（菜单：导入 GPX 轨迹…）"; clicked => { root.control-activated("请先导入 GPX 轨迹（菜单：导入 GPX 轨迹…）"); } }
+            // 贴合轨迹
+            Button { text: "贴合轨迹"; clicked => { root.control-activated("贴合轨迹"); } }
+            // GPX 贴合失败:
+            Text { text: "GPX 贴合失败:"; }
+            // GPX 贴合失败：
+            Text { text: "GPX 贴合失败："; }
+            // 已按轨迹生成路线
+            Button { text: "已按轨迹生成路线"; clicked => { root.control-activated("已按轨迹生成路线"); } }
+            // 轨迹终点
+            Button { text: "轨迹终点"; clicked => { root.control-activated("轨迹终点"); } }
+            // 已按轨迹生成路线，全程
+            Button { text: "已按轨迹生成路线，全程"; clicked => { root.control-activated("已按轨迹生成路线，全程"); } }
+            // 请先在地图上右键选择目的地，或用顶部搜索框查找地点
+            Button { text: "请先在地图上右键选择目的地，或用顶部搜索框查找地点"; clicked => { root.control-activated("请先在地图上右键选择目的地，或用顶部搜索框查找地点"); } }
+            // 尚未规划路线：先选目的地再反向
+            Button { text: "尚未规划路线：先选目的地再反向"; clicked => { root.control-activated("尚未规划路线：先选目的地再反向"); } }
+            // 路线计算失败：
+            Button { text: "路线计算失败："; clicked => { root.control-activated("路线计算失败："); } }
+            // 路线结果处理失败:
+            Button { text: "路线结果处理失败:"; clicked => { root.control-activated("路线结果处理失败:"); } }
+            // 推荐
+            Text { text: "推荐"; }
+            // 避开高速
+            Text { text: "避开高速"; }
+            // 最短距离
+            Text { text: "最短距离"; }
+            // 备选方案
+            Text { text: "备选方案"; }
+            // 计算失败:
+            Text { text: "计算失败:"; }
+            // 没有找到公共交通方案：该区域可能没有公交/地铁数据，或起终点离站点太远（步行半径约 1.5 km）
+            Button { text: "没有找到公共交通方案：该区域可能没有公交/地铁数据，或起终点离站点太远（步行半径约 1.5 km）"; clicked => { root.control-activated("没有找到公共交通方案：该区域可能没有公交/地铁数据，或起终点离站点太远（步行半径约 1.5 km）"); } }
+            // 公交方案处理失败:
+            Text { text: "公交方案处理失败:"; }
+            // 此路线来自
+            Button { text: "此路线来自"; clicked => { root.control-activated("此路线来自"); } }
+            // （预览性质：无限速/告警数据，偏航请手动重新规划）
+            Text { text: "（预览性质：无限速/告警数据，偏航请手动重新规划）"; }
+            // === src/main/osmand/nav/NavSettingsLoader.java ===
+            Text { text: "=== src/main/osmand/nav/NavSettingsLoader.java ==="; font-size: 13px; }
+            // 地图上是否显示
+            CheckBox { text: "地图上是否显示"; checked: false; toggled => { root.control-activated("地图上是否显示"); } }
+            // === src/main/osmand/nav/NavShortcuts.java ===
+            Text { text: "=== src/main/osmand/nav/NavShortcuts.java ==="; font-size: 13px; }
+            // 文档写 Ctrl+D、代码绑 Ctrl+Shift+D
+            Text { text: "文档写 Ctrl+D、代码绑 Ctrl+Shift+D"; }
+            // 打开设置（单位制在这里切换）
+            Button { text: "打开设置（单位制在这里切换）"; clicked => { root.control-activated("打开设置（单位制在这里切换）"); } }
+            // 撤销上一个测量点
+            Button { text: "撤销上一个测量点"; clicked => { root.control-activated("撤销上一个测量点"); } }
+            // 查看测量结果（并复制到剪贴板）
+            Button { text: "查看测量结果（并复制到剪贴板）"; clicked => { root.control-activated("查看测量结果（并复制到剪贴板）"); } }
+            // 结束测量（双击 / 右键同效）
+            Button { text: "结束测量（双击 / 右键同效）"; clicked => { root.control-activated("结束测量（双击 / 右键同效）"); } }
+            // 打开搜索栏
+            Button { text: "打开搜索栏"; clicked => { root.control-activated("打开搜索栏"); } }
+            // 方向键
+            Text { text: "方向键"; }
+            // 平移地图（Shift + 方向键加速）
+            Text { text: "平移地图（Shift + 方向键加速）"; }
+            // 缩放地图（主键盘与数字小键盘同效）
+            Text { text: "缩放地图（主键盘与数字小键盘同效）"; }
+            // 地图朝向切换（北朝上/航向朝上/手动循环）
+            Button { text: "地图朝向切换（北朝上/航向朝上/手动循环）"; clicked => { root.control-activated("地图朝向切换（北朝上/航向朝上/手动循环）"); } }
+            // 菜单里有写、按键也真能触发
+            Text { text: "菜单里有写、按键也真能触发"; }
+            // 菜单
+            Text { text: "菜单"; }
+            // 地图朝向切换
+            Button { text: "地图朝向切换"; clicked => { root.control-activated("地图朝向切换"); } }
+            // 退出
+            Button { text: "退出"; clicked => { root.control-activated("退出"); } }
+            // 说明书
+            Text { text: "说明书"; }
+            // === src/main/osmand/nav/NoMapCard.java ===
+            Text { text: "=== src/main/osmand/nav/NoMapCard.java ==="; font-size: 13px; }
+            // 用户点忽略后 3 分钟内、或移动不超过 20 km 就不再提示
+            Button { text: "用户点忽略后 3 分钟内、或移动不超过 20 km 就不再提示"; clicked => { root.control-activated("用户点忽略后 3 分钟内、或移动不超过 20 km 就不再提示"); } }
+            // 下载该区域地图…
+            Button { text: "下载该区域地图…"; clicked => { root.control-activated("下载该区域地图…"); } }
+            // 忽略
+            Text { text: "忽略"; }
+            // （离线）
+            Text { text: "（离线）"; }
+            // 所在位置：
+            Text { text: "所在位置："; }
+            // 所在位置：正在查询…
+            Button { text: "所在位置：正在查询…"; clicked => { root.control-activated("所在位置：正在查询…"); } }
+            // 所在位置：未知区域（未能获取地名）
+            Button { text: "所在位置：未知区域（未能获取地名）"; clicked => { root.control-activated("所在位置：未知区域（未能获取地名）"); } }
+            // 中心坐标：%.4f, %.4f
+            Text { text: "中心坐标：%.4f, %.4f"; }
+            // === src/main/osmand/nav/render/CoordReadout.java ===
+            Text { text: "=== src/main/osmand/nav/render/CoordReadout.java ==="; font-size: 13px; }
+            // 开启了经纬网格
+            Button { text: "开启了经纬网格"; clicked => { root.control-activated("开启了经纬网格"); } }
+            // 地图中心
+            Text { text: "地图中心"; }
+            // 点击点 · Esc 清除
+            Button { text: "点击点 · Esc 清除"; clicked => { root.control-activated("点击点 · Esc 清除"); } }
+            // 光标
+            Text { text: "光标"; }
+            // （3D 视图为平面估算）
+            Text { text: "（3D 视图为平面估算）"; }
+            // 经纬度（
+            Text { text: "经纬度（"; }
+            // 带，中央子午线
+            Text { text: "带，中央子午线"; }
+            // === src/main/osmand/nav/render/DragState.java ===
+            Text { text: "=== src/main/osmand/nav/render/DragState.java ==="; font-size: 13px; }
+            // 拖动状态
+            Text { text: "拖动状态"; }
+            // === src/main/osmand/nav/render/FeatureMarkers.java ===
+            Text { text: "=== src/main/osmand/nav/render/FeatureMarkers.java ==="; font-size: 13px; }
+            // 在地图上画一个点 / 一个图标 / 一段注记
+            Text { text: "在地图上画一个点 / 一个图标 / 一段注记"; }
+            // === src/main/osmand/nav/render/FeatureNavMarks.java ===
+            Text { text: "=== src/main/osmand/nav/render/FeatureNavMarks.java ==="; font-size: 13px; }
+            // 我在哪、我要去哪
+            Text { text: "我在哪、我要去哪"; }
+            // 起
+            Text { text: "起"; }
+            // 终
+            Text { text: "终"; }
+            // 避开：
+            Text { text: "避开："; }
+            // === src/main/osmand/nav/render/FeatureTracks.java ===
+            Text { text: "=== src/main/osmand/nav/render/FeatureTracks.java ==="; font-size: 13px; }
+            // 把一条折线/几何画到画布上
+            Text { text: "把一条折线/几何画到画布上"; }
+            // === src/main/osmand/nav/render/GridGeom.java ===
+            Text { text: "=== src/main/osmand/nav/render/GridGeom.java ==="; font-size: 13px; }
+            // 整张地图
+            Text { text: "整张地图"; }
+            // 整个 MapView
+            Text { text: "整个 MapView"; }
+            // 网格+视口状态
+            Button { text: "网格+视口状态"; clicked => { root.control-activated("网格+视口状态"); } }
+            // 一条横线 / 一条纵线
+            Text { text: "一条横线 / 一条纵线"; }
+            // 哪个是固定坐标、哪个是采样变量
+            Text { text: "哪个是固定坐标、哪个是采样变量"; }
+            // === src/main/osmand/nav/render/LegacyAreas.java ===
+            Text { text: "=== src/main/osmand/nav/render/LegacyAreas.java ==="; font-size: 13px; }
+            // 面
+            Text { text: "面"; }
+            // 这个面不属于任何已知类别，不用画
+            Text { text: "这个面不属于任何已知类别，不用画"; }
+            // 建筑只在 z≥14 才画
+            Text { text: "建筑只在 z≥14 才画"; }
+            // === src/main/osmand/nav/render/LegacyBasemap.java ===
+            Text { text: "=== src/main/osmand/nav/render/LegacyBasemap.java ==="; font-size: 13px; }
+            // 样式是否装载成功
+            Button { text: "样式是否装载成功"; clicked => { root.control-activated("样式是否装载成功"); } }
+            // 注记/地名
+            Text { text: "注记/地名"; }
+            // 这张图上该出现哪些面/线/点
+            Text { text: "这张图上该出现哪些面/线/点"; }
+            // 该画哪些面/线/点
+            Text { text: "该画哪些面/线/点"; }
+            // 看起来更独立
+            Text { text: "看起来更独立"; }
+            // 底图上该有的面/线/点
+            Text { text: "底图上该有的面/线/点"; }
+            // === src/main/osmand/nav/render/LegacyPlaceLabels.java ===
+            Text { text: "=== src/main/osmand/nav/render/LegacyPlaceLabels.java ==="; font-size: 13px; }
+            // 顺手
+            Text { text: "顺手"; }
+            // 既收集也画
+            Text { text: "既收集也画"; }
+            // 哪几段分散得开
+            Text { text: "哪几段分散得开"; }
+            // === src/main/osmand/nav/render/LegacyRoads.java ===
+            Text { text: "=== src/main/osmand/nav/render/LegacyRoads.java ==="; font-size: 13px; }
+            // 道路/线
+            Text { text: "道路/线"; }
+            // 两遍
+            Text { text: "两遍"; }
+            // === src/main/osmand/nav/render/MapGesture.java ===
+            Text { text: "=== src/main/osmand/nav/render/MapGesture.java ==="; font-size: 13px; }
+            // 抬起折算
+            Text { text: "抬起折算"; }
+            // 拖动防露白
+            Text { text: "拖动防露白"; }
+            // 先把状态落地、再查询
+            Text { text: "先把状态落地、再查询"; }
+            // 是否开了经纬网格
+            Button { text: "是否开了经纬网格"; clicked => { root.control-activated("是否开了经纬网格"); } }
+            // === src/main/osmand/nav/render/MapLabels.java ===
+            Text { text: "=== src/main/osmand/nav/render/MapLabels.java ==="; font-size: 13px; }
+            // 注记
+            Text { text: "注记"; }
+            // 沿路顺序
+            Text { text: "沿路顺序"; }
+            // 最先一段 / 中间一段 / 最后一段
+            Text { text: "最先一段 / 中间一段 / 最后一段"; }
+            // 整屏
+            Text { text: "整屏"; }
+            // 同名路名全屏 3 个
+            Button { text: "同名路名全屏 3 个"; clicked => { root.control-activated("同名路名全屏 3 个"); } }
+            // 已占位置
+            Text { text: "已占位置"; }
+            // === src/main/osmand/nav/render/MapMeasure.java ===
+            Text { text: "=== src/main/osmand/nav/render/MapMeasure.java ==="; font-size: 13px; }
+            // 尚未开始测量
+            Button { text: "尚未开始测量"; clicked => { root.control-activated("尚未开始测量"); } }
+            // %d 个点 · 周长 %s · 面积 %s
+            Text { text: "%d 个点 · 周长 %s · 面积 %s"; }
+            // %d 个点（至少 3 点才能算面积） · 当前长度 %s
+            Text { text: "%d 个点（至少 3 点才能算面积） · 当前长度 %s"; }
+            // %d 个点 · %d 段 · 总长 %s
+            Text { text: "%d 个点 · %d 段 · 总长 %s"; }
+            // 这一段碰不碰 {@code Graphics}
+            Text { text: "这一段碰不碰 {@code Graphics}"; }
+            // 画一类东西
+            Text { text: "画一类东西"; }
+            // 带着已画好的测量切到 3D
+            Button { text: "带着已画好的测量切到 3D"; clicked => { root.control-activated("带着已画好的测量切到 3D"); } }
+            // 测量面积
+            Button { text: "测量面积"; clicked => { root.control-activated("测量面积"); } }
+            // 测量距离
+            Button { text: "测量距离"; clicked => { root.control-activated("测量距离"); } }
+            // 已完成 · 再次点击地图重新测量 · Esc 退出
+            Button { text: "已完成 · 再次点击地图重新测量 · Esc 退出"; clicked => { root.control-activated("已完成 · 再次点击地图重新测量 · Esc 退出"); } }
+            // 左键加点 · 双击/右键结束 · Backspace 撤销 · Esc 退出
+            Button { text: "左键加点 · 双击/右键结束 · Backspace 撤销 · Esc 退出"; clicked => { root.control-activated("左键加点 · 双击/右键结束 · Backspace 撤销 · Esc 退出"); } }
+            // === src/main/osmand/nav/render/MapOrientation.java ===
+            Text { text: "=== src/main/osmand/nav/render/MapOrientation.java ==="; font-size: 13px; }
+            // 北朝上
+            Text { text: "北朝上"; }
+            // 航向朝上
+            Text { text: "航向朝上"; }
+            // 手动旋转
+            Text { text: "手动旋转"; }
+            // === src/main/osmand/nav/render/MapPick.java ===
+            Text { text: "=== src/main/osmand/nav/render/MapPick.java ==="; font-size: 13px; }
+            // 用户点了哪儿
+            Text { text: "用户点了哪儿"; }
+            // 此处无地点
+            Text { text: "此处无地点"; }
+            // 无地点
+            Text { text: "无地点"; }
+            // 最近要素查询失败:
+            Text { text: "最近要素查询失败:"; }
+            // === src/main/osmand/nav/render/MapPoiLayer.java ===
+            Text { text: "=== src/main/osmand/nav/render/MapPoiLayer.java ==="; font-size: 13px; }
+            // 状态
+            Text { text: "状态"; }
+            // 地点标注
+            Text { text: "地点标注"; }
+            // === src/main/osmand/nav/render/MapRenderer.java ===
+            Text { text: "=== src/main/osmand/nav/render/MapRenderer.java ==="; font-size: 13px; }
+            // 没样式可用
+            Button { text: "没样式可用"; clicked => { root.control-activated("没样式可用"); } }
+            // 样式引擎渲染失败，回退内置配色:
+            Button { text: "样式引擎渲染失败，回退内置配色:"; clicked => { root.control-activated("样式引擎渲染失败，回退内置配色:"); } }
+            // === src/main/osmand/nav/render/MapView.java ===
+            Text { text: "=== src/main/osmand/nav/render/MapView.java ==="; font-size: 13px; }
+            // 导出渲染失败:
+            Button { text: "导出渲染失败:"; clicked => { root.control-activated("导出渲染失败:"); } }
+            // 米 / 像素
+            Text { text: "米 / 像素"; }
+            // === src/main/osmand/nav/render/MeasureCard.java ===
+            Text { text: "=== src/main/osmand/nav/render/MeasureCard.java ==="; font-size: 13px; }
+            // 把给定的两行字画成一张卡
+            Text { text: "把给定的两行字画成一张卡"; }
+            // === src/main/osmand/nav/render/MeasureDraw.java ===
+            Text { text: "=== src/main/osmand/nav/render/MeasureDraw.java ==="; font-size: 13px; }
+            // 绕一圈
+            Text { text: "绕一圈"; }
+            // 还没落下
+            Text { text: "还没落下"; }
+            // === src/main/osmand/nav/render/NavContext.java ===
+            Text { text: "=== src/main/osmand/nav/render/NavContext.java ==="; font-size: 13px; }
+            // 经静态访问器读全局注册表
+            Text { text: "经静态访问器读全局注册表"; }
+            // 显式传入此句柄
+            Text { text: "显式传入此句柄"; }
+            // 炸弹测试
+            Text { text: "炸弹测试"; }
+            // 可注入替身
+            Text { text: "可注入替身"; }
+            // 经 ctx 迁移后确有收益
+            Text { text: "经 ctx 迁移后确有收益"; }
+            // === src/main/osmand/nav/render/NavSession.java ===
+            Text { text: "=== src/main/osmand/nav/render/NavSession.java ==="; font-size: 13px; }
+            // 导航会话
+            Text { text: "导航会话"; }
+            // 当前这一次规划 / 导航会话
+            Text { text: "当前这一次规划 / 导航会话"; }
+            // 纯状态容器、无行为
+            Text { text: "纯状态容器、无行为"; }
+            // === src/main/osmand/nav/render/RenderEnv.java ===
+            Text { text: "=== src/main/osmand/nav/render/RenderEnv.java ==="; font-size: 13px; }
+            // 窄化接口
+            Text { text: "窄化接口"; }
+            // === src/main/osmand/nav/render/StyledBasemap.java ===
+            Text { text: "=== src/main/osmand/nav/render/StyledBasemap.java ==="; font-size: 13px; }
+            // 同名路名谁先占额度
+            Text { text: "同名路名谁先占额度"; }
+            // 重叠时谁被画出来
+            Text { text: "重叠时谁被画出来"; }
+            // === src/main/osmand/nav/render/StyledLabels.java ===
+            Text { text: "=== src/main/osmand/nav/render/StyledLabels.java ==="; font-size: 13px; }
+            // 该写哪些字
+            Text { text: "该写哪些字"; }
+            // === src/main/osmand/nav/render/T3dCam.java ===
+            Text { text: "=== src/main/osmand/nav/render/T3dCam.java ==="; font-size: 13px; }
+            // 平面坐标
+            Text { text: "平面坐标"; }
+            // === src/main/osmand/nav/render/T3dGlyphs.java ===
+            Text { text: "=== src/main/osmand/nav/render/T3dGlyphs.java ==="; font-size: 13px; }
+            // 逐字顺着山脊/沟谷起伏
+            Text { text: "逐字顺着山脊/沟谷起伏"; }
+            // 逐字贴地
+            Text { text: "逐字贴地"; }
+            // 字数超预算
+            Text { text: "字数超预算"; }
+            // 排版宽度为 0
+            Text { text: "排版宽度为 0"; }
+            // 字数
+            Text { text: "字数"; }
+            // 这条注记画不了
+            Text { text: "这条注记画不了"; }
+            // 字的底边
+            Text { text: "字的底边"; }
+            // 下部显示不全
+            CheckBox { text: "下部显示不全"; checked: false; toggled => { root.control-activated("下部显示不全"); } }
+            // 加进 out 的字数
+            Text { text: "加进 out 的字数"; }
+            // === src/main/osmand/nav/render/T3dLabels.java ===
+            Text { text: "=== src/main/osmand/nav/render/T3dLabels.java ==="; font-size: 13px; }
+            // 字像素 通过
+            Text { text: "字像素 通过"; }
+            // / 剔除
+            Text { text: "/ 剔除"; }
+            // （平均差
+            Text { text: "（平均差"; }
+            // 个深度单位，bias=
+            Text { text: "个深度单位，bias="; }
+            // === src/main/osmand/nav/render/T3dMesh.java ===
+            Text { text: "=== src/main/osmand/nav/render/T3dMesh.java ==="; font-size: 13px; }
+            // 最终可见地面
+            Text { text: "最终可见地面"; }
+            // === src/main/osmand/nav/render/T3dPaint.java ===
+            Text { text: "=== src/main/osmand/nav/render/T3dPaint.java ==="; font-size: 13px; }
+            // 比该处可见地面更近
+            Text { text: "比该处可见地面更近"; }
+            // 文字始终可见
+            Text { text: "文字始终可见"; }
+            // 不比该处可见地面更近
+            Text { text: "不比该处可见地面更近"; }
+            // === src/main/osmand/nav/render/T3dSurface.java ===
+            Text { text: "=== src/main/osmand/nav/render/T3dSurface.java ==="; font-size: 13px; }
+            // 顶点插值
+            Text { text: "顶点插值"; }
+            // 马赛克
+            Text { text: "马赛克"; }
+            // 高程数据/屏幕
+            Text { text: "高程数据/屏幕"; }
+            // 雪花
+            Text { text: "雪花"; }
+            // 黑↔透明
+            Text { text: "黑↔透明"; }
+            // 算/画
+            Text { text: "算/画"; }
+            // === src/main/osmand/nav/render/Terrain3D.java ===
+            Text { text: "=== src/main/osmand/nav/render/Terrain3D.java ==="; font-size: 13px; }
+            // 网格顶点
+            Button { text: "网格顶点"; clicked => { root.control-activated("网格顶点"); } }
+            // 锚点所在的单个地形块
+            Text { text: "锚点所在的单个地形块"; }
+            // 取数据
+            Text { text: "取数据"; }
+            // === src/main/osmand/nav/render/TerrainLayer.java ===
+            Text { text: "=== src/main/osmand/nav/render/TerrainLayer.java ==="; font-size: 13px; }
+            // 本地瓦片
+            Text { text: "本地瓦片"; }
+            // AWS高程
+            Text { text: "AWS高程"; }
+            // 无高程数据（覆盖
+            Text { text: "无高程数据（覆盖"; }
+            // %，等待下载）；无专项瓦片/矢量
+            Button { text: "%，等待下载）；无专项瓦片/矢量"; clicked => { root.control-activated("%，等待下载）；无专项瓦片/矢量"); } }
+            // 覆盖
+            Text { text: "覆盖"; }
+            // 高程
+            Text { text: "高程"; }
+            // 阴影
+            Text { text: "阴影"; }
+            // 条
+            Text { text: "条"; }
+            // /主
+            Text { text: "/主"; }
+            // 地形生成失败:
+            Text { text: "地形生成失败:"; }
+            // === src/main/osmand/nav/render/TiledRenderer.java ===
+            Text { text: "=== src/main/osmand/nav/render/TiledRenderer.java ==="; font-size: 13px; }
+            // 预取出来的瓦片和同步渲染的不一样
+            Text { text: "预取出来的瓦片和同步渲染的不一样"; }
+            // === src/main/osmand/nav/render/TiledTask.java ===
+            Text { text: "=== src/main/osmand/nav/render/TiledTask.java ==="; font-size: 13px; }
+            // 渲染失败:
+            Text { text: "渲染失败:"; }
+            // 某块渲染成空白
+            Text { text: "某块渲染成空白"; }
+            // 渲染任务收尾失败:
+            Text { text: "渲染任务收尾失败:"; }
+            // 点了没反应
+            Text { text: "点了没反应"; }
+            // === src/main/osmand/nav/render/TileLabels.java ===
+            Text { text: "=== src/main/osmand/nav/render/TileLabels.java ==="; font-size: 13px; }
+            // 字看着有点歪
+            Text { text: "字看着有点歪"; }
+            // 某条路名整屏出现几十次
+            Text { text: "某条路名整屏出现几十次"; }
+            // 整屏注记
+            Text { text: "整屏注记"; }
+            // 条（道路
+            Text { text: "条（道路"; }
+            // 条 /
+            Text { text: "条 /"; }
+            // 种）超限
+            Text { text: "种）超限"; }
+            // 种，最多的
+            Text { text: "种，最多的"; }
+            // 绘制耗时
+            Text { text: "绘制耗时"; }
+            // === src/main/osmand/nav/render/TilePrefetch.java ===
+            Text { text: "=== src/main/osmand/nav/render/TilePrefetch.java ==="; font-size: 13px; }
+            // 卡一下
+            Text { text: "卡一下"; }
+            // 把视口周围的瓦片在后台渲染好塞进 {@code mv.tileCache}
+            Text { text: "把视口周围的瓦片在后台渲染好塞进 {@code mv.tileCache}"; }
+            // 已从 tileCache 淘汰的瓦片
+            Text { text: "已从 tileCache 淘汰的瓦片"; }
+            // miss 块渲染失败
+            Text { text: "miss 块渲染失败"; }
+            // 用时
+            Text { text: "用时"; }
+            // 预取派发
+            Text { text: "预取派发"; }
+            // 块/
+            Text { text: "块/"; }
+            // 线程，范围 gx=[
+            Text { text: "线程，范围 gx=["; }
+            // 瓦片预取失败:
+            Text { text: "瓦片预取失败:"; }
+            // === src/main/osmand/nav/render/View3dDraw.java ===
+            Text { text: "=== src/main/osmand/nav/render/View3dDraw.java ==="; font-size: 13px; }
+            // 状态来源
+            Text { text: "状态来源"; }
+            // 搬家
+            Text { text: "搬家"; }
+            // 重命名
+            Button { text: "重命名"; clicked => { root.control-activated("重命名"); } }
+            // 你是不是顺手改了行为
+            Text { text: "你是不是顺手改了行为"; }
+            // 俯仰
+            Text { text: "俯仰"; }
+            // 这五种钉子谁该出场
+            Text { text: "这五种钉子谁该出场"; }
+            // === src/main/osmand/nav/render/View3dGen.java ===
+            Text { text: "=== src/main/osmand/nav/render/View3dGen.java ==="; font-size: 13px; }
+            // 给定输入 → 渲染出那张 3D 图
+            Text { text: "给定输入 → 渲染出那张 3D 图"; }
+            // 不带注记
+            Text { text: "不带注记"; }
+            // 3D 生成失败:
+            Text { text: "3D 生成失败:"; }
+            // ms 块数~
+            Text { text: "ms 块数~"; }
+            // 网格
+            Button { text: "网格"; clicked => { root.control-activated("网格"); } }
+            // 夸张
+            Text { text: "夸张"; }
+            // === src/main/osmand/nav/render/View3dLayer.java ===
+            Text { text: "=== src/main/osmand/nav/render/View3dLayer.java ==="; font-size: 13px; }
+            // （view3d 为空，回退 2D）
+            Text { text: "（view3d 为空，回退 2D）"; }
+            // 3D 任务启动 pad=
+            Text { text: "3D 任务启动 pad="; }
+            // === src/main/osmand/nav/render/WeatherLayer.java ===
+            Text { text: "=== src/main/osmand/nav/render/WeatherLayer.java ==="; font-size: 13px; }
+            // 响应与网格不齐
+            Button { text: "响应与网格不齐"; clicked => { root.control-activated("响应与网格不齐"); } }
+            // 天气取数失败（60s 后重试）:
+            Text { text: "天气取数失败（60s 后重试）:"; }
+            // === src/main/osmand/nav/render/WorldUnderlay.java ===
+            Text { text: "=== src/main/osmand/nav/render/WorldUnderlay.java ==="; font-size: 13px; }
+            // 找不到 land-110m.geojson.gz，低缩放世界底图不可用
+            Text { text: "找不到 land-110m.geojson.gz，低缩放世界底图不可用"; }
+            // 世界陆地垫层就绪：
+            Text { text: "世界陆地垫层就绪："; }
+            // 个 ring /
+            Text { text: "个 ring /"; }
+            // 世界陆地垫层加载失败:
+            Button { text: "世界陆地垫层加载失败:"; clicked => { root.control-activated("世界陆地垫层加载失败:"); } }
+            // === src/main/osmand/nav/route/Alarms.java ===
+            Text { text: "=== src/main/osmand/nav/route/Alarms.java ==="; font-size: 13px; }
+            // 区间型
+            Text { text: "区间型"; }
+            // 把MIN_TUNNEL_M 放大
+            Button { text: "把MIN_TUNNEL_M 放大"; clicked => { root.control-activated("把MIN_TUNNEL_M 放大"); } }
+            // === src/main/osmand/nav/route/LocationProvider.java ===
+            Text { text: "=== src/main/osmand/nav/route/LocationProvider.java ==="; font-size: 13px; }
+            // 模拟定位
+            Button { text: "模拟定位"; clicked => { root.control-activated("模拟定位"); } }
+            // 模拟导航已启动
+            Button { text: "模拟导航已启动"; clicked => { root.control-activated("模拟导航已启动"); } }
+            // 监听 UDP
+            Text { text: "监听 UDP"; }
+            // UDP 监听失败：
+            Text { text: "UDP 监听失败："; }
+            // 系统定位
+            Button { text: "系统定位"; clicked => { root.control-activated("系统定位"); } }
+            // 系统定位已启动
+            Button { text: "系统定位已启动"; clicked => { root.control-activated("系统定位已启动"); } }
+            // 定位进程失败：
+            Text { text: "定位进程失败："; }
+            // === src/main/osmand/nav/route/Navigator.java ===
+            Text { text: "=== src/main/osmand/nav/route/Navigator.java ==="; font-size: 13px; }
+            // 碰不碰 Graphics
+            Text { text: "碰不碰 Graphics"; }
+            // 里程超过当前进度 3 米
+            Text { text: "里程超过当前进度 3 米"; }
+            // === src/main/osmand/nav/route/RouteEngine.java ===
+            Text { text: "=== src/main/osmand/nav/route/RouteEngine.java ==="; font-size: 13px; }
+            // ·避开高速
+            Text { text: "·避开高速"; }
+            // ·避开收费
+            Text { text: "·避开收费"; }
+            // ·避开土路
+            Text { text: "·避开土路"; }
+            // ·最短
+            Text { text: "·最短"; }
+            // HH 分层路由配置已就绪（-Dnav.hhRouting=false 可关闭）
+            Button { text: "HH 分层路由配置已就绪（-Dnav.hhRouting=false 可关闭）"; clicked => { root.control-activated("HH 分层路由配置已就绪（-Dnav.hhRouting=false 可关闭）"); } }
+            // （预处理后
+            Text { text: "（预处理后"; }
+            // 点）
+            Text { text: "点）"; }
+            // ，长度
+            Text { text: "，长度"; }
+            // 贴合路线
+            Button { text: "贴合路线"; clicked => { root.control-activated("贴合路线"); } }
+            // ，用时
+            Text { text: "，用时"; }
+            // 秒
+            Text { text: "秒"; }
+            // 未匹配
+            Text { text: "未匹配"; }
+            // 段 /
+            Text { text: "段 /"; }
+            // （按直线连接）
+            Text { text: "（按直线连接）"; }
+            // 轨迹点过于稀疏，建议换用点更密的轨迹（每 50 米以内）
+            Button { text: "轨迹点过于稀疏，建议换用点更密的轨迹（每 50 米以内）"; clicked => { root.control-activated("轨迹点过于稀疏，建议换用点更密的轨迹（每 50 米以内）"); } }
+            // 全部路段已贴合到路网
+            Text { text: "全部路段已贴合到路网"; }
+            // 至少需要起点和终点
+            Text { text: "至少需要起点和终点"; }
+            // 本段之前的总里程
+            Text { text: "本段之前的总里程"; }
+            // 路线几何为空
+            Button { text: "路线几何为空"; clicked => { root.control-activated("路线几何为空"); } }
+            // 全程出现过的最高限速
+            Text { text: "全程出现过的最高限速"; }
+            // 距下一个转弯
+            Text { text: "距下一个转弯"; }
+            // 带途经点的多段行程
+            Text { text: "带途经点的多段行程"; }
+            // 还有多长
+            Text { text: "还有多长"; }
+            // 未加载任何地图文件（.obf）
+            Button { text: "未加载任何地图文件（.obf）"; clicked => { root.control-activated("未加载任何地图文件（.obf）"); } }
+            // 未能计算出路线（起点或终点附近可能没有可通行道路）
+            Button { text: "未能计算出路线（起点或终点附近可能没有可通行道路）"; clicked => { root.control-activated("未能计算出路线（起点或终点附近可能没有可通行道路）"); } }
+            // 响应无路线
+            Button { text: "响应无路线"; clicked => { root.control-activated("响应无路线"); } }
+            // OSRM 在线
+            Text { text: "OSRM 在线"; }
+            // 本地无解，OSRM 在线路由兜底成功：
+            CheckBox { text: "本地无解，OSRM 在线路由兜底成功："; checked: false; toggled => { root.control-activated("本地无解，OSRM 在线路由兜底成功："); } }
+            // 在线路由兜底失败：
+            CheckBox { text: "在线路由兜底失败："; checked: false; toggled => { root.control-activated("在线路由兜底失败："); } }
+            // ；在线兜底也不可用（
+            Text { text: "；在线兜底也不可用（"; }
+            // 轨迹点不足（至少需要 2 个点）
+            Button { text: "轨迹点不足（至少需要 2 个点）"; clicked => { root.control-activated("轨迹点不足（至少需要 2 个点）"); } }
+            // 轨迹点不足（至少需要 2 个有效点）
+            Button { text: "轨迹点不足（至少需要 2 个有效点）"; clicked => { root.control-activated("轨迹点不足（至少需要 2 个有效点）"); } }
+            // 无法把轨迹贴合到路网（轨迹可能不在已加载地图范围内）
+            Button { text: "无法把轨迹贴合到路网（轨迹可能不在已加载地图范围内）"; clicked => { root.control-activated("无法把轨迹贴合到路网（轨迹可能不在已加载地图范围内）"); } }
+            // 未匹配的直线段
+            Text { text: "未匹配的直线段"; }
+            // 找不到路
+            Text { text: "找不到路"; }
+            // 路线参数应用失败（回退默认）:
+            Button { text: "路线参数应用失败（回退默认）:"; clicked => { root.control-activated("路线参数应用失败（回退默认）:"); } }
+            // 更贪心
+            Text { text: "更贪心"; }
+            // 绕路
+            Text { text: "绕路"; }
+            // 时间估算准
+            Text { text: "时间估算准"; }
+            // 告警扫描失败（忽略）:
+            Text { text: "告警扫描失败（忽略）:"; }
+            // 最近道路查询失败:
+            Text { text: "最近道路查询失败:"; }
+            // 无限速数据
+            Text { text: "无限速数据"; }
+            // === src/main/osmand/nav/route/RoutePrefs.java ===
+            Text { text: "=== src/main/osmand/nav/route/RoutePrefs.java ==="; font-size: 13px; }
+            // 与默认不同
+            Text { text: "与默认不同"; }
+            // 避开收费道路
+            Text { text: "避开收费道路"; }
+            // 避开高速公路
+            Text { text: "避开高速公路"; }
+            // 避开未铺装道路
+            Text { text: "避开未铺装道路"; }
+            // 避开轮渡
+            Text { text: "避开轮渡"; }
+            // 避开隧道
+            Text { text: "避开隧道"; }
+            // 避开台阶
+            Text { text: "避开台阶"; }
+            // 避开碎石路
+            Text { text: "避开碎石路"; }
+            // 允许私人道路
+            Text { text: "允许私人道路"; }
+            // 允许未知道路
+            Text { text: "允许未知道路"; }
+            // 最短距离优先
+            Text { text: "最短距离优先"; }
+            // 考虑高度限制
+            Text { text: "考虑高度限制"; }
+            // 驾驶风格
+            Text { text: "驾驶风格"; }
+            // 坡度偏好
+            Text { text: "坡度偏好"; }
+            // 时间/距离平衡
+            Text { text: "时间/距离平衡"; }
+            // 车高
+            Text { text: "车高"; }
+            // 车重
+            Text { text: "车重"; }
+            // 车宽
+            Text { text: "车宽"; }
+            // 车长
+            Text { text: "车长"; }
+            // 最大轴重
+            Text { text: "最大轴重"; }
+            // 危险品类别
+            Text { text: "危险品类别"; }
+            // 货物限制
+            Text { text: "货物限制"; }
+            // 允许经由轮渡
+            Text { text: "允许经由轮渡"; }
+            // 偏航重算距离
+            Text { text: "偏航重算距离"; }
+            // 允许私人道路（卡车）
+            Text { text: "允许私人道路（卡车）"; }
+            // 危险品 1 爆炸品（美标）
+            Text { text: "危险品 1 爆炸品（美标）"; }
+            // 危险品 2 气体（美标）
+            Text { text: "危险品 2 气体（美标）"; }
+            // 危险品 3 易燃液体（美标）
+            Text { text: "危险品 3 易燃液体（美标）"; }
+            // 危险品 4 易燃固体（美标）
+            Text { text: "危险品 4 易燃固体（美标）"; }
+            // 危险品 5 氧化剂/有机过氧化物（美标）
+            Text { text: "危险品 5 氧化剂/有机过氧化物（美标）"; }
+            // 危险品 6 毒性/感染性物质（美标）
+            Text { text: "危险品 6 毒性/感染性物质（美标）"; }
+            // 危险品 7 放射性物质（美标）
+            Text { text: "危险品 7 放射性物质（美标）"; }
+            // 危险品 8 腐蚀性物质（美标）
+            Text { text: "危险品 8 腐蚀性物质（美标）"; }
+            // 默认
+            Text { text: "默认"; }
+            // 读取路由参数失败:
+            Text { text: "读取路由参数失败:"; }
+            // === src/main/osmand/nav/route/Speech.java ===
+            Text { text: "=== src/main/osmand/nav/route/Speech.java ==="; font-size: 13px; }
+            // 每句一个进程
+            Text { text: "每句一个进程"; }
+            // 受理
+            Text { text: "受理"; }
+            // 静音真的有效
+            Text { text: "静音真的有效"; }
+            // 入队后立刻读 size()
+            Text { text: "入队后立刻读 size()"; }
+            // 静音有没有挡住文本
+            Text { text: "静音有没有挡住文本"; }
+            // SAPI 常驻会话
+            Text { text: "SAPI 常驻会话"; }
+            // 无（静音）
+            Text { text: "无（静音）"; }
+            // 经实例表达式调用静态方法
+            Text { text: "经实例表达式调用静态方法"; }
+            // 这台机器装了哪个 TTS
+            Text { text: "这台机器装了哪个 TTS"; }
+            // 先合成到文件、
+            Text { text: "先合成到文件、\n         * 再播放文件"; }
+            // 两步 + 一个中间文件
+            Text { text: "两步 + 一个中间文件"; }
+            // SAPI（单句模式）
+            Text { text: "SAPI（单句模式）"; }
+            // SAPI（常驻会话）
+            Text { text: "SAPI（常驻会话）"; }
+            // 会话写入失败，回退单句模式:
+            Text { text: "会话写入失败，回退单句模式:"; }
+            // 常驻会话启动失败，回退单句模式:
+            Text { text: "常驻会话启动失败，回退单句模式:"; }
+            // === src/main/osmand/nav/route/TransitPlanner.java ===
+            Text { text: "=== src/main/osmand/nav/route/TransitPlanner.java ==="; font-size: 13px; }
+            // 算
+            Text { text: "算"; }
+            // 公交
+            Text { text: "公交"; }
+            // 无轨电车
+            Text { text: "无轨电车"; }
+            // 有轨电车
+            Text { text: "有轨电车"; }
+            // 地铁
+            Text { text: "地铁"; }
+            // 轻轨
+            Text { text: "轻轨"; }
+            // 火车
+            Text { text: "火车"; }
+            // 单轨
+            Text { text: "单轨"; }
+            // 轮渡
+            Text { text: "轮渡"; }
+            // 缆车
+            Text { text: "缆车"; }
+            // 小巴
+            Text { text: "小巴"; }
+            // 锦上添花
+            Text { text: "锦上添花"; }
+            // 公交路线计算失败:
+            Button { text: "公交路线计算失败:"; clicked => { root.control-activated("公交路线计算失败:"); } }
+            // 332路: 前门 -> 地铁北宫门站
+            Text { text: "332路: 前门 -> 地铁北宫门站"; }
+            // ref·起点->终点
+            Text { text: "ref·起点->终点"; }
+            // 号线
+            Text { text: "号线"; }
+            // 线路
+            Text { text: "线路"; }
+            // 此区域无公交数据
+            Button { text: "此区域无公交数据"; clicked => { root.control-activated("此区域无公交数据"); } }
+            // === src/main/osmand/nav/route/VoiceRouter.java ===
+            Text { text: "=== src/main/osmand/nav/route/VoiceRouter.java ==="; font-size: 13px; }
+            // 前方 X 米左转
+            Text { text: "前方 X 米左转"; }
+            // 现在左转
+            Text { text: "现在左转"; }
+            // 现在 XX
+            Text { text: "现在 XX"; }
+            // 公里每小时
+            Text { text: "公里每小时"; }
+            // 您已超速，当前限速
+            Text { text: "您已超速，当前限速"; }
+            // 前方即将到达目的地
+            Text { text: "前方即将到达目的地"; }
+            // 前方 500 米有测速摄像头
+            Text { text: "前方 500 米有测速摄像头"; }
+            // 到达目的地
+            Text { text: "到达目的地"; }
+            // 现在
+            Text { text: "现在"; }
+            // ，进入
+            Text { text: "，进入"; }
+            // ，然后紧接着
+            Text { text: "，然后紧接着"; }
+            // 沿当前道路直行
+            Text { text: "沿当前道路直行"; }
+            // 稍向左转
+            Text { text: "稍向左转"; }
+            // 急向左转
+            Text { text: "急向左转"; }
+            // 稍向右转
+            Text { text: "稍向右转"; }
+            // 急向右转
+            Text { text: "急向右转"; }
+            // 靠左行驶
+            Text { text: "靠左行驶"; }
+            // 靠右行驶
+            Text { text: "靠右行驶"; }
+            // 驶离主路
+            Text { text: "驶离主路"; }
+            // 进入环岛
+            Text { text: "进入环岛"; }
+            // ，从第
+            Text { text: "，从第"; }
+            // 个出口驶出
+            Text { text: "个出口驶出"; }
+            // 按路线行驶
+            Button { text: "按路线行驶"; clicked => { root.control-activated("按路线行驶"); } }
+            // 1.5 公里
+            Text { text: "1.5 公里"; }
+            // 500 米
+            Text { text: "500 米"; }
+            // === src/main/osmand/nav/SearchActions.java ===
+            Text { text: "=== src/main/osmand/nav/SearchActions.java ==="; font-size: 13px; }
+            // 轨迹点数过少，未保存
+            Button { text: "轨迹点数过少，未保存"; clicked => { root.control-activated("轨迹点数过少，未保存"); } }
+            // 轨迹已保存：
+            Button { text: "轨迹已保存："; clicked => { root.control-activated("轨迹已保存："); } }
+            // % d 个点 · %s · %s
+            Text { text: "% d 个点 · %s · %s"; }
+            // 轨迹记录
+            Button { text: "轨迹记录"; clicked => { root.control-activated("轨迹记录"); } }
+            // 还没有导入 GPX 轨迹（菜单：导入 GPX 轨迹…）
+            Button { text: "还没有导入 GPX 轨迹（菜单：导入 GPX 轨迹…）"; clicked => { root.control-activated("还没有导入 GPX 轨迹（菜单：导入 GPX 轨迹…）"); } }
+            // 正在搜索…
+            Button { text: "正在搜索…"; clicked => { root.control-activated("正在搜索…"); } }
+            // 补充
+            Text { text: "补充"; }
+            // 搜索失败
+            Button { text: "搜索失败"; clicked => { root.control-activated("搜索失败"); } }
+            // 快
+            Text { text: "快"; }
+            // 起后台任务 + 收结果
+            Text { text: "起后台任务 + 收结果"; }
+            // 在线
+            Text { text: "在线"; }
+            // 在线 ·
+            Text { text: "在线 ·"; }
+            // === src/main/osmand/nav/ui/fx/AlarmDialogFx.java ===
+            Text { text: "=== src/main/osmand/nav/ui/fx/AlarmDialogFx.java ==="; font-size: 13px; }
+            // 选择要提示的告警类别（数据来源：路线上的 OSM 标签）
+            Button { text: "选择要提示的告警类别（数据来源：路线上的 OSM 标签）"; clicked => { root.control-activated("选择要提示的告警类别（数据来源：路线上的 OSM 标签）"); } }
+            // 说明：信号灯路口数量多，默认只上图不语音播报
+            Text { text: "说明：信号灯路口数量多，默认只上图不语音播报"; }
+            // 告警提示
+            Text { text: "告警提示"; }
+            // （仅显示）
+            CheckBox { text: "（仅显示）"; checked: false; toggled => { root.control-activated("（仅显示）"); } }
+            // === src/main/osmand/nav/ui/fx/AltsCardFx.java ===
+            Text { text: "=== src/main/osmand/nav/ui/fx/AltsCardFx.java ==="; font-size: 13px; }
+            // 距离 · 时间 · 预计到达
+            Text { text: "距离 · 时间 · 预计到达"; }
+            // 正在计算备选路线…
+            Button { text: "正在计算备选路线…"; clicked => { root.control-activated("正在计算备选路线…"); } }
+            // 条路线方案（点击切换）
+            Button { text: "条路线方案（点击切换）"; clicked => { root.control-activated("条路线方案（点击切换）"); } }
+            // 方案
+            Text { text: "方案"; }
+            // === src/main/osmand/nav/ui/fx/ChromeLayout.java ===
+            Text { text: "=== src/main/osmand/nav/ui/fx/ChromeLayout.java ==="; font-size: 13px; }
+            // 施加
+            Text { text: "施加"; }
+            // === src/main/osmand/nav/ui/fx/DownloadDialogFx.java ===
+            Text { text: "=== src/main/osmand/nav/ui/fx/DownloadDialogFx.java ==="; font-size: 13px; }
+            // 下载 OsmAnd 地图
+            Button { text: "下载 OsmAnd 地图"; clicked => { root.control-activated("下载 OsmAnd 地图"); } }
+            // 正在获取下载列表…
+            Button { text: "正在获取下载列表…"; clicked => { root.control-activated("正在获取下载列表…"); } }
+            // 搜索：
+            Button { text: "搜索："; clicked => { root.control-activated("搜索："); } }
+            // 下载
+            Button { text: "下载"; clicked => { root.control-activated("下载"); } }
+            // 增量更新
+            Button { text: "增量更新"; clicked => { root.control-activated("增量更新"); } }
+            // 0 项
+            Text { text: "0 项"; }
+            // 项
+            Text { text: "项"; }
+            // 获取下载列表失败：
+            Button { text: "获取下载列表失败："; clicked => { root.control-activated("获取下载列表失败："); } }
+            // 个地图文件，输入关键字（如 北京 / 日本）筛选
+            Text { text: "个地图文件，输入关键字（如 北京 / 日本）筛选"; }
+            // 当前区域：
+            Button { text: "当前区域："; clicked => { root.control-activated("当前区域："); } }
+            // 未知
+            Text { text: "未知"; }
+            // ，已按
+            Text { text: "，已按"; }
+            // 筛选，可修改关键字
+            Text { text: "筛选，可修改关键字"; }
+            // 请在树中展开选中具体的地图文件（洲 → 国家 → 地图）
+            Button { text: "请在树中展开选中具体的地图文件（洲 → 国家 → 地图）"; clicked => { root.control-activated("请在树中展开选中具体的地图文件（洲 → 国家 → 地图）"); } }
+            // 下载中…
+            Button { text: "下载中…"; clicked => { root.control-activated("下载中…"); } }
+            // 已取消下载
+            Button { text: "已取消下载"; clicked => { root.control-activated("已取消下载"); } }
+            // 下载失败：
+            Button { text: "下载失败："; clicked => { root.control-activated("下载失败："); } }
+            // 已下载
+            Button { text: "已下载"; clicked => { root.control-activated("已下载"); } }
+            // 下载完成
+            Button { text: "下载完成"; clicked => { root.control-activated("下载完成"); } }
+            // 地图已下载并加载：
+            Button { text: "地图已下载并加载："; clicked => { root.control-activated("地图已下载并加载："); } }
+            // 下载列表还没加载好，请稍候再试
+            Button { text: "下载列表还没加载好，请稍候再试"; clicked => { root.control-activated("下载列表还没加载好，请稍候再试"); } }
+            // 没有变化：
+            Text { text: "没有变化："; }
+            // 增量更新中…
+            Button { text: "增量更新中…"; clicked => { root.control-activated("增量更新中…"); } }
+            // 更新中
+            Button { text: "更新中"; clicked => { root.control-activated("更新中"); } }
+            // 当前没有正在进行的下载
+            Button { text: "当前没有正在进行的下载"; clicked => { root.control-activated("当前没有正在进行的下载"); } }
+            // 没建
+            Text { text: "没建"; }
+            // 建了但空
+            Text { text: "建了但空"; }
+            // === src/main/osmand/nav/ui/fx/FavAddDialogFx.java ===
+            Text { text: "=== src/main/osmand/nav/ui/fx/FavAddDialogFx.java ==="; font-size: 13px; }
+            // 提示怎么弹
+            Text { text: "提示怎么弹"; }
+            // 链路走到了提示
+            Text { text: "链路走到了提示"; }
+            // 跟随分组
+            CheckBox { text: "跟随分组"; checked: false; toggled => { root.control-activated("跟随分组"); } }
+            // 保存
+            Text { text: "保存"; }
+            // 名称
+            Text { text: "名称"; }
+            // 分组
+            Text { text: "分组"; }
+            // 颜色
+            Text { text: "颜色"; }
+            // 备注
+            Text { text: "备注"; }
+            // 坐标：%.5f, %.5f
+            Text { text: "坐标：%.5f, %.5f"; }
+            // 弹的正是这一句
+            Text { text: "弹的正是这一句"; }
+            // 按钮齐全且顺序取消在前保存在后
+            Button { text: "按钮齐全且顺序取消在前保存在后"; clicked => { root.control-activated("按钮齐全且顺序取消在前保存在后"); } }
+            // === src/main/osmand/nav/ui/fx/FavGroupDialogFx.java ===
+            Text { text: "=== src/main/osmand/nav/ui/fx/FavGroupDialogFx.java ==="; font-size: 13px; }
+            // 怎么问
+            Text { text: "怎么问"; }
+            // 新建
+            Button { text: "新建"; clicked => { root.control-activated("新建"); } }
+            // 改颜色
+            Text { text: "改颜色"; }
+            // 删除
+            Button { text: "删除"; clicked => { root.control-activated("删除"); } }
+            // 双击分组可切换“在地图上显示/隐藏”
+            CheckBox { text: "双击分组可切换“在地图上显示/隐藏”"; checked: false; toggled => { root.control-activated("双击分组可切换“在地图上显示/隐藏”"); } }
+            // 新名称
+            Text { text: "新名称"; }
+            // 」的颜色
+            Text { text: "」的颜色"; }
+            // 删除分组
+            Button { text: "删除分组"; clicked => { root.control-activated("删除分组"); } }
+            // 默认分组不能删除
+            Button { text: "默认分组不能删除"; clicked => { root.control-activated("默认分组不能删除"); } }
+            // 删除分组「
+            Button { text: "删除分组「"; clicked => { root.control-activated("删除分组「"); } }
+            // 在地图上显示/隐藏
+            CheckBox { text: "在地图上显示/隐藏"; checked: false; toggled => { root.control-activated("在地图上显示/隐藏"); } }
+            // 四按钮齐全
+            Text { text: "四按钮齐全"; }
+            // === src/main/osmand/nav/ui/fx/FxDialogViews.java ===
+            Text { text: "=== src/main/osmand/nav/ui/fx/FxDialogViews.java ==="; font-size: 13px; }
+            // 读 FX 对话框实例
+            Text { text: "读 FX 对话框实例"; }
+            // 不暴露 ui.fx 类型
+            Text { text: "不暴露 ui.fx 类型"; }
+            // === src/main/osmand/nav/ui/fx/FxNodes.java ===
+            Text { text: "=== src/main/osmand/nav/ui/fx/FxNodes.java ==="; font-size: 13px; }
+            // 点某个按钮
+            Text { text: "点某个按钮"; }
+            // 按名字 fire 一个按钮
+            Text { text: "按名字 fire 一个按钮"; }
+            // === src/main/osmand/nav/ui/fx/FxSearchField.java ===
+            Text { text: "=== src/main/osmand/nav/ui/fx/FxSearchField.java ==="; font-size: 13px; }
+            // 空文本时显示、有文本时隐藏
+            CheckBox { text: "空文本时显示、有文本时隐藏"; checked: false; toggled => { root.control-activated("空文本时显示、有文本时隐藏"); } }
+            // 真空框
+            Text { text: "真空框"; }
+            // === src/main/osmand/nav/ui/fx/FxShell.java ===
+            Text { text: "=== src/main/osmand/nav/ui/fx/FxShell.java ==="; font-size: 13px; }
+            // OsmAnd 桌面导航 (FX)
+            Text { text: "OsmAnd 桌面导航 (FX)"; }
+            // === src/main/osmand/nav/ui/fx/GpxCardFx.java ===
+            Text { text: "=== src/main/osmand/nav/ui/fx/GpxCardFx.java ==="; font-size: 13px; }
+            // 正在记录轨迹
+            Button { text: "正在记录轨迹"; clicked => { root.control-activated("正在记录轨迹"); } }
+            // 轨迹统计
+            Button { text: "轨迹统计"; clicked => { root.control-activated("轨迹统计"); } }
+            // %d 个点
+            Text { text: "%d 个点"; }
+            // 爬升 %.0f m · 下降 %.0f m · 海拔 %.0f~%.0f m
+            Text { text: "爬升 %.0f m · 下降 %.0f m · 海拔 %.0f~%.0f m"; }
+            // 录制中的轨迹在地图以红线显示，停止后自动保存为 GPX
+            CheckBox { text: "录制中的轨迹在地图以红线显示，停止后自动保存为 GPX"; checked: false; toggled => { root.control-activated("录制中的轨迹在地图以红线显示，停止后自动保存为 GPX"); } }
+            // === src/main/osmand/nav/ui/fx/MapPrefsDialogFx.java ===
+            Text { text: "=== src/main/osmand/nav/ui/fx/MapPrefsDialogFx.java ==="; font-size: 13px; }
+            // 所见即所得
+            Text { text: "所见即所得"; }
+            // POI 分类
+            Text { text: "POI 分类"; }
+            // 未能加载官方 POI 分类
+            Button { text: "未能加载官方 POI 分类"; clicked => { root.control-activated("未能加载官方 POI 分类"); } }
+            // 筛选：
+            Text { text: "筛选："; }
+            // 搜索该类别
+            Button { text: "搜索该类别"; clicked => { root.control-activated("搜索该类别"); } }
+            // POI 分类（官方 poi_types.xml）
+            Text { text: "POI 分类（官方 poi_types.xml）"; }
+            // 全选
+            Button { text: "全选"; clicked => { root.control-activated("全选"); } }
+            // 全不选
+            Button { text: "全不选"; clicked => { root.control-activated("全不选"); } }
+            // 常用（公厕·停车·加油·餐饮·银行·公园）
+            Text { text: "常用（公厕·停车·加油·餐饮·银行·公园）"; }
+            // ＋ 新增类别
+            Text { text: "＋ 新增类别"; }
+            // － 删除类别
+            Button { text: "－ 删除类别"; clicked => { root.control-activated("－ 删除类别"); } }
+            // 勾选要显示的 POI 类别（圆点颜色与地图上一致）；带 ★ 的是自定义类别
+            CheckBox { text: "勾选要显示的 POI 类别（圆点颜色与地图上一致）；带 ★ 的是自定义类别"; checked: false; toggled => { root.control-activated("勾选要显示的 POI 类别（圆点颜色与地图上一致）；带 ★ 的是自定义类别"); } }
+            // 重开主框
+            Text { text: "重开主框"; }
+            // 类别名称
+            Text { text: "类别名称"; }
+            // 归入的类别关键词（逗号分隔）
+            Text { text: "归入的类别关键词（逗号分隔）"; }
+            // 圆点颜色
+            Text { text: "圆点颜色"; }
+            // 新增自定义 POI 类别
+            Text { text: "新增自定义 POI 类别"; }
+            // 没能新增：名称为空、与已有类别重名，或一个关键词都没填。
+            Text { text: "没能新增：名称为空、与已有类别重名，或一个关键词都没填。"; }
+            // 新增失败
+            Text { text: "新增失败"; }
+            // 删除类别
+            Button { text: "删除类别"; clicked => { root.control-activated("删除类别"); } }
+            // 当前没有自定义类别（带 ★ 的那些）。
+            Text { text: "当前没有自定义类别（带 ★ 的那些）。"; }
+            // 要删除哪个自定义类别？
+            Button { text: "要删除哪个自定义类别？"; clicked => { root.control-activated("要删除哪个自定义类别？"); } }
+            // 删除自定义 POI 类别
+            Button { text: "删除自定义 POI 类别"; clicked => { root.control-activated("删除自定义 POI 类别"); } }
+            // [本地 MBTiles]
+            Text { text: "[本地 MBTiles]"; }
+            // [在线]
+            Text { text: "[在线]"; }
+            // 添加 XYZ…
+            Button { text: "添加 XYZ…"; clicked => { root.control-activated("添加 XYZ…"); } }
+            // 打开 MBTiles…
+            Button { text: "打开 MBTiles…"; clicked => { root.control-activated("打开 MBTiles…"); } }
+            // 清除缓存
+            Button { text: "清除缓存"; clicked => { root.control-activated("清除缓存"); } }
+            // 选择底图来源（在线源需要联网，走代理可设 -Dnav.proxy=host:port 或 -Dnav.proxy=soc
+            Text { text: "选择底图来源（在线源需要联网，走代理可设 -Dnav.proxy=host:port 或 -Dnav.proxy=socks5://host:port）"; }
+            // 瓦片 URL 模板
+            Text { text: "瓦片 URL 模板"; }
+            // 瓦片 URL 模板（用 {z}/{x}/{y}，可含 {s} 子域）：
+            Text { text: "瓦片 URL 模板（用 {z}/{x}/{y}，可含 {s} 子域）："; }
+            // 自定义源
+            Text { text: "自定义源"; }
+            // 源名称
+            Text { text: "源名称"; }
+            // 源名称：
+            Text { text: "源名称："; }
+            // 选择 MBTiles 瓦片包
+            Text { text: "选择 MBTiles 瓦片包"; }
+            // MBTiles 瓦片包
+            Text { text: "MBTiles 瓦片包"; }
+            // 清除已缓存的瓦片？下次需要重新下载。
+            Button { text: "清除已缓存的瓦片？下次需要重新下载。"; clicked => { root.control-activated("清除已缓存的瓦片？下次需要重新下载。"); } }
+            // 默认→null
+            Text { text: "默认→null"; }
+            // 新增类别
+            Text { text: "新增类别"; }
+            // 矢量地图（离线 OBF，无需联网）
+            Text { text: "矢量地图（离线 OBF，无需联网）"; }
+            // === src/main/osmand/nav/ui/fx/MarkersDialogFx.java ===
+            Text { text: "=== src/main/osmand/nav/ui/fx/MarkersDialogFx.java ==="; font-size: 13px; }
+            // 设为导航目标
+            Button { text: "设为导航目标"; clicked => { root.control-activated("设为导航目标"); } }
+            // 删除所选
+            Button { text: "删除所选"; clicked => { root.control-activated("删除所选"); } }
+            // 标记是临时工作点（存于 ~/.navdesktop/markers.txt）；要长期保存请用「收藏」。
+            Button { text: "标记是临时工作点（存于 ~/.navdesktop/markers.txt）；要长期保存请用「收藏」。"; clicked => { root.control-activated("标记是临时工作点（存于 ~/.navdesktop/markers.txt）；要长期保存请用「收藏」。"); } }
+            // === src/main/osmand/nav/ui/fx/NavBottomFx.java ===
+            Text { text: "=== src/main/osmand/nav/ui/fx/NavBottomFx.java ==="; font-size: 13px; }
+            // 剩余时间
+            Text { text: "剩余时间"; }
+            // 剩余距离
+            Text { text: "剩余距离"; }
+            // 预计到达
+            Text { text: "预计到达"; }
+            // === src/main/osmand/nav/ui/fx/RegionDialogText.java ===
+            Text { text: "=== src/main/osmand/nav/ui/fx/RegionDialogText.java ==="; font-size: 13px; }
+            // 共享辅助
+            Text { text: "共享辅助"; }
+            // 美化
+            Text { text: "美化"; }
+            // 真的 0%
+            Text { text: "真的 0%"; }
+            // 直连
+            Text { text: "直连"; }
+            // 获取失败（已配置代理：
+            Text { text: "获取失败（已配置代理："; }
+            // ）——请检查该代理本身是否可用
+            Text { text: "）——请检查该代理本身是否可用"; }
+            // 未配置代理；检测到本机 127.0.0.1:
+            Text { text: "未配置代理；检测到本机 127.0.0.1:"; }
+            // 有代理在监听——在 settings.properties 加一行 net.proxy=socks5://127.0.0
+            Text { text: "有代理在监听——在 settings.properties 加一行 net.proxy=socks5://127.0.0.1:"; }
+            // 后重启即可
+            Text { text: "后重启即可"; }
+            // 无网络或代理未配置
+            Text { text: "无网络或代理未配置"; }
+            // 已下 / 总量 MB
+            Text { text: "已下 / 总量 MB"; }
+            // 已更新
+            Button { text: "已更新"; clicked => { root.control-activated("已更新"); } }
+            // 个（未变化）
+            Text { text: "个（未变化）"; }
+            // ；最后一次错误：
+            Text { text: "；最后一次错误："; }
+            // 为什么要更新它
+            Button { text: "为什么要更新它"; clicked => { root.control-activated("为什么要更新它"); } }
+            // …… 等共
+            Text { text: "…… 等共"; }
+            // === src/main/osmand/nav/ui/fx/RegionManagerDialogFx.java ===
+            Text { text: "=== src/main/osmand/nav/ui/fx/RegionManagerDialogFx.java ==="; font-size: 13px; }
+            // 仅已下载
+            CheckBox { text: "仅已下载"; checked: false; toggled => { root.control-activated("仅已下载"); } }
+            // 仅可下载
+            Button { text: "仅可下载"; clicked => { root.control-activated("仅可下载"); } }
+            // 更新
+            Button { text: "更新"; clicked => { root.control-activated("更新"); } }
+            // 在地图上定位
+            Text { text: "在地图上定位"; }
+            // 搜索结果：
+            Button { text: "搜索结果："; clicked => { root.control-activated("搜索结果："); } }
+            // 个区域
+            Button { text: "个区域"; clicked => { root.control-activated("个区域"); } }
+            // 左侧选择区域
+            Button { text: "左侧选择区域"; clicked => { root.control-activated("左侧选择区域"); } }
+            // 位置：
+            Text { text: "位置："; }
+            // 官方下载名：
+            Button { text: "官方下载名："; clicked => { root.control-activated("官方下载名："); } }
+            // 范围：%.3f,%.3f → %.3f,%.3f%n
+            Text { text: "范围：%.3f,%.3f → %.3f,%.3f%n"; }
+            // 中心：%.4f, %.4f%n
+            Text { text: "中心：%.4f, %.4f%n"; }
+            // 下级区域：
+            Button { text: "下级区域："; clicked => { root.control-activated("下级区域："); } }
+            // 个文件（合计
+            Text { text: "个文件（合计"; }
+            // 在线版本：
+            Text { text: "在线版本："; }
+            // 官方索引中该国家/地区共有
+            Text { text: "官方索引中该国家/地区共有"; }
+            // 个相关文件（合计
+            Text { text: "个相关文件（合计"; }
+            // MB），可用「下载地图…」筛选下载
+            Button { text: "MB），可用「下载地图…」筛选下载"; clicked => { root.control-activated("MB），可用「下载地图…」筛选下载"); } }
+            // 在线索引中没有该区域的可下载地图
+            Button { text: "在线索引中没有该区域的可下载地图"; clicked => { root.control-activated("在线索引中没有该区域的可下载地图"); } }
+            // 已定位到
+            Text { text: "已定位到"; }
+            // 确定移除以下地图文件？
+            Button { text: "确定移除以下地图文件？"; clicked => { root.control-activated("确定移除以下地图文件？"); } }
+            // 文件会被移到
+            Text { text: "文件会被移到"; }
+            // /.trash/ 下（可手动恢复），移除后地图将重新加载。
+            Button { text: "/.trash/ 下（可手动恢复），移除后地图将重新加载。"; clicked => { root.control-activated("/.trash/ 下（可手动恢复），移除后地图将重新加载。"); } }
+            // 移除已下载地图
+            Button { text: "移除已下载地图"; clicked => { root.control-activated("移除已下载地图"); } }
+            // 移除失败
+            Text { text: "移除失败"; }
+            // 无法创建回收目录：
+            Text { text: "无法创建回收目录："; }
+            // 移动失败
+            Button { text: "移动失败"; clicked => { root.control-activated("移动失败"); } }
+            // 移除失败（文件可能被占用）
+            Text { text: "移除失败（文件可能被占用）"; }
+            // 已移除
+            Text { text: "已移除"; }
+            // 个文件
+            Text { text: "个文件"; }
+            // 离线：调试截图模式未拉取在线索引
+            Text { text: "离线：调试截图模式未拉取在线索引"; }
+            // === src/main/osmand/nav/ui/fx/RouteCardFx.java ===
+            Text { text: "=== src/main/osmand/nav/ui/fx/RouteCardFx.java ==="; font-size: 13px; }
+            // 出发
+            Text { text: "出发"; }
+            // 正在计算路线…
+            Button { text: "正在计算路线…"; clicked => { root.control-activated("正在计算路线…"); } }
+            // === src/main/osmand/nav/ui/fx/RoutePrefsDialogFx.java ===
+            Text { text: "=== src/main/osmand/nav/ui/fx/RoutePrefsDialogFx.java ==="; font-size: 13px; }
+            // 路线参数
+            Button { text: "路线参数"; clicked => { root.control-activated("路线参数"); } }
+            // 没有读到 routing.xml 参数（出行方式：
+            Button { text: "没有读到 routing.xml 参数（出行方式："; clicked => { root.control-activated("没有读到 routing.xml 参数（出行方式："); } }
+            // 应用并重算
+            Button { text: "应用并重算"; clicked => { root.control-activated("应用并重算"); } }
+            // 恢复默认
+            Text { text: "恢复默认"; }
+            // 参数来自官方 routing.xml，只保存与默认不同的项
+            Text { text: "参数来自官方 routing.xml，只保存与默认不同的项"; }
+            // 路线参数（
+            Button { text: "路线参数（"; clicked => { root.control-activated("路线参数（"); } }
+            // 已应用：
+            Button { text: "已应用："; clicked => { root.control-activated("已应用："); } }
+            // 等于默认→null
+            Text { text: "等于默认→null"; }
+            // === src/main/osmand/nav/ui/fx/SettingsDialogFx.java ===
+            Text { text: "=== src/main/osmand/nav/ui/fx/SettingsDialogFx.java ==="; font-size: 13px; }
+            // 设置
+            Button { text: "设置"; clicked => { root.control-activated("设置"); } }
+            // 单位制
+            Text { text: "单位制"; }
+            // （影响距离、面积、速度、比例尺刻度与语音播报，确定后立即生效）
+            Button { text: "（影响距离、面积、速度、比例尺刻度与语音播报，确定后立即生效）"; clicked => { root.control-activated("（影响距离、面积、速度、比例尺刻度与语音播报，确定后立即生效）"); } }
+            // 当前效果：距离
+            Text { text: "当前效果：距离"; }
+            // 面积
+            Text { text: "面积"; }
+            // 速度
+            Text { text: "速度"; }
+            // 界面显示
+            CheckBox { text: "界面显示"; checked: false; toggled => { root.control-activated("界面显示"); } }
+            // 左下角显示比例尺
+            CheckBox { text: "左下角显示比例尺"; checked: false; toggled => { root.control-activated("左下角显示比例尺"); } }
+            // 左下角显示坐标（鼠标移动实时读数，点击可钉住）
+            CheckBox { text: "左下角显示坐标（鼠标移动实时读数，点击可钉住）"; checked: false; toggled => { root.control-activated("左下角显示坐标（鼠标移动实时读数，点击可钉住）"); } }
+            // 地图信息
+            Text { text: "地图信息"; }
+            // 地名/小区名称
+            Text { text: "地名/小区名称"; }
+            // 楼号
+            Text { text: "楼号"; }
+            // 道路通行方向箭头
+            Text { text: "道路通行方向箭头"; }
+            // 建筑物名称
+            Text { text: "建筑物名称"; }
+            // 水系名称
+            Text { text: "水系名称"; }
+            // （勾选后点「确定」生效；影响底图注记与通行方向箭头的渲染）
+            Button { text: "（勾选后点「确定」生效；影响底图注记与通行方向箭头的渲染）"; clicked => { root.control-activated("（勾选后点「确定」生效；影响底图注记与通行方向箭头的渲染）"); } }
+            // 地图语言
+            Text { text: "地图语言"; }
+            // 底图注记与 POI 名称的显示语言；该语言条目缺失时回退本地名称
+            CheckBox { text: "底图注记与 POI 名称的显示语言；该语言条目缺失时回退本地名称"; checked: false; toggled => { root.control-activated("底图注记与 POI 名称的显示语言；该语言条目缺失时回退本地名称"); } }
+            // 坐标格式
+            Text { text: "坐标格式"; }
+            // 经纬度读数与「复制当前中心坐标」的显示格式；投影网格坐标不受影响
+            CheckBox { text: "经纬度读数与「复制当前中心坐标」的显示格式；投影网格坐标不受影响"; checked: false; toggled => { root.control-activated("经纬度读数与「复制当前中心坐标」的显示格式；投影网格坐标不受影响"); } }
+            // 路线线颜色
+            Button { text: "路线线颜色"; clicked => { root.control-activated("路线线颜色"); } }
+            // 快捷键
+            Text { text: "快捷键"; }
+            // 等高线上标注高程数字
+            Text { text: "等高线上标注高程数字"; }
+            // 阴影强度：
+            Text { text: "阴影强度："; }
+            // 垂直放大：
+            Button { text: "垂直放大："; clicked => { root.control-activated("垂直放大："); } }
+            // ×（平原可加大）
+            Text { text: "×（平原可加大）"; }
+            // 高程瓦片缓存：
+            Button { text: "高程瓦片缓存："; clicked => { root.control-activated("高程瓦片缓存："); } }
+            // （数据来自 AWS Terrain Tiles / SRTM 30m，首次使用自动下载）
+            CheckBox { text: "（数据来自 AWS Terrain Tiles / SRTM 30m，首次使用自动下载）"; checked: false; toggled => { root.control-activated("（数据来自 AWS Terrain Tiles / SRTM 30m，首次使用自动下载）"); } }
+            // 清除高程缓存
+            Button { text: "清除高程缓存"; clicked => { root.control-activated("清除高程缓存"); } }
+            // 贴 2D 底图（关掉则是纯高程配色地形）
+            Text { text: "贴 2D 底图（关掉则是纯高程配色地形）"; }
+            // 叠加网格线框
+            Button { text: "叠加网格线框"; clicked => { root.control-activated("叠加网格线框"); } }
+            // 俯仰角：
+            Text { text: "俯仰角："; }
+            // °（90°=正俯视，越小越贴地）
+            Text { text: "°（90°=正俯视，越小越贴地）"; }
+            // 垂直夸张：
+            Text { text: "垂直夸张："; }
+            // Ctrl + 拖动：转向　Shift + 拖动：调俯仰角　滚轮：缩放
+            Text { text: "Ctrl + 拖动：转向　Shift + 拖动：调俯仰角　滚轮：缩放"; }
+            // （当前是 2D 视图，勾「3D 地形视图」后生效）
+            Text { text: "（当前是 2D 视图，勾「3D 地形视图」后生效）"; }
+            // === src/main/osmand/nav/ui/fx/StyleDialogFx.java ===
+            Text { text: "=== src/main/osmand/nav/ui/fx/StyleDialogFx.java ==="; font-size: 13px; }
+            // 样式
+            Button { text: "样式"; clicked => { root.control-activated("样式"); } }
+            // [自定义]
+            Text { text: "[自定义]"; }
+            // 附加样式（叠加在主样式之上）
+            Button { text: "附加样式（叠加在主样式之上）"; clicked => { root.control-activated("附加样式（叠加在主样式之上）"); } }
+            // 样式选项
+            Button { text: "样式选项"; clicked => { root.control-activated("样式选项"); } }
+            // 应用
+            Button { text: "应用"; clicked => { root.control-activated("应用"); } }
+            // 内置配色没有可调项
+            Text { text: "内置配色没有可调项"; }
+            // 该样式没有可调项
+            Button { text: "该样式没有可调项"; clicked => { root.control-activated("该样式没有可调项"); } }
+            // 读取样式选项失败：
+            Button { text: "读取样式选项失败："; clicked => { root.control-activated("读取样式选项失败："); } }
+            // （默认）
+            Text { text: "（默认）"; }
+            // （无可用附加样式）
+            Button { text: "（无可用附加样式）"; clicked => { root.control-activated("（无可用附加样式）"); } }
+            // === src/main/osmand/nav/ui/fx/TransitCardFx.java ===
+            Text { text: "=== src/main/osmand/nav/ui/fx/TransitCardFx.java ==="; font-size: 13px; }
+            // 公共交通方案
+            Text { text: "公共交通方案"; }
+            // 正在计算公交/地铁方案…
+            Button { text: "正在计算公交/地铁方案…"; clicked => { root.control-activated("正在计算公交/地铁方案…"); } }
+            // 点标题区不误选
+            Text { text: "点标题区不误选"; }
+            // 点已选中行不重复触发
+            Text { text: "点已选中行不重复触发"; }
+            // === src/main/osmand/nav/ui/fx/ViaDialogFx.java ===
+            Text { text: "=== src/main/osmand/nav/ui/fx/ViaDialogFx.java ==="; font-size: 13px; }
+            // 清空
+            Text { text: "清空"; }
+            // 共 N 个
+            Text { text: "共 N 个"; }
+            // 还没有途经点
+            Text { text: "还没有途经点"; }
+            // === src/main/osmand/nav/ui/FxModal.java ===
+            Text { text: "=== src/main/osmand/nav/ui/FxModal.java ==="; font-size: 13px; }
+            // Stage + 模态 + Swing 侧输入封锁 + 固定尺寸
+            Text { text: "Stage + 模态 + Swing 侧输入封锁 + 固定尺寸"; }
+            // (无标题)
+            Text { text: "(无标题)"; }
+            // | (窗口枚举失败:
+            Text { text: "| (窗口枚举失败:"; }
+            // === src/main/osmand/nav/ui/FxPrompt.java ===
+            Text { text: "=== src/main/osmand/nav/ui/FxPrompt.java ==="; font-size: 13px; }
+            // 弹的提示正是这句
+            Text { text: "弹的提示正是这句"; }
+            // 是
+            Text { text: "是"; }
+            // 否
+            Text { text: "否"; }
+            // === src/main/osmand/nav/ui/FxSkin.java ===
+            Text { text: "=== src/main/osmand/nav/ui/FxSkin.java ==="; font-size: 13px; }
+            // FX 线程 10s 未响应（runAndWait）
+            Text { text: "FX 线程 10s 未响应（runAndWait）"; }
+            // FX 线程 10s 未响应（awaitPulses）
+            Text { text: "FX 线程 10s 未响应（awaitPulses）"; }
+            // 迟早会成立但不知哪一拍
+            Text { text: "迟早会成立但不知哪一拍"; }
+            // 等多少拍
+            Text { text: "等多少拍"; }
+            // 等到成立为止（上限内）
+            Text { text: "等到成立为止（上限内）"; }
+            // 找不到 FX 主题 skin.css（conf/res 未进 classpath？）
+            Text { text: "找不到 FX 主题 skin.css（conf/res 未进 classpath？）"; }
+            // === src/main/osmand/nav/ui/NavAppContext.java ===
+            Text { text: "=== src/main/osmand/nav/ui/NavAppContext.java ==="; font-size: 13px; }
+            // 本接口不暴露 ui.fx 类型
+            Text { text: "本接口不暴露 ui.fx 类型"; }
+            // === src/main/osmand/nav/ui/OptVal.java ===
+            Text { text: "=== src/main/osmand/nav/ui/OptVal.java ==="; font-size: 13px; }
+            // 默认，不写入设置
+            Button { text: "默认，不写入设置"; clicked => { root.control-activated("默认，不写入设置"); } }
+            // === src/main/osmand/nav/ui/panel/AltsCard.java ===
+            Text { text: "=== src/main/osmand/nav/ui/panel/AltsCard.java ==="; font-size: 13px; }
+            // 关闭方案列表
+            Button { text: "关闭方案列表"; clicked => { root.control-activated("关闭方案列表"); } }
+            // === src/main/osmand/nav/ui/panel/DayNightCtl.java ===
+            Text { text: "=== src/main/osmand/nav/ui/panel/DayNightCtl.java ==="; font-size: 13px; }
+            // NavApp 转发给别人的活
+            Text { text: "NavApp 转发给别人的活"; }
+            // 已排程的目标时刻
+            Text { text: "已排程的目标时刻"; }
+            // 昼夜模式
+            Button { text: "昼夜模式"; clicked => { root.control-activated("昼夜模式"); } }
+            // 实时读
+            Text { text: "实时读"; }
+            // 日出 — / 日落 —
+            Text { text: "日出 — / 日落 —"; }
+            // / 日落
+            Text { text: "/ 日落"; }
+            // 距下一次切换还有多久
+            Text { text: "距下一次切换还有多久"; }
+            // === src/main/osmand/nav/ui/panel/FavoritesDialogs.java ===
+            Text { text: "=== src/main/osmand/nav/ui/panel/FavoritesDialogs.java ==="; font-size: 13px; }
+            // 王府井小吃街
+            Text { text: "王府井小吃街"; }
+            // 前门炸酱面
+            Text { text: "前门炸酱面"; }
+            // 天安门广场
+            Text { text: "天安门广场"; }
+            // 故宫博物院
+            Text { text: "故宫博物院"; }
+            // 西单充电站
+            Text { text: "西单充电站"; }
+            // 家
+            Text { text: "家"; }
+            // 落数据
+            Text { text: "落数据"; }
+            // 弹对话框
+            Text { text: "弹对话框"; }
+            // 请填写收藏名称
+            Button { text: "请填写收藏名称"; clicked => { root.control-activated("请填写收藏名称"); } }
+            // 附近 80 米内已有同名收藏，未重复添加
+            Button { text: "附近 80 米内已有同名收藏，未重复添加"; clicked => { root.control-activated("附近 80 米内已有同名收藏，未重复添加"); } }
+            // 新分组名称
+            Text { text: "新分组名称"; }
+            // 只删分组（
+            Text { text: "只删分组（"; }
+            // 个点移到默认组）
+            Text { text: "个点移到默认组）"; }
+            // 连
+            Text { text: "连"; }
+            // 个点一起删
+            Text { text: "个点一起删"; }
+            // 餐厅（2）
+            Text { text: "餐厅（2）"; }
+            // · 已隐藏
+            Text { text: "· 已隐藏"; }
+            // 选择颜色
+            Text { text: "选择颜色"; }
+            // 把「
+            Text { text: "把「"; }
+            // 」移到：
+            Text { text: "」移到："; }
+            // 移动分组
+            Button { text: "移动分组"; clicked => { root.control-activated("移动分组"); } }
+            // 导入收藏（GPX）
+            Button { text: "导入收藏（GPX）"; clicked => { root.control-activated("导入收藏（GPX）"); } }
+            // 收藏文件 (*.gpx, *.txt)
+            Button { text: "收藏文件 (*.gpx, *.txt)"; clicked => { root.control-activated("收藏文件 (*.gpx, *.txt)"); } }
+            // 这个文件里没有可用的收藏点
+            Button { text: "这个文件里没有可用的收藏点"; clicked => { root.control-activated("这个文件里没有可用的收藏点"); } }
+            // 导入收藏
+            Button { text: "导入收藏"; clicked => { root.control-activated("导入收藏"); } }
+            // 分组：
+            Text { text: "分组："; }
+            // 收藏夹还是空的
+            Button { text: "收藏夹还是空的"; clicked => { root.control-activated("收藏夹还是空的"); } }
+            // 导出收藏
+            Button { text: "导出收藏"; clicked => { root.control-activated("导出收藏"); } }
+            // 导出收藏为 GPX
+            Button { text: "导出收藏为 GPX"; clicked => { root.control-activated("导出收藏为 GPX"); } }
+            // 导出失败
+            Button { text: "导出失败"; clicked => { root.control-activated("导出失败"); } }
+            // 个收藏到
+            Button { text: "个收藏到"; clicked => { root.control-activated("个收藏到"); } }
+            // 分组「
+            Text { text: "分组「"; }
+            // 」是空的
+            Text { text: "」是空的"; }
+            // 导出分组
+            Button { text: "导出分组"; clicked => { root.control-activated("导出分组"); } }
+            // 导出分组「
+            Button { text: "导出分组「"; clicked => { root.control-activated("导出分组「"); } }
+            // === src/main/osmand/nav/ui/panel/MapPrefsDialogs.java ===
+            Text { text: "=== src/main/osmand/nav/ui/panel/MapPrefsDialogs.java ==="; font-size: 13px; }
+            // 没能新增：名称为空、与已有类别重名，或一个关键词都没填。
+            Text { text: "没能新增：名称为空、与已有类别重名，或一个关键词都没填。\n换个名称或关键词再试。"; }
+            // 瓦片缓存
+            Button { text: "瓦片缓存"; clicked => { root.control-activated("瓦片缓存"); } }
+            // ·  正在下载
+            Button { text: "·  正在下载"; clicked => { root.control-activated("·  正在下载"); } }
+            // 块
+            Text { text: "块"; }
+            // === src/main/osmand/nav/ui/panel/MenuKit.java ===
+            Text { text: "=== src/main/osmand/nav/ui/panel/MenuKit.java ==="; font-size: 13px; }
+            // 完整地名
+            Text { text: "完整地名"; }
+            // === src/main/osmand/nav/ui/panel/NavBottom.java ===
+            Text { text: "=== src/main/osmand/nav/ui/panel/NavBottom.java ==="; font-size: 13px; }
+            // 列宽 >= 96
+            Text { text: "列宽 >= 96"; }
+            // === src/main/osmand/nav/ui/panel/NavigationDialogs.java ===
+            Text { text: "=== src/main/osmand/nav/ui/panel/NavigationDialogs.java ==="; font-size: 13px; }
+            // 开始导航，全程
+            Button { text: "开始导航，全程"; clicked => { root.control-activated("开始导航，全程"); } }
+            // ，预计
+            Text { text: "，预计"; }
+            // 您已到达目的地附近，导航结束
+            Button { text: "您已到达目的地附近，导航结束"; clicked => { root.control-activated("您已到达目的地附近，导航结束"); } }
+            // 已到达途经点
+            Text { text: "已到达途经点"; }
+            // ，还有
+            Text { text: "，还有"; }
+            // 个途经点
+            Text { text: "个途经点"; }
+            // ，继续前往目的地
+            Text { text: "，继续前往目的地"; }
+            // 还没有途经点：在地图上右键 →「添加为途经点」
+            Button { text: "还没有途经点：在地图上右键 →「添加为途经点」"; clicked => { root.control-activated("还没有途经点：在地图上右键 →「添加为途经点」"); } }
+            // 个，按添加顺序经过
+            Button { text: "个，按添加顺序经过"; clicked => { root.control-activated("个，按添加顺序经过"); } }
+            // === src/main/osmand/nav/ui/panel/NavTop.java ===
+            Text { text: "=== src/main/osmand/nav/ui/panel/NavTop.java ==="; font-size: 13px; }
+            // 然后…
+            Button { text: "然后…"; clicked => { root.control-activated("然后…"); } }
+            // 干净
+            Text { text: "干净"; }
+            // 然后
+            Text { text: "然后"; }
+            // 后
+            Text { text: "后"; }
+            // 当前道路
+            Text { text: "当前道路"; }
+            // 已偏离路线，正在重新规划…
+            Button { text: "已偏离路线，正在重新规划…"; clicked => { root.control-activated("已偏离路线，正在重新规划…"); } }
+            // 隧道内
+            Text { text: "隧道内"; }
+            // === src/main/osmand/nav/ui/panel/RegionDialogs.java ===
+            Text { text: "=== src/main/osmand/nav/ui/panel/RegionDialogs.java ==="; font-size: 13px; }
+            // 世界→洲→国家→省/州
+            Text { text: "世界→洲→国家→省/州"; }
+            // 没有读到区域数据（regions.ocbf）
+            Button { text: "没有读到区域数据（regions.ocbf）"; clicked => { root.control-activated("没有读到区域数据（regions.ocbf）"); } }
+            // === src/main/osmand/nav/ui/panel/ResultsList.java ===
+            Text { text: "=== src/main/osmand/nav/ui/panel/ResultsList.java ==="; font-size: 13px; }
+            // 关闭列表
+            Button { text: "关闭列表"; clicked => { root.control-activated("关闭列表"); } }
+            // 已隐藏
+            Text { text: "已隐藏"; }
+            // 删除该条
+            Button { text: "删除该条"; clicked => { root.control-activated("删除该条"); } }
+            // 从收藏中删除
+            Button { text: "从收藏中删除"; clicked => { root.control-activated("从收藏中删除"); } }
+            // 删除该条记录
+            Button { text: "删除该条记录"; clicked => { root.control-activated("删除该条记录"); } }
+            // 展开
+            Button { text: "展开"; clicked => { root.control-activated("展开"); } }
+            // 折叠
+            Button { text: "折叠"; clicked => { root.control-activated("折叠"); } }
+            // 重命名分组…
+            Button { text: "重命名分组…"; clicked => { root.control-activated("重命名分组…"); } }
+            // 更改颜色…
+            Button { text: "更改颜色…"; clicked => { root.control-activated("更改颜色…"); } }
+            // 在地图上显示
+            CheckBox { text: "在地图上显示"; checked: false; toggled => { root.control-activated("在地图上显示"); } }
+            // 在地图上隐藏
+            Text { text: "在地图上隐藏"; }
+            // 导出该分组…
+            Button { text: "导出该分组…"; clicked => { root.control-activated("导出该分组…"); } }
+            // 删除分组（保留
+            Button { text: "删除分组（保留"; clicked => { root.control-activated("删除分组（保留"); } }
+            // 个点）
+            Text { text: "个点）"; }
+            // 删除分组及其中
+            Button { text: "删除分组及其中"; clicked => { root.control-activated("删除分组及其中"); } }
+            // 个点
+            Text { text: "个点"; }
+            // 连「
+            Text { text: "连「"; }
+            // 」里的
+            Text { text: "」里的"; }
+            // 个收藏一起删除？
+            Button { text: "个收藏一起删除？"; clicked => { root.control-activated("个收藏一起删除？"); } }
+            // 移动到分组…
+            Button { text: "移动到分组…"; clicked => { root.control-activated("移动到分组…"); } }
+            // 重命名…
+            Button { text: "重命名…"; clicked => { root.control-activated("重命名…"); } }
+            // 详细信息…
+            Button { text: "详细信息…"; clicked => { root.control-activated("详细信息…"); } }
+            // 类别：
+            Text { text: "类别："; }
+            // 备注：
+            Text { text: "备注："; }
+            // 距当前中心：
+            Text { text: "距当前中心："; }
+            // 保存位置：
+            Text { text: "保存位置："; }
+            // 收藏信息
+            Button { text: "收藏信息"; clicked => { root.control-activated("收藏信息"); } }
+            // 已在「
+            Text { text: "已在「"; }
+            // 」内，继续输入下一个词
+            Text { text: "」内，继续输入下一个词"; }
+            // 继续输入…
+            Button { text: "继续输入…"; clicked => { root.control-activated("继续输入…"); } }
+            // 暂无历史记录
+            Button { text: "暂无历史记录"; clicked => { root.control-activated("暂无历史记录"); } }
+            // 收藏夹还是空的（地图右键「加入收藏…」，或从主菜单「收藏」导入 GPX）
+            Button { text: "收藏夹还是空的（地图右键「加入收藏…」，或从主菜单「收藏」导入 GPX）"; clicked => { root.control-activated("收藏夹还是空的（地图右键「加入收藏…」，或从主菜单「收藏」导入 GPX）"); } }
+            // 没有找到匹配的地点
+            Text { text: "没有找到匹配的地点"; }
+            // 北京市 › ×
+            Text { text: "北京市 › ×"; }
+            // === src/main/osmand/nav/ui/panel/SettingsDialogs.java ===
+            Text { text: "=== src/main/osmand/nav/ui/panel/SettingsDialogs.java ==="; font-size: 13px; }
+            // 设置已应用：单位制=
+            Button { text: "设置已应用：单位制="; clicked => { root.control-activated("设置已应用：单位制="); } }
+            // 待应用项=
+            Button { text: "待应用项="; clicked => { root.control-activated("待应用项="); } }
+            // 单位制 ->
+            Text { text: "单位制 ->"; }
+            // === src/main/osmand/nav/ui/panel/StepsPanel.java ===
+            Text { text: "=== src/main/osmand/nav/ui/panel/StepsPanel.java ==="; font-size: 13px; }
+            // 重新规划
+            Text { text: "重新规划"; }
+            // 按当前起点/途经点/终点重算这条路线
+            Button { text: "按当前起点/途经点/终点重算这条路线"; clicked => { root.control-activated("按当前起点/途经点/终点重算这条路线"); } }
+            // 收起行程列表
+            Text { text: "收起行程列表"; }
+            // 行程 ·
+            Text { text: "行程 ·"; }
+            // 步
+            Text { text: "步"; }
+            // === src/main/osmand/nav/ui/panel/StyleDialog.java ===
+            Text { text: "=== src/main/osmand/nav/ui/panel/StyleDialog.java ==="; font-size: 13px; }
+            // 要显示什么
+            CheckBox { text: "要显示什么"; checked: false; toggled => { root.control-activated("要显示什么"); } }
+            // 内置简化配色（关闭样式引擎）
+            Button { text: "内置简化配色（关闭样式引擎）"; clicked => { root.control-activated("内置简化配色（关闭样式引擎）"); } }
+            // 找到就 break
+            Text { text: "找到就 break"; }
+            // 已切回内置简化配色
+            Text { text: "已切回内置简化配色"; }
+            // 已应用样式：
+            Button { text: "已应用样式："; clicked => { root.control-activated("已应用样式："); } }
+            // 附加）
+            Text { text: "附加）"; }
+            // === src/main/osmand/nav/ui/panel/TransitCard.java ===
+            Text { text: "=== src/main/osmand/nav/ui/panel/TransitCard.java ==="; font-size: 13px; }
+            // 步行 300 米 → 地铁 1 号线 5 站（… → …） → 步行 200 米
+            Text { text: "步行 300 米 → 地铁 1 号线 5 站（… → …） → 步行 200 米"; }
+            // 步行 X
+            Text { text: "步行 X"; }
+            // 站（
+            Text { text: "站（"; }
+            // → 步行
+            Text { text: "→ 步行"; }
+            // === src/main/osmand/nav/ui/RoundButton.java ===
+            Text { text: "=== src/main/osmand/nav/ui/RoundButton.java ==="; font-size: 13px; }
+            // 变了才刷新
+            Text { text: "变了才刷新"; }
+            // === src/main/osmand/nav/ui/RouteCard.java ===
+            Text { text: "=== src/main/osmand/nav/ui/RouteCard.java ==="; font-size: 13px; }
+            // 关闭行程卡
+            Button { text: "关闭行程卡"; clicked => { root.control-activated("关闭行程卡"); } }
+            // ·  预计
+            Text { text: "·  预计"; }
+            // 个转向点
+            Text { text: "个转向点"; }
+        }
+    }
+}
