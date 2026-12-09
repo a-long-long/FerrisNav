@@ -316,7 +316,7 @@ fn object_tags(obf: &ObfFile, obj: &MapObject) -> HashMap<String, String> {
 /// P1 #5：把官方 SVG POI 图标光栅化后 blit 到地图中心位置
 fn draw_poi_icons(img: &mut RgbaImage, objects: &[MapObject], obf: &ObfFile, proj: &Proj) {
     let icons = crate::map::svg_icons::icons();
-    let set = icons.lock().unwrap();
+    let set = icons.lock().unwrap_or_else(|e| e.into_inner());
     for obj in objects {
         // POI 对象：通常只有 1-2 个点（位置），不是面积也不是长线段
         if obj.points.len() != 1 { continue; }

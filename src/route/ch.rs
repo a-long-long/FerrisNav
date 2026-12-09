@@ -145,7 +145,6 @@ impl CompactGraph {
         dist.insert(src, 0.0);
         heap.push(State { d: 0.0, node: src });
 
-        let src_lv = self.levels[src as usize];
         while let Some(st) = heap.pop() {
             if st.d > *dist.get(&st.node).unwrap_or(&f64::INFINITY) { continue; }
             let u = st.node;
@@ -155,8 +154,8 @@ impl CompactGraph {
             for &(v, cost, _) in &self.edges[from..to] {
                 let v_lv = self.levels[v as usize];
                 // CH 向上规则：只走向 level 相等或更高的节点
-                if forward && v_lv < u_lv && v != src_lv { continue; }
-                // v 允许是 src 本身（环），跳过
+                if forward && v_lv < u_lv { continue; }
+                // v == src 已在 dist 里，重复入堆没意义
                 if v == src { continue; }
                 let tentative = st.d + cost;
                 if tentative < *dist.get(&v).unwrap_or(&f64::INFINITY) {

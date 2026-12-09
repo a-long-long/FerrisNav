@@ -1,8 +1,8 @@
 // WGS84 ↔ GCJ02 (火星坐标) ↔ BD09 (百度坐标) 转换
 
-const PI: f64 = 3.1415926535897932384626;
+const PI: f64 = std::f64::consts::PI;
 const A: f64 = 6378245.0;
-const EE: f64 = 0.00669342162296594323;
+const EE: f64 = 0.006693421622965943;
 
 fn out_of_china(lat: f64, lon: f64) -> bool {
     !(lon > 73.66 && lon < 135.05 && lat > 3.86 && lat < 53.55)

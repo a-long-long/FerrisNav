@@ -70,7 +70,7 @@ fn maneuver_index(r: &Route, along_dist: f64) -> usize {
     for (i, m) in r.maneuvers.iter().enumerate() {
         if m.dist_from_start > along_dist + 3.0 { return i; }
     }
-    r.maneuvers.len() - 1
+    r.maneuvers.len().saturating_sub(1)
 }
 
 /// ETA 测速：有实时速度就用，否则用全程均速兜底（再没有就 12 m/s）
@@ -95,6 +95,13 @@ fn fill_progress(st: &mut NavState, r: &Route, nb: &Near) {
 
 /// 写回②：当前/下一转向、距转向、限速、超速
 fn fill_maneuver(st: &mut NavState, r: &Route, seg_idx: usize, speed_mps: f64) {
+    if r.maneuvers.is_empty() {
+        st.dist_to_next = 0.0;
+        st.current_street.clear();
+        st.then_street.clear();
+        st.speed_limit = r.speed_at(seg_idx);
+        return;
+    }
     let idx = maneuver_index(r, st.along_dist);
     st.index = idx as i32;
     let m = &r.maneuvers[idx];

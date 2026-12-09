@@ -245,7 +245,8 @@ pub fn download_incremental(
 
     // 用与 download_item 同样的下载流程：.part 续传 → unzip/rename
     let part = dir.join(format!("{}.{}.part", plan.id, strategy));
-    let mut have = 0u64;
+    // 从已存在的 .part 文件恢复断点
+    let mut have = part.metadata().map(|m| m.len()).unwrap_or(0);
     let mut last_report = std::time::Instant::now();
 
     for attempt in 0..3 {

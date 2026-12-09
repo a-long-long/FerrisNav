@@ -40,20 +40,21 @@ pub fn is_piper_available() -> bool {
     piper_bin().exists() && model_paths().is_some()
 }
 
-/// 是否首次启动自动安装过（避免重复下载）
-static AUTO_INSTALL_TRIED: std::sync::Once = std::sync::Once::new();
-
-/// 首次启动时调用：若未安装则后台自动下载（一次性、幂等）
+/// 首次启动时调用：若未安装则后台自动下载。
+/// 失败后下次启动会重试（直到成功为止）。
 pub fn auto_install_if_missing() {
-    AUTO_INSTALL_TRIED.call_once(|| {
-        if is_piper_available() { return; }
-        std::thread::spawn(|| {
-            println!("[TTS] 首次启动，后台下载 Piper 语音包...");
-            match download_piper() {
-                Ok(()) => println!("[TTS] 语音包安装完成"),
-                Err(e) => eprintln!("[TTS] 语音包自动安装失败（可稍后手动重试）: {}", e),
-            }
-        });
+    static TRIED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    if TRIED.swap(true, std::sync::atomic::Ordering::SeqCst) { return; }
+    if is_piper_available() { return; }
+    std::thread::spawn(move || {
+        println!("[TTS] 首次启动，后台下载 Piper 语音包...");
+        if let Err(e) = download_piper() {
+            eprintln!("[TTS] 语音包自动安装失败（可稍后手动重试）: {}", e);
+            // 释放标志，下次启动重试
+            TRIED.store(false, std::sync::atomic::Ordering::SeqCst);
+        } else {
+            println!("[TTS] 语音包安装完成");
+        }
     });
 }
 
