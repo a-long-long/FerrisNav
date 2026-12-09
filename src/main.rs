@@ -819,6 +819,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             start_download(&w, &s, idx as usize);
         }
     });
+    let w_handle = window.as_weak();
+    let s = state.clone();
+    window.on_download_update_all(move || {
+        if let Some(w) = w_handle.upgrade() {
+            update_all_pending(&w, &s);
+        }
+    });
 
     // P1 #9：区域树浏览 — 加载 regions.ocbf 并显示层级
     let w_handle = window.as_weak();
@@ -1662,6 +1669,30 @@ fn start_download(w: &FerrisNavWindow, state: &SharedState, idx: usize) {
             w.set_hint(format!("开始下载 {}", name).into());
         }
         None => w.set_hint("下载项序号无效".into()),
+    }
+}
+
+/// P2 资源增量更新：把当前所有 Updating 记录转成 IncrementalPlan 并投递到下载后台
+fn update_all_pending(w: &FerrisNavWindow, state: &SharedState) {
+    let mut queued = 0usize;
+    {
+        let mut st = state.borrow_mut();
+        let plans = st.resources.plan_incremental_updates();
+        for plan in plans {
+            // 标为 Downloading（start_update 要求源状态是 Updating，正好）
+            if st.resources.start_update(&plan.id).is_ok() {
+                st.download.download_update(plan);
+                queued += 1;
+            }
+        }
+        if queued > 0 {
+            st.download_status = format!("已入队 {} 项增量更新", queued);
+        }
+    }
+    if queued > 0 {
+        w.set_hint(format!("已提交 {} 项增量更新（diff→full 自动回退）", queued).into());
+    } else {
+        w.set_hint("没有待更新资源".into());
     }
 }
 

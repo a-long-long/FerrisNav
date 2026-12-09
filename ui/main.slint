@@ -136,6 +136,7 @@ export component FerrisNavWindow inherits Window {
     callback gtfs-load();
     callback download-refresh();
     callback download-start(int);
+    callback download-update-all();
     callback route-switch-alt();
     callback route-add-avoid();
     callback region-browse();
@@ -995,6 +996,16 @@ export component FerrisNavWindow inherits Window {
                             vertical-alignment: center; horizontal-alignment: center;
                         }
                         TouchArea { clicked => { root.region-back(); } }
+                    }
+                    // P2 增量更新：一键更新所有待更新项
+                    Rectangle {
+                        x: 310px; y: 0; width: 110px; height: 34px;
+                        background: #2a8; border-radius: 8px;
+                        Text {
+                            text: "增量更新"; color: white; font-size: 11px;
+                            vertical-alignment: center; horizontal-alignment: center;
+                        }
+                        TouchArea { clicked => { root.download-update-all(); } }
                     }
                     VerticalLayout {
                         y: 42px; width: 100%; spacing: 3px;

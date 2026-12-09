@@ -12,6 +12,8 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread;
 use std::time::Duration;
 
+use crate::data::resources::IncrementalPlan;
+
 pub const INDEX_URL: &str = "https://download.osmand.net/get_indexes.php";
 pub const FILE_URL: &str = "https://download.osmand.net/download?standard=yes&file=";
 
@@ -98,8 +100,13 @@ pub enum DownloadEvent {
     Failed { name: String, error: String },
 }
 
+enum WorkerJob {
+    Item(DownloadItem),
+    Incremental(IncrementalPlan),
+}
+
 pub struct DownloadManager {
-    tx: Sender<DownloadItem>,
+    tx: Sender<WorkerJob>,
     rx: Receiver<DownloadEvent>,
     dir: PathBuf,
 }
@@ -113,21 +120,34 @@ impl DownloadManager {
     }
 
     pub fn new(map_dir: PathBuf) -> Self {
-        let (tx_req, rx_req) = mpsc::channel::<DownloadItem>();
+        let (tx_req, rx_req) = mpsc::channel::<WorkerJob>();
         let (tx_ev, rx_ev) = mpsc::channel::<DownloadEvent>();
         let worker_dir = map_dir.clone();
         thread::spawn(move || {
-            for item in rx_req {
-                match download_item(&item, &worker_dir, &tx_ev) {
-                    Ok(p) => { let _ = tx_ev.send(DownloadEvent::Done { name: item.name.clone(), path: p }); }
-                    Err(e) => { let _ = tx_ev.send(DownloadEvent::Failed { name: item.name.clone(), error: e }); }
+            for job in rx_req {
+                match job {
+                    WorkerJob::Item(item) => {
+                        match download_item(&item, &worker_dir, &tx_ev) {
+                            Ok(p) => { let _ = tx_ev.send(DownloadEvent::Done { name: item.name.clone(), path: p }); }
+                            Err(e) => { let _ = tx_ev.send(DownloadEvent::Failed { name: item.name.clone(), error: e }); }
+                        }
+                    }
+                    WorkerJob::Incremental(plan) => {
+                        match download_incremental(&plan, &worker_dir, &tx_ev) {
+                            Ok((_url, p)) => { let _ = tx_ev.send(DownloadEvent::Done { name: plan.id.clone(), path: p }); }
+                            Err(e) => { let _ = tx_ev.send(DownloadEvent::Failed { name: plan.id.clone(), error: e }); }
+                        }
+                    }
                 }
             }
         });
         Self { tx: tx_req, rx: rx_ev, dir: map_dir }
     }
 
-    pub fn download(&self, item: DownloadItem) { let _ = self.tx.send(item); }
+    pub fn download(&self, item: DownloadItem) { let _ = self.tx.send(WorkerJob::Item(item)); }
+
+    /// P2 增量更新：把一个 IncrementalPlan 投递到后台 worker
+    pub fn download_update(&self, plan: IncrementalPlan) { let _ = self.tx.send(WorkerJob::Incremental(plan)); }
     pub fn poll(&self) -> Option<DownloadEvent> { self.rx.try_recv().ok() }
     pub fn dir(&self) -> &Path { &self.dir }
 }
@@ -195,8 +215,6 @@ fn download_item(item: &DownloadItem, dir: &Path, ev: &Sender<DownloadEvent>) ->
 }
 
 // ---- P2 资源增量更新 ----
-
-use crate::data::resources::IncrementalPlan;
 
 /// HEAD 探测 diff_url 是否可用（200/206 视为可用）
 pub fn head_available(url: &str) -> bool {
