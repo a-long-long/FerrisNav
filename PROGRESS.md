@@ -408,3 +408,64 @@ image::RgbaImage → PNG 文件
 | `FERRISNAV_OBF=F:/net.osmand.plus/files/Macao_asia.obf RUSTC_WRAPPER= python tools/check.py` | PASS；163 库测试 + OBF 帧回归 |
 | GUI 冒烟 | 进程存活 13s，490 MB 世界底图登记未卡住 |
 | 工作区 | 本轮改动未提交 |
+
+## 2026-12-09：Slint 双形态界面复刻（nav-desktop + OsmAnd Android）
+
+> 背景：本轮先按要求移除全部 Slint UI（`ui/main.slint` / `build.rs` 一并删除，`src/main.rs` 收敛为 CLI-only），
+> 随后改用 Slint 并逐控件抄写 `E:\Osmand` 的界面布局，桌面端与手机端各做一份，最后由用户二选一。
+> 本节记录的是「从零加回 Slint」之后的最终形态。
+
+### 1. 架构调整：CLI 与 UI 彻底分离
+
+- `src/main.rs` 保持 CLI-only：只保留 `probe-obf` / `probe-frame` / `probe-route` / `test-astar` /
+  `probe-poi` / `probe-tts` / `probe-nav` / `probe-data` / `probe-tiles` / `probe-track` /
+  `probe-address` / `probe-transport` / `speak` 等诊断子命令。
+- 新增两个独立二进制：`ferrisnav-ui-desktop`（`src/bin/ui_desktop.rs`）与
+  `ferrisnav-ui-mobile`（`src/bin/ui_mobile.rs`），共用 `src/bin/ui_shared/mod.rs` 的动作分发。
+- `ui/all.slint` 聚合导出两个组件；`build.rs` 只做一次 `slint_build::compile("ui/all.slint")`。
+  原因：`slint-build` 多次 `compile()` 会覆盖 `SLINT_INCLUDE_GENERATED`，导致
+  `include_modules!()` 只看到最后一个 UI（首次实现时 `DesktopApp` 找不到即由此而来）。
+- 旧单窗口 UI `ui/main.slint`（1344 行）删除。
+
+### 2. 桌面端：nav-desktop 逐控件抽取（`ui/desktop.slint`）
+
+- 来源：`E:/Osmand/nav-desktop/src/main/**/*.java`；扫描全部中文字符串字面量并去重，共 2145 项。
+- 类型判定：动作类文案 → `Button`（464 个），开关类 → `CheckBox`（52 个），其余 → `Text`；
+  顶部保留「我的位置」入口、离屏地图帧 `Image` 与搜索框 `LineEdit`。
+- 输出按 Java 源文件分组，保留来源可追溯性（主菜单 13 段、14 个浮层、20+ 对话框的文案均在内）。
+- 已知差距：这是「控件目录 + 文案」级移植，尚未还原 `FxShell` 的 14 岛像素布局与每个 Java 回调。
+
+### 3. 手机端：OsmAnd Android 逐控件抽取（`ui/mobile.slint`）
+
+- 来源：`E:/Osmand/OsmAnd/OsmAnd/res`：1070 个 `layout*/*.xml` + 15 个 `menu*/*.xml`；
+  官方实测 9318 个元素、5695 个 id、904 个不同 `@string` 名。
+- 提取器 `tools/gen_ui_from_osmand.py`：`<include>` 递归展开（栈防环 + 深度上限 6），
+  `@string/xxx` 解析为简体中文（`values-zh-rCN` 优先，缺失回退 `values` 英文），
+  `tools:text` 仅作设计期兜底；`visibility="gone"` 的控件保留为注释不占位。
+- 生成结果 39758 行：437 `Button` / 30 `LineEdit` / 6 `CheckBox` / 1 `ComboBox` / 3 `Slider`，
+  控件层级按 XML 父子关系还原；15 个菜单的 30 个 item 单列一段。
+- 可重复生成：`python tools/gen_ui_from_osmand.py`（只读 `E:\Osmand`，不写源目录）。
+
+### 4. 控件接线：统一回调 → 核心库
+
+- 所有 `Button` / `CheckBox` 触发 `control-activated(string)`，`src/bin/ui_shared/mod.rs` 按文案分派：
+  收藏 → `Favorites::load()`；历史 → `SearchHistory::load()`；图层 → `LayerSet::from_settings().ui_lines()`；
+  昼夜 → 写 `Settings.daynight` 并落盘；搜索 → `SearchHistory::record()`；
+  路线 / 语音 / 下载 → 指向 `RoadGraph::plan`、`VoiceRouter`、`ResourceManager` 的入口提示。
+- 两个 UI 启动时用 `core/offscreen_map::render_to_rgba()` 渲染一张 240×400 离屏地图帧显示。
+
+### 5. 已知差距（下一轮）
+
+- 桌面端未做像素级布局还原；手机端未接 Java 运行时动态文案（`setText`）、`styles.xml` 与 drawable 图标。
+- 业务闭环未完成：路线规划缺起终点输入，下载页未接 `ResourceManager` 轮询。
+- 两份 UI 并存，等用户二选一后再把保留的那份推进到逐屏行为对齐。
+
+#### 验证
+
+| 项目 | 结果 |
+|---|---|
+| `RUSTC_WRAPPER= cargo check --bins --message-format short` | 0 error / 0 warning（Slint 生成量大，编译约 9 分钟） |
+| `FERRISNAV_OBF=F:/net.osmand.plus/files/Macao_asia.obf RUSTC_WRAPPER= python tools/check.py` | PASS；233 库测试 + OBF 帧回归（visible=22829 / obf_pixels=378670，较上轮 378669 差 1 像素，因依赖锁刷新） |
+| `RUSTC_WRAPPER= cargo test --bin ferrisnav` | 11 passed / 0 failed |
+| `git diff --check` | 干净（仅 LF→CRLF 提示） |
+| 提交 | `3cca2e3` feat(ui): 用 Slint 复刻 nav-desktop 与 OsmAnd Android 两套界面（已推送 origin/main） |

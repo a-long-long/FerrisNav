@@ -7,8 +7,12 @@ Rust 离线车载导航：**直接读取 OsmAnd OBF 地图** + NMEA GPS + 路由
 
 ```
 src/
-  lib.rs            # 核心库（跨平台共用）：coords/core/gps/map/model/route/ui/voice
-  main.rs           # 桌面入口（额外提供 probe-obf 诊断子命令）
+  lib.rs            # 核心库（跨平台共用）：coords/core/data/gps/map/model/mobile/route/voice
+  main.rs           # CLI 入口（诊断子命令：probe-* / test-astar / speak）
+  bin/
+    ui_desktop.rs   # Slint 桌面 UI 入口（nav-desktop 复刻）
+    ui_mobile.rs    # Slint 手机 UI 入口（OsmAnd Android 复刻）
+    ui_shared/      # 两个 UI 共用的控件动作分发 → 核心库
   core/             # 对齐 nav-desktop core/：设置、单位、样式令牌
   model/            # 对齐 nav-desktop model/：ChromeLayout、Proj、Route
   map/
@@ -90,6 +94,7 @@ res/routing/        # OsmAnd routing.xml（32 项路线参数参考）
 | 跨分块公交线 | ✅ `map/obf_transport.rs`：解析 `incompleteRoutes` 的 routeRef / missingStops / 字符串表编号，提供 `search_incomplete`；天津单文件地图实测 0 条（符合预期），单元测试覆盖解析 |
 | 移动端入口 | ✅ `src/mobile.rs` C ABI（`mobile/mobile.h`）：`fnav_init/load_obf/plan/tick/state_json/poll_voice/free`，无 GUI、无平台 TTS，播报走文本队列交宿主；`Cargo.toml` 产出 rlib/cdylib/staticlib，`mobile/android-jni.c` 为 Android JNI 桥接示例；本机 `cargo build` 三类库产物均已生成，6 个 FFI 测试通过；目标平台真机未编译（本机无 NDK/iOS SDK） |
 | Slint 桌面补齐 | ✅ `core/offscreen_map.rs` 合成当前视野 5×5 缓存瓦片（父瓦片兜底、后台下载完成自动重绘），不再只有网格/GPS/路线；`ui/main.slint` 地图设置页暴露 `<apply_if>` 条件样式开关、GTFS 启用与 zip/目录数据源载入，`plan_route()` 在公交配置文件下调用 `plan_with_gtfs()` 按真实日历与下一班时间估算候车；启动时自动探测 GPS，无有效 fix 6 秒后回退模拟源；153 个库测试 + 2 个入口测试全绿 |
+| Slint 双形态复刻 | ✅ 2026-12-09 起：`ui/desktop.slint`（nav-desktop 2145 项控件与文案）+ `ui/mobile.slint`（OsmAnd Android 1070 layout + 15 menu，`@string` 已解析简体中文），两个独立二进制 `ferrisnav-ui-desktop` / `ferrisnav-ui-mobile`；`tools/gen_ui_from_osmand.py` 可重复生成；旧 `ui/main.slint` 已删除 |
 
 ## 运行
 
@@ -97,6 +102,12 @@ res/routing/        # OsmAnd routing.xml（32 项路线参数参考）
 # 启动（可选自动加载 OBF）
 $env:FERRISNAV_OBF = "E:/Osmand/map_data/China_beijing_asia_2.obf"
 cargo run
+
+# 启动 Slint 桌面 UI（nav-desktop 复刻）
+cargo run --bin ferrisnav-ui-desktop
+
+# 启动 Slint 手机 UI（OsmAnd Android 复刻）
+cargo run --bin ferrisnav-ui-mobile
 
 # 诊断 OBF 解析（打印索引/规则/几何）
 cargo run -- probe-obf "E:/Osmand/nav-desktop/build/selfcheck-obf/legend.obf"
@@ -157,7 +168,7 @@ cargo run -- probe-transport "E:/Osmand/nav-desktop/build/navdesktop-win/map_dat
 - **不依赖 Java 引擎**：OBF 解析用纯 Rust 重写（GPL 引擎 jar 只作格式参考）
 - **核心库跨平台**：业务逻辑在 lib.rs，桌面/手机入口各自薄封装
 - **蓝牙 SPP**：Linux-only（`bluer` 目标依赖隔离），Windows 走串口/system 定位
-- **UI 框架 Slint 1.19**：桌面入口已迁移到 `ui/main.slint`；核心库与地图渲染层保持框架无关
+- **UI 框架 Slint 1.19**：UI 独立成两个二进制（`ui/desktop.slint` 抄 nav-desktop、`ui/mobile.slint` 抄 OsmAnd Android），`src/main.rs` 保持 CLI-only；核心库与地图渲染层保持框架无关
 
 ## 已知问题 / 下一步
 
@@ -199,6 +210,7 @@ cargo run -- probe-transport "E:/Osmand/nav-desktop/build/navdesktop-win/map_dat
     - 交互按手机版重建：左侧抽屉（`animate x` 200ms 滑入 + 配置文件切换）、Bottom Sheet 三态（56/360/736px，`animate height/y` 220ms）、Dashboard 8 卡网格、四角 HUD；
     - 测试 141 → 152，0 告警；`.github/workflows/ci.yml` 跨平台 CI 已接入；
 14. **Slint 版业务与体验回填**：抽屉/Bottom Sheet/Dashboard 的导航、收藏、轨迹、设置已接回真实业务——Bottom Sheet 五页签可点选/删除收藏、载入 GPX 轨迹、二级设置写回 `settings.properties`；导航从地图中心用本地 OBF 路网 A* 规划到选中收藏并把折线喂给离屏渲染；长按地图中心弹六向 QuickActions 轮盘。实时定位已接入：设置页第五类可选自动探测/模拟/TCP/GPX 回放，200ms 定时器非阻塞消费 NMEA，地图红点、HUD 状态与跟随开关使用真实坐标（无定位时回退视野中心）。本地搜索复用 OBF POI/地址/公交索引缓存，关键词少于 8 条结果时异步用 Photon 补齐，行点击定位、「规划」按钮直接把结果作为 A* 目的地，起点优先取有效定位。设置页新增「图层」（内置瓦片源切换、自定义 XYZ、缓存清理）与「下载」（OsmAnd 索引 + 断点续传/解压），均走后台线程非阻塞轮询。瓦片图层合成、`<apply_if>` / GTFS 开关、OBF 矢量接线均已接入 Slint 地图帧；153 个库测试 + 4 个 bin 测试 + CI 门禁。
+15. **Slint 双形态界面复刻（2026-12-09）**：先按要求移除全部 UI（`ui/main.slint` + `build.rs` 删除，`src/main.rs` 收敛为 CLI-only 诊断入口），随后改为重新引入 Slint 并逐控件抄写 `E:\Osmand` 的界面：桌面端按 `nav-desktop` 的 Java 源文件抽取全部可见控件与文案（2145 项，覆盖主菜单 13 段 / 14 个浮层 / 20+ 对话框），手机端解析 OsmAnd Android 的 1070 个 layout + 15 个 menu（`<include>` 递归展开、`@string` 解析为简体中文），生成 `ui/desktop.slint` 与 `ui/mobile.slint` 两份独立 UI（`ferrisnav-ui-desktop` / `ferrisnav-ui-mobile`）；所有控件统一经 `control-activated` 回调分派到收藏 / 历史 / 图层 / 昼夜 / 搜索等核心库能力，启动时用 `render_to_rgba` 渲染离屏地图帧；生成器 `tools/gen_ui_from_osmand.py` 可重复执行。逐屏像素布局与 Java 运行时动态文案尚未移植，两份 UI 待二选一。
 
 ## 构建
 

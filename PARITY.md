@@ -105,12 +105,12 @@
 
 | 功能 | OsmAnd 基线 | FerrisNav 当前 | 目标状态 | 验收标准 | 优先级 |
 |---|---|---|---|---|---|
-| 手机形态主界面 | `MapActivity.java`、`OsmandMapTileView.java` | `ui/main.slint` 抽屉/Bottom Sheet/HUD/Dashboard 骨架 | 部分 | PC/Android 均达到 OsmAnd 手机端主要交互 | P1 |
-| 地图交互层 | `plus/views/layers/`（40+ 图层） | 无完整图层系统 | 缺失 | 图层顺序/开关/点击行为一致 | P2 |
-| 右键/长按菜单与要素卡 | `ContextMenuLayer.java` | QuickActions 有六向轮盘，无要素卡 | 缺失 | PC 右键/Android 长按显示要素信息 | P2 |
-| 设置体系 | `plus/settings/*` | Slint 7 类设置页 | 部分 | 官方设置项与默认值对齐 | P2 |
-| 117 语言翻译 | `res/values-*` | 缺失 | 缺失 | 官方语言资源可加载 | P2 |
-| PC 桌面体验 | nav-desktop 为参照 | Slint 桌面窗口可用 | 部分 | PC 具备与 Android 同等功能与快捷键 | P2 |
+| 手机形态主界面 | `MapActivity.java`、`OsmandMapTileView.java` | `ui/mobile.slint`：已解析 OsmAnd Android 1070 个 layout + 15 个 menu 的控件与简体中文文案（控件目录级，逐屏布局与业务回调未接） | 部分 | PC/Android 均达到 OsmAnd 手机端主要交互 | P1 |
+| 地图交互层 | `plus/views/layers/`（40+ 图层） | 无完整图层系统；新 UI 只提供图层开关入口回显 | 缺失 | 图层顺序/开关/点击行为一致 | P2 |
+| 右键/长按菜单与要素卡 | `ContextMenuLayer.java` | QuickActions 有六向轮盘，无要素卡；新 UI 尚未接入 | 缺失 | PC 右键/Android 长按显示要素信息 | P2 |
+| 设置体系 | `plus/settings/*` | 新 UI 只有设置项文案目录，默认值与逐项行为未对齐 | 部分 | 官方设置项与默认值对齐 | P2 |
+| 117 语言翻译 | `res/values-*` | 缺失；`ui/mobile.slint` 仅解析 zh-CN / 英文两套 `@string` | 缺失 | 官方语言资源可加载 | P2 |
+| PC 桌面体验 | nav-desktop 为参照 | `ui/desktop.slint`：已按 nav-desktop 抽取全部可见控件文案（2145 项），像素级布局与快捷键未还原 | 部分 | PC 具备与 Android 同等功能与快捷键 | P2 |
 
 ## 8. 插件与外部 API
 
@@ -127,9 +127,9 @@
 
 | 功能 | OsmAnd 基线 | FerrisNav 当前 | 目标状态 | 验收标准 | 优先级 |
 |---|---|---|---|---|---|
-| PC 构建 | Gradle / native | `cargo build` + Slint | 部分 | Windows/Linux/macOS 安装包可发布 | P1 |
+| PC 构建 | Gradle / native | `cargo build` + Slint；三个二进制：`ferrisnav`(CLI) / `ferrisnav-ui-desktop` / `ferrisnav-ui-mobile` | 部分 | Windows/Linux/macOS 安装包可发布 | P1 |
 | Android 构建 | AGP + flavors + ABI | `src/mobile.rs` 仅 C ABI/JNI 示例 | 缺失 | APK 可安装、登录首启、定位/下载可用 | P0 |
-| 单元测试 | `OsmAnd-java/src/test`、`OsmAnd/test` | 153 lib + 2 bin 测试 | 部分 | 官方样本测试集纳入 CI | P1 |
+| 单元测试 | `OsmAnd-java/src/test`、`OsmAnd/test` | 233 lib + 11 bin 测试 | 部分 | 官方样本测试集纳入 CI | P1 |
 | 渲染回归 | `OsmAnd-rendering-tests` | 缺失 | 缺失 | 官方地图 + 官方样式截图对照 | P1 |
 | 资源许可/署名 | OsmAnd 资源许可体系 | `res/ATTRIBUTION.md` 覆盖 OSM ODbL、OsmAnd GPLv3、图标/字体许可，Slint 设置页第 8 页显示 | 部分 | 随包与下载资源均有署名/许可页面；下载扩展资源的逐项许可页待做 | P1 |
 
