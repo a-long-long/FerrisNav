@@ -79,6 +79,7 @@ export component FerrisNavWindow inherits Window {
     in-out property <string> capability-text: "";
     in-out property <string> gtfs-path: "";
     in-out property <string> gtfs-text: "";
+    in-out property <string> tts-status: "";
 
     // ---- UI 状态 ----
     in-out property <bool> drawer-open: false;
@@ -137,6 +138,7 @@ export component FerrisNavWindow inherits Window {
     callback download-refresh();
     callback download-start(int);
     callback download-update-all();
+    callback tts-install();
     callback route-switch-alt();
     callback route-add-avoid();
     callback region-browse();
@@ -713,7 +715,7 @@ export component FerrisNavWindow inherits Window {
                     }
                 }
                 if root.settings-page == 4 : Rectangle {
-                    y: 78px; x: 12px; width: root.width - 24px; height: 280px;
+                    y: 78px; x: 12px; width: root.width - 24px; height: 340px;
                     Text {
                         y: 0; text: "语音播报"; color: #9aa3af; font-size: 12px;
                     }
@@ -734,6 +736,25 @@ export component FerrisNavWindow inherits Window {
                                 vertical-alignment: center; horizontal-alignment: left; x: 12px;
                             }
                             TouchArea { clicked => { root.quick-action("speak"); } }
+                        }
+                        // P2 官方语音包内置：状态 + 手动安装
+                        Rectangle {
+                            height: 60px; background: root.row-fill; border-radius: 8px;
+                            Text {
+                                text: "Piper 语音包：" + root.tts-status;
+                                color: root.text-fill; font-size: 11px;
+                                vertical-alignment: center; horizontal-alignment: left; x: 12px;
+                                wrap: TextWrap.word-wrap;
+                            }
+                            Rectangle {
+                                x: parent.width - 110px; y: 14px; width: 100px; height: 32px;
+                                background: #2a8; border-radius: 6px;
+                                Text {
+                                    text: "下载安装"; color: white; font-size: 11px;
+                                    vertical-alignment: center; horizontal-alignment: center;
+                                }
+                                TouchArea { clicked => { root.tts-install(); } }
+                            }
                         }
                     }
                 }

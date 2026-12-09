@@ -78,6 +78,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         return Ok(());
     }
 
+    // P2 官方语音包内置：首次启动时若无 piper 自动后台下载
+    ferrisnav::voice::tts::auto_install_if_missing();
+
     // ---- Slint 主窗口 ----
     let window = FerrisNavWindow::new()?;
 
@@ -826,6 +829,32 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             update_all_pending(&w, &s);
         }
     });
+    let w_handle = window.as_weak();
+    window.on_tts_install(move || {
+        if let Some(w) = w_handle.upgrade() {
+            w.set_tts_status("下载中…".into());
+            w.set_hint("正在后台下载 Piper 语音包 (~100MB)…".into());
+            let w2 = w.as_weak();
+            std::thread::spawn(move || {
+                let result = ferrisnav::voice::tts::install_now();
+                // Slint 要求 UI 操作必须在主线程：用 invoke_from_event_loop
+                let _ = slint::invoke_from_event_loop(move || {
+                    if let Some(w) = w2.upgrade() {
+                        match result {
+                            Ok(()) => {
+                                w.set_tts_status("已安装 · zh_CN-huayan-medium".into());
+                                w.set_hint("Piper 语音包安装完成".into());
+                            }
+                            Err(e) => {
+                                w.set_tts_status(format!("安装失败: {}", e).into());
+                                w.set_hint(format!("Piper 安装失败: {}", e).into());
+                            }
+                        }
+                    }
+                });
+            });
+        }
+    });
 
     // P1 #9：区域树浏览 — 加载 regions.ocbf 并显示层级
     let w_handle = window.as_weak();
@@ -1463,6 +1492,7 @@ fn refresh_business_text(w: &FerrisNavWindow, state: &SharedState) {
         s.style_status).into());
     w.set_gtfs_path(s.settings.get(ferrisnav::core::settings::K_GTFS_PATH, "").into());
     w.set_gtfs_text(s.gtfs_status.clone().into());
+    w.set_tts_status(ferrisnav::voice::tts::status_line().into());
 }
 
 fn select_tile_source(w: &FerrisNavWindow, state: &SharedState, idx: usize) {

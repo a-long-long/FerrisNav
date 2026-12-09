@@ -40,6 +40,35 @@ pub fn is_piper_available() -> bool {
     piper_bin().exists() && model_paths().is_some()
 }
 
+/// 是否首次启动自动安装过（避免重复下载）
+static AUTO_INSTALL_TRIED: std::sync::Once = std::sync::Once::new();
+
+/// 首次启动时调用：若未安装则后台自动下载（一次性、幂等）
+pub fn auto_install_if_missing() {
+    AUTO_INSTALL_TRIED.call_once(|| {
+        if is_piper_available() { return; }
+        std::thread::spawn(|| {
+            println!("[TTS] 首次启动，后台下载 Piper 语音包...");
+            match download_piper() {
+                Ok(()) => println!("[TTS] 语音包安装完成"),
+                Err(e) => eprintln!("[TTS] 语音包自动安装失败（可稍后手动重试）: {}", e),
+            }
+        });
+    });
+}
+
+/// 用户主动触发安装（带即时反馈）
+pub fn install_now() -> Result<(), String> {
+    download_piper()
+}
+
+/// 状态文本（供 UI 显示）
+pub fn status_line() -> &'static str {
+    if is_piper_available() { "已安装 · zh_CN-huayan-medium" }
+    else if piper_bin().exists() || model_paths().is_some() { "部分安装 · 需补全" }
+    else { "未安装" }
+}
+
 /// 语音播放器
 pub struct VoicePlayer {
     tx: Sender<String>,
