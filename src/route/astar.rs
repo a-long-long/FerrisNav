@@ -14,14 +14,27 @@ const MAX_SPEED: f32 = 40.0; //  heuristics 用的保守上限（m/s）
 pub struct Node { pub x: i32, pub y: i32 }
 
 #[derive(Clone, Debug)]
-struct Edge {
-    to: Node,
-    dist: f64,      // 米
-    speed: f32,     // m/s
-    #[allow(dead_code)] // 避让逻辑通过坐标判断，road_id 保留供后续路段级避让
+pub struct Edge {
+    pub(crate) to: Node,
+    pub(crate) dist: f64,      // 米
+    pub(crate) speed: f32,     // m/s
+    #[allow(dead_code)]
     road_id: i64,
+    #[allow(dead_code)]
     name: String,
+    #[allow(dead_code)]
     highway: String,
+}
+
+impl Edge {
+    /// P2 CH 访问器
+    pub fn to(&self) -> Node { self.to }
+    pub fn speed(&self) -> f32 { self.speed }
+    pub fn dist_m(&self) -> f64 { self.dist }
+    /// 时间代价（秒）：距离 / 速度
+    pub fn cost(&self) -> f64 {
+        if self.speed < 0.1 { self.dist / 0.1 } else { self.dist / self.speed as f64 }
+    }
 }
 
 /// 路网图：坐标点 → 出边 + 31 位均匀网格空间索引
@@ -75,6 +88,14 @@ impl RoadGraph {
 
     pub fn node_count(&self) -> usize { self.adj.len() }
     pub fn grid_cell_count(&self) -> usize { self.grid.len() }
+
+    /// P2 CH：导出所有节点（供压缩图使用）
+    pub fn all_nodes(&self) -> Vec<Node> { self.adj.keys().copied().collect() }
+
+    /// P2 CH：导出某节点的出边
+    pub fn adj_edges(&self, node: &Node) -> Option<&[Edge]> {
+        self.adj.get(node).map(|v| v.as_slice())
+    }
 
     /// 找离 (lat,lon) 最近的路网节点
     pub fn nearest_node(&self, lat: f64, lon: f64) -> Option<Node> {
@@ -245,8 +266,14 @@ impl RoadGraph {
     }
 
     /// 把 A* 节点列表组装成 Route 模型
-    fn build_route(&self, nodes: Vec<Node>, dist: f64, time: f64, profile: PlanProfile) -> Option<Route> {
-        if nodes.len() < 2 { return None; }
+    pub fn rebuild_route(&self, nodes: Vec<Node>, dist: f64, time: f64, profile: PlanProfile) -> Route {
+        if nodes.len() < 2 {
+            let mut r = Route::new(2, dist, time);
+            r.points = nodes.iter().map(|&n| (y31_to_lat(n.y as f64), x31_to_lon(n.x as f64))).collect();
+            r.cum = vec![0.0; 2];
+            r.speeds = vec![0.0; 2];
+            return r;
+        }
         let mut route = Route::new(nodes.len(), dist, time);
         route.points = nodes.iter().map(|&n| (y31_to_lat(n.y as f64), x31_to_lon(n.x as f64))).collect();
         let mut cum = 0.0;
@@ -272,10 +299,22 @@ impl RoadGraph {
             route.cum[i] = cum;
         }
         route.source = match profile {
-            PlanProfile::Fastest => "本地路网 · 推荐",
-            PlanProfile::NoHighway => "本地路网 · 避开高速",
-            PlanProfile::Shortest => "本地路网 · 最短距离",
-        }.into();
+            PlanProfile::Fastest => "本地路网 · CH加速".into(),
+            PlanProfile::NoHighway => "本地路网 · CH避开高速".into(),
+            PlanProfile::Shortest => "本地路网 · CH最短".into(),
+        };
+        route
+    }
+
+    /// 把 A* 节点列表组装成 Route 模型（旧内部实现，source 标记为 A*）
+    fn build_route(&self, nodes: Vec<Node>, dist: f64, time: f64, profile: PlanProfile) -> Option<Route> {
+        if nodes.len() < 2 { return None; }
+        let mut route = self.rebuild_route(nodes, dist, time, profile);
+        route.source = match profile {
+            PlanProfile::Fastest => "本地路网 · 推荐".into(),
+            PlanProfile::NoHighway => "本地路网 · 避开高速".into(),
+            PlanProfile::Shortest => "本地路网 · 最短距离".into(),
+        };
         Some(route)
     }
 

@@ -2,6 +2,7 @@
 // 参考 skedaddle 的双向加权 A* + ALT 地标加速
 
 pub mod astar;
+pub mod ch;
 pub mod navigator;
 pub mod osrm;
 pub mod online_engine;
