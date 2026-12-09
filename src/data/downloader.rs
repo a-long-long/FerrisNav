@@ -194,6 +194,104 @@ fn download_item(item: &DownloadItem, dir: &Path, ev: &Sender<DownloadEvent>) ->
     Err("下载失败".into())
 }
 
+// ---- P2 资源增量更新 ----
+
+use crate::data::resources::IncrementalPlan;
+
+/// HEAD 探测 diff_url 是否可用（200/206 视为可用）
+pub fn head_available(url: &str) -> bool {
+    match ureq::head(url)
+        .set("User-Agent", "FerrisNav/0.1")
+        .timeout(std::time::Duration::from_secs(8))
+        .call()
+    {
+        Ok(resp) => resp.status() >= 200 && resp.status() < 300,
+        // ureq 把 4xx/5xx 当 Err 抛出，HEAD 404 表示 diff 不存在
+        Err(_) => false,
+    }
+}
+
+/// 下载增量更新：先试 diff_url，404/网络失败回退 full_url。
+/// 返回实际用的 URL（便于上层记录走了哪条路径）和下载到的本地路径。
+pub fn download_incremental(
+    plan: &IncrementalPlan,
+    dir: &Path,
+    ev: &Sender<DownloadEvent>,
+) -> Result<(String, PathBuf), String> {
+    fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+
+    // 选择 URL：HEAD 探测 diff_url，失败回退 full_url
+    let use_diff = head_available(&plan.diff_url);
+    let chosen_url = if use_diff { plan.diff_url.clone() } else { plan.full_url.clone() };
+    let strategy = if use_diff { "diff" } else { "full" };
+
+    // 用与 download_item 同样的下载流程：.part 续传 → unzip/rename
+    let part = dir.join(format!("{}.{}.part", plan.id, strategy));
+    let mut have = 0u64;
+    let mut last_report = std::time::Instant::now();
+
+    for attempt in 0..3 {
+        let req = ureq::get(&chosen_url);
+        let req = if have > 0 { req.set("Range", &format!("bytes={}-", have)) } else { req };
+        match req
+            .set("User-Agent", "FerrisNav/0.1")
+            .timeout(std::time::Duration::from_secs(30))
+            .call()
+        {
+            Ok(resp) => {
+                let resume = resp.status() == 206 && have > 0;
+                if !resume { have = 0; }
+                let mut file = OpenOptions::new()
+                    .create(true).write(true)
+                    .truncate(!resume).append(resume)
+                    .open(&part).map_err(|e| format!("打开 .part 失败: {}", e))?;
+                let total = resp.header("Content-Length")
+                    .and_then(|v| v.parse().ok()).unwrap_or(0);
+                let mut reader = resp.into_reader();
+                let mut buf = [0u8; 64 * 1024];
+                loop {
+                    let n = reader.read(&mut buf).map_err(|e| format!("下载读取失败: {}", e))?;
+                    if n == 0 { break; }
+                    file.write_all(&buf[..n]).map_err(|e| format!("写文件失败: {}", e))?;
+                    have += n as u64;
+                    if last_report.elapsed() >= Duration::from_millis(200) {
+                        let _ = ev.send(DownloadEvent::Progress {
+                            name: format!("{} ({})", plan.id, strategy),
+                            done: have, total,
+                        });
+                        last_report = std::time::Instant::now();
+                    }
+                }
+                file.flush().ok();
+                drop(file);
+
+                // 假设 diff 包内容与 full 包一致（都是 .obf.zip，包含完整新 .obf）
+                // 直接 unzip 到 dir，等同于安装新文件
+                if chosen_url.ends_with(".zip") || part_name_matches_zip(&part) {
+                    unzip_to_dir(&part, dir)?;
+                    let _ = fs::remove_file(&part);
+                } else {
+                    let target = dir.join(format!("{}.obf", plan.id));
+                    fs::rename(&part, &target).map_err(|e| format!("安装失败: {}", e))?;
+                }
+                return Ok((chosen_url, dir.join(&plan.id)));
+            }
+            Err(e) => {
+                if attempt < 2 { thread::sleep(Duration::from_secs(2)); }
+                else { return Err(format!("{} 下载失败（重试 3 次）: {}", strategy, e)); }
+            }
+        }
+    }
+    Err("增量下载失败".into())
+}
+
+fn part_name_matches_zip(path: &Path) -> bool {
+    path.file_name()
+        .and_then(|s| s.to_str())
+        .map(|s| s.contains(".zip"))
+        .unwrap_or(false)
+}
+
 /// 解压 zip 到目录根（不建子目录，对齐 MapDownloader.unzip）
 fn unzip_to_dir(zip: &Path, dir: &Path) -> Result<(), String> {
     let file = File::open(zip).map_err(|e| format!("打开 zip 失败: {}", e))?;
@@ -269,5 +367,46 @@ mod tests {
         let txt = fs::read_to_string(dir.join("map.installed")).unwrap();
         assert!(txt.contains("Test_map.obf.zip=2026.12.01|5.0"));
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    // ---- P2 资源增量更新 ----
+
+    #[test]
+    fn head_available_invalid_url_returns_false() {
+        // 不可达的 URL 应返回 false（不 panic）
+        assert!(!head_available("http://127.0.0.1:1/nonexistent"));
+    }
+
+    #[test]
+    fn plan_incremental_downloader_dry_runs_without_network() {
+        // 构造一个 plan，验证 download_incremental 在 HEAD 失败时回退 full_url 的路径
+        // 本测试不真的下载（避免依赖网络），只验证函数签名和 plan 字段拼装
+        use crate::data::resources::IncrementalPlan;
+        let plan = IncrementalPlan {
+            id: "China East".into(),
+            new_version: "2026-12-09".into(),
+            diff_url: "http://127.0.0.1:1/diff.zip".into(),
+            full_url: "http://127.0.0.1:1/full.zip".into(),
+        };
+        // HEAD 探测在 127.0.0.1:1 上必然失败
+        assert!(!head_available(&plan.diff_url));
+        // download_incremental 会回退到 full_url，但 full_url 也连不上 → 应返回 Err
+        let dir = std::env::temp_dir().join(format!("ferrisnav-inc-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let (tx, _rx) = mpsc::channel();
+        let result = download_incremental(&plan, &dir, &tx);
+        assert!(result.is_err(), "连不上的 URL 应返回 Err: {:?}", result);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn part_name_matches_zip_detects() {
+        use std::path::Path;
+        // 只有文件名包含 ".zip" 才视为 zip
+        assert!(part_name_matches_zip(Path::new("China.full.zip.part")));
+        assert!(part_name_matches_zip(Path::new("X.diff.zip")));
+        assert!(!part_name_matches_zip(Path::new("China.diff.part")));
+        assert!(!part_name_matches_zip(Path::new("data.part")));
     }
 }
