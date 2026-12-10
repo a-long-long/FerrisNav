@@ -1,0 +1,9 @@
+# FerrisNav 工具链固定：与 .github/workflows/ci.yml 一致（stable）。
+#
+# 关键作用：IDE 的 rust-analyzer 扩展在 universal 版不附带各平台的 server 二进制，
+# 只有当工作区根目录存在 rust-toolchain.toml / rust-toolchain 时，扩展才会回退到
+# `rustup which rust-analyzer` 去定位本机已安装的 server。
+# 缺少本文件时 IDE 会弹 "we don't ship binaries for your platform yet"。
+[toolchain]
+channel = "stable"
+components = ["rust-analyzer", "rustfmt", "clippy"]

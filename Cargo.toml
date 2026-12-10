@@ -8,19 +8,12 @@ license = "MIT/Apache-2.0"
 [lib]
 name = "ferrisnav"
 path = "src/lib.rs"
-# 桌面开发：只编 rlib；移动端交叉编译时再补 cdylib/staticlib
+# 桌面开发只编 rlib；移动端产物用 cargo rustc 单独产出。
+# Cargo 的 manifest 不支持在 [target.<triple>] 下写 crate-type（写了会报
+# unused manifest key），所以移动端这样构建：
+#   Android: cargo rustc --lib --crate-type cdylib   --target aarch64-linux-android
+#   iOS:     cargo rustc --lib --crate-type staticlib --target aarch64-apple-ios
 crate-type = ["rlib"]
-
-# Android (aarch64-linux-android / armv7-linux-androideabi)
-[target.aarch64-linux-android]
-crate-type = ["rlib", "cdylib"]
-
-[target.armv7-linux-androideabi]
-crate-type = ["rlib", "cdylib"]
-
-# iOS (aarch64-apple-ios)
-[target.aarch64-apple-ios]
-crate-type = ["rlib", "staticlib"]
 
 [[bin]]
 name = "ferrisnav"

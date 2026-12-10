@@ -65,9 +65,10 @@ def load_strings(locale: str) -> dict[str, str]:
     except ET.ParseError:
         return result
     for el in root.iter():
-        if local_name(el.tag) == "string" and el.get("name"):
+        name = el.get("name")
+        if local_name(el.tag) == "string" and name:
             text = "".join(el.itertext()).strip()
-            result[el.get("name")] = text
+            result[name] = text
     return result
 
 
