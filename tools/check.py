@@ -14,6 +14,7 @@ import os
 import re
 import subprocess
 import sys
+from typing import cast
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 MIN_TESTS = 135
@@ -23,24 +24,25 @@ FRAME_ZOOM = "15"
 MIN_FRAME_PIXELS = 1000
 
 
-def run(cmd):
+def run(cmd: list[str]) -> tuple[int, str]:
     print("+", " ".join(cmd), flush=True)
     p = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True, encoding="utf-8", errors="replace")
-    sys.stdout.write(p.stdout)
-    sys.stderr.write(p.stderr)
+    _ = sys.stdout.write(p.stdout)
+    _ = sys.stderr.write(p.stderr)
     return p.returncode, p.stdout + p.stderr
 
 
-def main():
+def main() -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--no-warn", action="store_true", help="跳过 warning 门禁")
+    _ = ap.add_argument("--no-warn", action="store_true", help="跳过 warning 门禁")
     args = ap.parse_args()
-    fails = []
+    no_warn = cast(bool, args.no_warn)
+    fails: list[str] = []
 
     rc, out = run(["cargo", "check", "--lib", "--tests", "--message-format", "short"])
     if rc != 0:
         fails.append("cargo check 失败")
-    if not args.no_warn and "warning:" in out:
+    if not no_warn and "warning:" in out:
         fails.append("存在编译告警")
 
     rc, out = run(["cargo", "test", "--lib"])

@@ -1,0 +1,6 @@
+{
+  "include": ["tools"],
+  "typeCheckingMode": "recommended",
+  "pythonVersion": "3.11",
+  "exclude": ["**/__pycache__"]
+}

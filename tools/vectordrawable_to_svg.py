@@ -5,7 +5,6 @@
 出：E:/FerrisNav/res/icons/ui/*.svg
 """
 import os
-import re
 import xml.etree.ElementTree as ET
 
 SRC = r"E:\Osmand\OsmAnd\OsmAnd\res\drawable"
@@ -26,7 +25,7 @@ WANTED = [
 ]
 
 
-def convert(path):
+def convert(path: str) -> str:
     tree = ET.parse(path)
     root = tree.getroot()
     vp_w = root.get("android:viewportWidth", "24")
@@ -51,7 +50,7 @@ def convert(path):
     return "\n".join(lines)
 
 
-def main():
+def main() -> None:
     os.makedirs(DST, exist_ok=True)
     ok = 0
     for name in dict.fromkeys(WANTED):
@@ -60,7 +59,7 @@ def main():
             print("MISS", name)
             continue
         with open(os.path.join(DST, name + ".svg"), "w", encoding="utf-8") as f:
-            f.write(convert(src))
+            _ = f.write(convert(src))
         ok += 1
     print(f"converted {ok} icons -> {DST}")
 

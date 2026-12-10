@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import re
 from pathlib import Path
+from typing import TypedDict
 import xml.etree.ElementTree as ET
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -22,6 +23,20 @@ OUT_MOBILE = ROOT / "ui" / "mobile.slint"
 
 CJK = re.compile(r"[\u4e00-\u9fff…]")
 JAVA_LITERAL = re.compile(r'"((?:\\.|[^"\\])*)"')
+
+# include 展开时的递归栈（避免自引用循环）
+_EMPTY_STACK: frozenset[Path] = frozenset()
+
+
+class Node(TypedDict):
+    """layout XML 里抽出的一个控件节点。"""
+
+    kind: str
+    id: str
+    text: str
+    tag: str
+    visible: bool
+    children: list["Node"]
 
 
 def esc(value: str) -> str:
@@ -147,7 +162,7 @@ def classify(tag: str, attrs: dict[str, str]) -> str:
     return "vbox"
 
 
-def parse_layout(path: Path, stack: frozenset[Path] = frozenset(), depth: int = 0) -> list[dict]:
+def parse_layout(path: Path, stack: frozenset[Path] = _EMPTY_STACK, depth: int = 0) -> list[Node]:
     if depth > 6 or path in stack:
         return []
     try:
@@ -157,7 +172,7 @@ def parse_layout(path: Path, stack: frozenset[Path] = frozenset(), depth: int = 
     return parse_element(root, stack | {path}, depth)
 
 
-def parse_element(el: ET.Element, stack: frozenset[Path], depth: int) -> list[dict]:
+def parse_element(el: ET.Element, stack: frozenset[Path], depth: int) -> list[Node]:
     tag = local_name(el.tag)
     attrs = element_attrs(el)
     children = [parse_element(child, stack, depth + 1) for child in el]
@@ -175,7 +190,7 @@ def parse_element(el: ET.Element, stack: frozenset[Path], depth: int) -> list[di
     text = resolve_text(value, design, ident)
     visible = attrs.get("visibility", "visible") != "gone"
 
-    node = {
+    node: Node = {
         "kind": kind,
         "id": ident,
         "text": text,
@@ -186,7 +201,7 @@ def parse_element(el: ET.Element, stack: frozenset[Path], depth: int) -> list[di
     return [node]
 
 
-def emit_node(node: dict, lines: list[str], indent: int) -> None:
+def emit_node(node: Node, lines: list[str], indent: int) -> None:
     pad = " " * indent
     kind = node["kind"]
     if not node["visible"]:
@@ -274,7 +289,7 @@ def generate_mobile() -> None:
         "}",
         "",
     ]
-    OUT_MOBILE.write_text("\n".join(lines), encoding="utf-8")
+    _ = OUT_MOBILE.write_text("\n".join(lines), encoding="utf-8")
     print(f"mobile: {count} controls -> {OUT_MOBILE}")
 
 
@@ -294,7 +309,8 @@ def java_ui_strings() -> list[tuple[str, str]]:
         except OSError:
             continue
         rel = path.relative_to(DESKTOP).as_posix()
-        for raw in JAVA_LITERAL.findall(source):
+        for match in JAVA_LITERAL.finditer(source):
+            raw = match.group(1)
             text = raw.replace('\\"', '"').replace("\\n", "\n").replace("\\t", "\t").replace("\\\\", "\\")
             text = text.strip()
             if not CJK.search(text) or len(text) > 160 or text in seen:
@@ -381,7 +397,7 @@ def generate_desktop() -> None:
         "}",
         "",
     ]
-    OUT_DESKTOP.write_text("\n".join(lines), encoding="utf-8")
+    _ = OUT_DESKTOP.write_text("\n".join(lines), encoding="utf-8")
     print(f"desktop: {count} controls -> {OUT_DESKTOP}")
 
 
