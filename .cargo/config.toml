@@ -1,0 +1,34 @@
+# 项目级配置 —— 优先级高于 ~/.cargo/config.toml
+# 2026-12-10 优化：本机 7.57 GiB 内存、可用约 4 GiB；FerrisNav 比 bt_gui 重一个数量级
+#   · Cargo.lock 6822 行 / 数百个依赖包
+#   · slint-build 把 desktop.slint + mobile.slint（各 2000+ 行）聚合成一份巨型生成代码
+#   · 两个 UI bin 各自 include_modules!() → 这份巨型代码被类型检查两遍
+#   · rusqlite "bundled" 会在 build script 里用 cc 编译整份 SQLite C 源码
+# 单个 rustc 峰值可达 1~2 GB，并发过高必然 OOM / 页缓存抖动。
+
+[build]
+# 原为 jobs = 4（会覆盖全局的 jobs = 3）。这里降到 2：先保内存、避免卡死；
+# 追求全量速度且内存有余时可临时 `cargo check -j 4`，
+# 内存仍吃紧时用 `cargo check -j 1`。
+jobs = 2
+
+# 磁盘占用优化（2026-12-10）
+# 把 build script 的 OUT_DIR 产物（slint-build 生成的巨型代码、
+# rusqlite bundled 编译出的 SQLite 目标文件）从 target/ 移出到独立目录：
+#   1. 回收边界清晰：rm -rf 该目录即可，不牵连 target/debug/deps 与 incremental
+#   2. 跨 target-dir 复用：同一 build script 指纹的产物可在不同构建间共享
+# 代价：首次切换会触发所有 build script 重跑一次（一次性）。
+# 注意：与 target/ 同分区（/data），因此这是"结构分离"而非"换盘腾挪"。
+build-dir = "/home/along/.cache/cargo-build"
+
+# 日常迭代只检查核心库：跳过 ui_desktop / ui_mobile 两个巨型 UI bin 的重复检查，
+# 这是「变快」最有效的一步。提交前再跑一次全量 `cargo check`。
+[alias]
+ck = "check --lib"
+ckbins = "check --bins"
+
+# 保留原有设置（未改动）：
+# 注意 rustflags 参与编译指纹，与全局/其他项目不同 → 无法共享 target 缓存；
+# 每次改动它都会触发整棵依赖树重编译，不要频繁调整。
+# 2026-12-10: 删除 --no-rosegment（GNU ld 不支持），让 build script 能正常链接
+

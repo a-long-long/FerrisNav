@@ -8,8 +8,19 @@ license = "MIT/Apache-2.0"
 [lib]
 name = "ferrisnav"
 path = "src/lib.rs"
-# rlib 供桌面 bin 使用；cdylib = Android .so；staticlib = iOS/macOS 静态库
-crate-type = ["rlib", "cdylib", "staticlib"]
+# 桌面开发：只编 rlib；移动端交叉编译时再补 cdylib/staticlib
+crate-type = ["rlib"]
+
+# Android (aarch64-linux-android / armv7-linux-androideabi)
+[target.aarch64-linux-android]
+crate-type = ["rlib", "cdylib"]
+
+[target.armv7-linux-androideabi]
+crate-type = ["rlib", "cdylib"]
+
+# iOS (aarch64-apple-ios)
+[target.aarch64-apple-ios]
+crate-type = ["rlib", "staticlib"]
 
 [[bin]]
 name = "ferrisnav"
@@ -61,8 +72,23 @@ bluer = { version = "0.17", features = ["rfcomm", "bluetoothd"] }
 slint-build = "1.19"
 
 [profile.dev]
-opt-level = 1
+opt-level = 0
+debug = "line-tables-only"
+codegen-units = 16
+incremental = false
 
 [profile.release]
 opt-level = 3
-lto = true
+lto = "thin"
+codegen-units = 1
+
+# ---------------------------------------------------------------------------
+# 磁盘占用优化（2026-12-10）
+#   · 日常用 `cargo ck`（check --lib）迭代，不做全量 build
+#   · 需要 gdb / 完整变量视图时：cargo build --profile dev-full
+#   · 回滚参考 dotfiles 补丁：patches/ 目录 + rollback_disk_optimization.sh
+# ---------------------------------------------------------------------------
+[profile.dev-full]
+inherits = "dev"
+debug = 2
+incremental = true
