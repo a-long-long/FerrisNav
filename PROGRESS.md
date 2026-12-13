@@ -469,3 +469,64 @@ image::RgbaImage → PNG 文件
 | `RUSTC_WRAPPER= cargo test --bin ferrisnav` | 11 passed / 0 failed |
 | `git diff --check` | 干净（仅 LF→CRLF 提示） |
 | 提交 | `3cca2e3` feat(ui): 用 Slint 复刻 nav-desktop 与 OsmAnd Android 两套界面（已推送 origin/main） |
+
+## 2026-12-13：地图加载与渲染算法落地（注记避让 + 逐级化简）
+
+> 背景：检索地图加载/渲染算法论文后，评估并落地两项高 ROI 项；MLT/PMTiles 格式换代与 GPU compute 渲染因与「必须用官方 OBF + 无 GPU 车载端」约束冲突，仅留档不实现。
+
+### 1. 注记避让升级（MapLibre 式 CollisionIndex）
+
+- 重写 `src/map/text.rs`：像素级 `OccupancyBitmap`（1-bit 占据，O(1) 冲突裁决）+ `GridIndex`（48px 网格分桶）+ `CollisionIndex`（位图裁决 + 包围盒邻近查询）。
+- `LabelPlacer`：按优先级（道路 10 / 面 20，短名次级）排序，支持 5 个可变锚点（center/above/below/left/right），记住上一帧每个稳定 key 的锚点并优先复用，配合「已放置标签 -1 加权」，缩放/平移不再闪烁。
+- 稳定 key 由地理锚点（1e-6 度量化）+ 名称 FNV 派生，跨帧/跨缩放恒定；全局 `OnceLock<Mutex<LabelPlacer>>` 让 `draw_labels` 接口不变即获得跨帧稳定。
+- 新增 7 个测试：位图检测、网格邻近、优先级抢占中心、可变锚点同点双标签、跨帧锚点复用、稳定 key、字体测得/绘制。
+
+### 2. 生成器逐级化简（Visvalingam-Whyatt + 拓扑保持）
+
+- 新增 `src/map/simplify.rs`：`visvalingam_whyatt_indices`（有效面积、双向链表、结果保证输入子集）、`build_lod`（子集式多级 LOD）、`lod_is_smooth`（CH/Z 9011 平滑度自检）、`simplify_lineset_topology`（共享节点量化后锁定不删、协同化简）、`simplify_objects`（面积环闭合化简、POI 原样）。
+- 新增 CLI `probe-simplify <obf> <zoom> [min_points]`。澳门官方样本 zoom15：原始 283,373 点 → 单对象 125,621（55.7%）/ 拓扑保持 171,511（39.5%）；共享节点 52,474、违背 0；子集 LOD 平滑 true。
+- 新增 7 个测试：端点保留、min_points、子集性、LOD 嵌套子集、平滑度、拓扑共享端点、面积环闭合。
+
+### 3. 注记跨瓦片一致性（CrossTileIndex）
+
+- 把 `LabelPlacer` 的裸 `HashMap` 升级为显式 `CrossTileIndex`：记录「稳定要素标识 → 上次锚点 + 最后可见帧」，离开超 `ttl`（60 帧）的条目老化清理，防止长浏览无限增长。
+- `feature_key`：名称 + 类型 + 几何指纹（首/中/末点量化 1e-6）派生要素身份——同一要素跨 OBF 分块 / 跨 zoom root 身份一致；同名道路被切多段时指纹不同、各标各的。
+- `unique_feature_indices`：相邻分块在边界重复的要素只标一次（`draw_labels` 已接线）。
+- 覆盖三种「跨瓦片」场景：相邻分块边界重复、切换 zoom root 身份保持、要素移出/移回视口锚点恢复。
+- 新增 5 个测试：跨分块重复同 key、同名异段异 key、去重、移出再移回复用锚点、超 TTL 老化清理。
+
+### 4. OBF writer 骨架 + simplify 接线（mapgen）
+
+- 新增 `src/mapgen/`：`writer.rs` 实现最小可读 OBF writer（OsmAndStructure → MapIndex → MapRoot → MapDataBox → MapDataBlock，编码原语 varint/sint32/sint64/obf_len），几何按 32 单位量化 + zigzag delta 编码，与 `src/map/obf.rs` reader 严格对称；`builder.rs` 的 `MapBuilder` 用 `map::simplify` 逐级泛化生成多 `MapLayer`。
+- MapDataBlock 置于 MapIndex 内（field100），box 的 shiftToMapData 用 8 字节占位回填为相对偏移（data_start 抵消，无需绝对偏移）。
+- 新增 CLI `probe-obf-write <src.obf> <zoom> <out.obf> [max]`：真实 OBF → 三 zoom 层泛化 → 写出 → 再读回。
+- 新增 7 个测试：varint/obf_len 往返、坐标转换往返、最小 OBF 写读回（含名称/类型/坐标）、多 level + 面积、LOD 嵌套子集、短要素保留。
+
+### 验证
+
+| 项目 | 结果 |
+|---|---|
+| `cargo test --lib` | 257 passed / 0 failed（233 → 257，text/simplify/mapgen 新增） |
+| `python tools/check.py` | PASS（257 测试 / 0 告警 / 门禁下限 135） |
+| `probe-simplify`（澳门） | 压缩 55.7% / 39.5%，拓扑违背 0 |
+| `probe-frame`（澳门，跨瓦片去重） | visible=22829 → unique_features=22822（重复 7） |
+| `probe-obf-write`（澳门，写读回合） | 2000 对象 → 三层 LOD 点数 7534/11115/14915 递增，名称/坐标正确读回 |
+
+### 5. 官方 OsmAnd Java reader 打开验证（G0 收口）
+
+- 环境：本机 JDK 22 + nav-desktop 的官方 jar（`OsmAnd-java` / `OsmAnd-shared-jvm` / `gnu-trove-osmand` / `icu4j-49_1_patched` / `OsmAndMapCreatorUtilities`，运行期另需 `xmlpull`、`kxml2`、`commons-logging`）。
+- 验证程序 `target/jverify/VerifyObf.java`：`new BinaryMapIndexReader(new RandomAccessFile(f,"r"), f)` → `getVersion()` / `getMapIndexes()` / `MapRoot` 边界 → `buildSearchRequest(root 四边界, root.minZoom, null)` + `searchMapIndex`。
+- 结果：`version=2`、1 个 MapIndex、3 个 MapRoot 边界正确；每层读出 2000 个 `BinaryMapDataObject`（共 6000），首个面对象点数 7/23/63 随 LOD 递增，`getName()` = “珠江口”，`getTypes()` 有 id，`getPoint31XTile/YTile` 坐标正常。
+- 修掉两处官方语义偏差（均新增回归单测）：
+  1. `MapDataBox` 必须显式写 field1..4 四边界 delta（官方 `MapTree` 边界默认 0、不继承父级）；此前 `trees` 能读出但被查询框全部跳过，表现为 `objects=0`、`readSubtrees=0`。
+  2. 主类型写 `MapData.TYPES = field7`（field6 是 `additionalTypes`），否则官方 `getTypes()` 恒空。
+- 名称：官方 `getName()` 依赖 `nameEncodingType`（tag == "name" 的规则 id），`probe-obf-write` 现已从源 `MapIndexInfo.rules` 复制整张规则表；不复制时 official 只得到空名称（stags 无规则映射）。
+- 仍未做：每层单 tree/单 block（无空间分块递归）、无 POI/address/routing 等索引、规则表由探针复制而非 writer 内建、未跑官方渲染链路（`MapRenderingTypes`）对照。
+
+### 验证（官方 reader）
+
+| 项目 | 结果 |
+|---|---|
+| `cargo test --lib mapgen` | 9 passed / 0 failed（新增 box 边界、types field7 两个不变量测试） |
+| `python tools/check.py` | PASS（259 测试 / 0 告警 / 门禁下限 135） |
+| `VerifyObf target/verify.obf`（官方 Java reader） | 打开成功；6000 对象（2000×3 层），名称/类型/坐标/LOD 点数均正确 |

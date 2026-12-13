@@ -95,6 +95,8 @@ res/routing/        # OsmAnd routing.xml（32 项路线参数参考）
 | 移动端入口 | ✅ `src/mobile.rs` C ABI（`mobile/mobile.h`）：`fnav_init/load_obf/plan/tick/state_json/poll_voice/free`，无 GUI、无平台 TTS，播报走文本队列交宿主；`Cargo.toml` 桌面默认只产 rlib，移动端用 `cargo rustc --lib --crate-type cdylib/staticlib --target <triple>` 产出，`mobile/android-jni.c` 为 Android JNI 桥接示例；本机 `cargo build` 三类库产物均已生成，6 个 FFI 测试通过；目标平台真机未编译（本机无 NDK/iOS SDK） |
 | Slint 桌面补齐 | ✅ `core/offscreen_map.rs` 合成当前视野 5×5 缓存瓦片（父瓦片兜底、后台下载完成自动重绘），不再只有网格/GPS/路线；`ui/main.slint` 地图设置页暴露 `<apply_if>` 条件样式开关、GTFS 启用与 zip/目录数据源载入，`plan_route()` 在公交配置文件下调用 `plan_with_gtfs()` 按真实日历与下一班时间估算候车；启动时自动探测 GPS，无有效 fix 6 秒后回退模拟源；153 个库测试 + 2 个入口测试全绿 |
 | Slint 双形态复刻 | ✅ 2026-12-09 起：`ui/desktop.slint`（nav-desktop 2145 项控件与文案）+ `ui/mobile.slint`（OsmAnd Android 1070 layout + 15 menu，`@string` 已解析简体中文），两个独立二进制 `ferrisnav-ui-desktop` / `ferrisnav-ui-mobile`；`tools/gen_ui_from_osmand.py` 可重复生成；旧 `ui/main.slint` 已删除 |
+| 矢量逐级化简 | ✅ `map/simplify.rs`：Visvalingam-Whyatt 子集式 LOD + 共享点拓扑保持 + 平滑度自检；澳门官方样本实测单对象压缩 55.7% / 拓扑保持 39.5%、共享节点违背 0，`probe-simplify` 可复现；对应 MAPGEN-PARITY 生成器几何泛化 |
+| OBF writer 骨架 | ✅ `mapgen/`：`ObfWriter` 写出 OsmAndStructure→MapIndex→MapRoot→MapDataBox→MapDataBlock 最小可读 OBF，`MapBuilder` 用 simplify 逐级泛化；`probe-obf-write` 澳门样本三层点数 7534/11115/14915 递增、写读回合通过；**官方 Java `BinaryMapIndexReader` 实测可打开，3 层各读出 2000 对象、名称/类型/坐标/LOD 正确**（2026-12-13） |
 
 ## 运行
 

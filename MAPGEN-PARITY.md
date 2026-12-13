@@ -23,17 +23,15 @@
 
 ## 目标架构（建议）
 
-这些路径是规划中的模块，尚未创建：
+规划拆分为多 crate（`ferrisnav-obf` / `ferrisnav-mapgen-core` / `ferrisnav-mapgen-cli` / `ferrisnav-mapgen-ui` / `ferrisnav-mapgen-test`）。**当前先在单 crate 内以 `src/mapgen/` 落地骨架**，未来可原样拆分为独立 crate：
 
 ```text
-ferrisnav-obf/           # 官方 OBF schema / reader / writer / 版本兼容
-ferrisnav-mapgen-core/   # 索引构建核心，无 UI 依赖
-ferrisnav-mapgen-cli/    # 批处理/CI 命令行入口
-ferrisnav-mapgen-ui/     # 独立 Slint 窗口程序
-ferrisnav-mapgen-test/   # 官方 Java 工具输出对照 oracle
+src/mapgen/
+  writer.rs    # ObfWriter：OsmAndStructure→MapIndex→MapRoot→MapDataBox→MapDataBlock 编码
+  builder.rs   # MapBuilder：simplify 逐级泛化 → 多 MapLayer
 ```
 
-运行时只依赖 `ferrisnav-obf` 的 reader；生成器依赖 writer 与 builders。两端共享 schema、版本定义和兼容测试。
+运行时只依赖 reader；生成器依赖 writer 与 builders。两端共享 schema、版本定义和兼容测试。
 
 ## 输入与输出契约
 
@@ -51,7 +49,7 @@ ferrisnav-mapgen-test/   # 官方 Java 工具输出对照 oracle
 | OSM PBF/XML 解析 | `java-tools/OsmAndMapCreatorUtilities/.../preparation/IndexCreator.java` | `src/map/pbf.rs` 仅占位：`import_hint()` | `ferrisnav-mapgen-core::input` | 官方 OSM PBF 样本可解析为节点/way/relation | P0 |
 | 区域裁剪 / bbox | OsmAndMapCreator 区域选择/裁剪流程 | 缺失 | `ferrisnav-mapgen-core::clip` | 按国家/bbox 生成与官方范围一致的 OBF | P1 |
 | OBF schema / 版本 | `../OsmAnd/OsmAnd-java/.../binary/OsmandOdb.java`、`ObfConstants.java` | `src/map/obf.rs` 只有 reader 子集 | `ferrisnav-obf::schema` | schema 字段、版本、ID 位约定与官方一致 | P0 |
-| OBF writer | `IndexCreator.java` | 缺失 | `ferrisnav-obf::writer` | 输出 `.obf` 可被官方 OsmAnd 打开 | P0 |
+| OBF writer | `IndexCreator.java` | `src/mapgen/writer.rs`：最小可读 OBF writer 骨架（OsmAndStructure→MapIndex→MapRoot→MapDataBox→MapDataBlock，几何 32 单位量化 + zigzag delta），自研 reader 回合验证；**官方 Java `BinaryMapIndexReader` 已实测可打开并读出对象**（2026-12-13） | `src/mapgen::writer` | 输出 `.obf` 可被官方 OsmAnd 打开 | P0 |
 | 索引注册 / 文件命名 | OsmAnd 文件族约定 | `src/data/downloader.rs` 有安装基础 | `ferrisnav-mapgen-core::package` | 安装到官方目录结构后立即可读 | P1 |
 
 ## 2. 核心索引构建
@@ -59,6 +57,7 @@ ferrisnav-mapgen-test/   # 官方 Java 工具输出对照 oracle
 | 功能 | OsmAnd 基线 | FerrisNav 当前 | Rust 目标模块 | 验收标准 | 优先级 |
 |---|---|---|---|---|---|
 | 地图矢量索引 | `.../preparation/IndexVectorMapCreator.java` | `src/map/obf.rs` 可读 mapIndex，不能生成 | `builders::map` | 道路/多边形/encoding rules 与官方生成结果语义一致 | P0 |
+| 逐级化简 / LOD | `OsmAndMapCreator` 的 Simplifier/Generalizer | `src/map/simplify.rs`（Visvalingam-Whyatt 子集 LOD + 共享点拓扑保持）+ `src/mapgen/builder.rs` MapBuilder 接线 ObfWriter；`probe-obf-write` 澳门样本三层点数 7534/11115/14915 递增、写读回合通过 | `src/mapgen::builder` | 按 zoom 逐级泛化、跨级平滑、共享边无缝 | P1 |
 | POI 索引 | `.../preparation/IndexPoiCreator.java` | `src/map/obf_poi.rs` 可读，POI nameIndex 仍缺 | `builders::poi` | POI 名称、类别、坐标、nameIndex 完整 | P0 |
 | 地址索引 | `.../preparation/IndexAddressCreator.java` | `src/map/obf_address.rs` 可读 | `builders::address` | 城市/街道/门牌搜索与官方结果一致 | P0 |
 | 公交索引 | `.../preparation/IndexTransportCreator.java` | `src/map/obf_transport.rs` 可读，跨分块可读 | `builders::transport` | 站点、线路、routeRef、缺站合并语义一致 | P1 |
@@ -105,11 +104,26 @@ ferrisnav-mapgen-test/   # 官方 Java 工具输出对照 oracle
 
 不要求字节级完全相同；要求**官方与 Rust 运行时都能读，且语义等价**。
 
+### 已执行的官方 reader 验证（G0）
+
+样本：`Macao_asia.obf` zoom15 取 2000 对象 → `simplify` 三层（8..10 / 11..13 / 14..16）→ `probe-obf-write target/verify.obf`。
+读取端：JDK 22 + 官方 jar（`OsmAnd-java` / `OsmAnd-shared-jvm` / `gnu-trove-osmand` / `icu4j-49_1_patched` / `OsmAndMapCreatorUtilities`，另需 `xmlpull`、`kxml2`、`commons-logging` 等运行依赖），程序 `target/jverify/VerifyObf.java` 直接 `new BinaryMapIndexReader(raf, file)`。
+
+实测结果：`version=2`，1 个 MapIndex（`Map`），3 个 MapRoot 的 zoom/边界正确；`searchMapIndex` 在每层各读出 2000 个 `BinaryMapDataObject`（共 6000），`getPointsLength()` 随层级 7/23/63（首条面）递增，与 simplify LOD 一致；`getName()` 返回“珠江口”，`getTypes()` 有类型 id，坐标经 `getPoint31XTile/YTile` 正常。
+验证过程中修掉两处官方语义偏差（均已加单测）：
+
+1. `MapDataBox` 必须显式写 field1..4 四边界 delta。官方 `MapTree` 边界默认 0 且不继承父级，只写 `shiftToMapData` 会让 `trees` 解析成功但全部被查询框跳过（表现为 `objects=0`）。
+2. 主类型写 `MapData.TYPES = field7`（field6 是 `additionalTypes`），否则官方 `getTypes()` 恒空。
+
+名称依赖 `MapEncodingRule`：官方 `getName()` 用 `nameEncodingType`（tag == "name" 的规则 id）取 `objectNames`，因此写文件时须带上源索引的规则表（`probe-obf-write` 已从源 `MapIndexInfo.rules` 复制）。
+
+仍需补齐（不影响“能打开”）：每层单 tree/单 block（无空间分块递归）、无 POI/address/routing 等其它索引、规则表由探针复制而非 writer 内建、未做官方渲染链路（`MapRenderingTypes`）对照。
+
 ## 里程碑
 
 | 阶段 | 内容 | 完成判据 |
 |---|---|---|
-| G0 | `ferrisnav-obf` schema/reader/writer 骨架 | 官方 OBF 可读，最小 OBF 可写且官方 reader 可读 |
+| G0 | `ferrisnav-obf` schema/reader/writer 骨架 | 官方 OBF 可读（reader 已具备）；最小 OBF 可写且**自研 reader** 可读（已达成）；**官方 OsmAnd Java reader 已实测可打开并读出全部对象/名称/类型**（2026-12-13） |
 | G1 | PBF 导入 + map/POI/address 索引 | 小区域地图生成并对照通过 |
 | G2 | routing/transport/nameIndex/HH | 路线与公交查询对照通过 |
 | G3 | height/contours/hillshade/basemap/wiki/travel/depth | 扩展包官方可读、运行时可消费 |

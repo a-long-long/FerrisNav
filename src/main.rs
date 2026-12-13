@@ -15,6 +15,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         probe_frame(&args[2..]);
         return Ok(());
     }
+    if args.get(1).map(|s| s.as_str()) == Some("probe-simplify") {
+        probe_simplify(&args[2..]);
+        return Ok(());
+    }
+    if args.get(1).map(|s| s.as_str()) == Some("probe-obf-write") {
+        probe_obf_write(&args[2..]);
+        return Ok(());
+    }
     if args.get(1).map(|s| s.as_str()) == Some("probe-route") {
         probe_route(args.get(2).map(|s| s.as_str()));
         return Ok(());
@@ -64,7 +72,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         return Ok(());
     }
 
-    eprintln!("用法: ferrisnav <probe-obf|probe-frame|probe-route|test-astar|probe-poi|probe-tts|probe-nav|probe-data|probe-tiles|probe-track|probe-address|probe-transport|speak> [参数]");
+    eprintln!("用法: ferrisnav <probe-obf|probe-frame|probe-simplify|probe-obf-write|probe-route|test-astar|probe-poi|probe-tts|probe-nav|probe-data|probe-tiles|probe-track|probe-address|probe-transport|speak> [参数]");
     Ok(())
 }
 
@@ -696,11 +704,198 @@ fn probe_frame(args: &[String]) {
                  file.map_indexes[key.0].rules.len());
     }
     println!("  objects total={} visible={}", objects.len(), visible.len());
+    let unique_features = ferrisnav::map::text::unique_feature_indices(&visible).len();
+    println!("  labels: unique_features={} (跨瓦片去重，重复 {})",
+             unique_features, visible.len().saturating_sub(unique_features));
     println!("  style={} rules={}", style.name, style.rules.len());
     let total_px = (width as usize) * (height as usize);
     println!("  image={}x{} obf_pixels={} ratio={:.4}%",
              width, height, drawn, drawn as f64 * 100.0 / total_px as f64);
     println!("  png={}", png);
+}
+
+/// 用法: ferrisnav probe-simplify <file.obf> <zoom> [min_points]
+/// 验证逐级化简：对指定 zoom 层的矢量对象做 Visvalingam-Whyatt 化简，
+/// 报告压缩率，并检查拓扑保持后跨线共享节点仍然存在。
+fn probe_simplify(args: &[String]) {
+    use ferrisnav::map::simplify::{
+        lod_is_smooth, simplify_lineset_topology, simplify_objects, SimplifyConfig,
+    };
+    if args.len() < 2 {
+        eprintln!("用法: ferrisnav probe-simplify <file.obf> <zoom> [min_points]");
+        return;
+    }
+    let path = &args[0];
+    let zoom = match args[1].parse::<f64>() {
+        Ok(v) => v,
+        Err(e) => { eprintln!("zoom 解析失败: {}", e); return; }
+    };
+    let min_points = args.get(2).and_then(|s| s.parse::<usize>().ok()).unwrap_or(4);
+
+    let file = match ObfFile::open(path) {
+        Ok(f) => f,
+        Err(e) => { eprintln!("打开 OBF 失败: {}", e); return; }
+    };
+    let key = match select_map_root(&file.map_indexes, zoom) {
+        Some(k) => k,
+        None => { eprintln!("OBF 中没有可选 mapIndex level"); return; }
+    };
+    let objects = match file.read_objects(key.0, key.1) {
+        Ok(o) => o,
+        Err(e) => { eprintln!("读取 mapIndex 对象失败: {}", e); return; }
+    };
+
+    let cfg = SimplifyConfig { min_points, min_area: 0.0 };
+    let original_pts: usize = objects.iter().map(|o| o.points.len()).sum();
+    let lines = objects.iter().filter(|o| o.points.len() >= 2).count();
+    let areas = objects.iter().filter(|o| o.area).count();
+
+    // 单对象化简
+    let simplified = simplify_objects(&objects, cfg);
+    let new_pts: usize = simplified.iter().map(|o| o.points.len()).sum();
+
+    // 拓扑保持：对全部折线协同化简，并校验共享节点一致
+    let polylines: Vec<Vec<ferrisnav::map::simplify::Pt>> =
+        objects.iter().map(|o| o.points.clone()).collect();
+    let topo = simplify_lineset_topology(&polylines, cfg);
+    let topo_pts: usize = topo.iter().map(|l| l.len()).sum();
+
+    // 共享节点校验：量化后出现 >=2 次的节点，在化简结果中应仍然存在
+    use std::collections::{HashMap, HashSet};
+    let qkey = |p: (f64, f64)| ((p.0 * 1e6).round() as i64, (p.1 * 1e6).round() as i64);
+    let mut freq: HashMap<(i64, i64), usize> = HashMap::new();
+    for line in &polylines {
+        for &p in line {
+            *freq.entry(qkey(p)).or_insert(0) += 1;
+        }
+    }
+    let shared: HashSet<(i64, i64)> = freq.iter().filter(|(_, &c)| c > 1).map(|(k, _)| *k).collect();
+    let mut violations = 0usize;
+    for (orig, simp) in polylines.iter().zip(topo.iter()) {
+        let orig_shared: HashSet<(i64, i64)> = orig
+            .iter()
+            .map(|&p| qkey(p))
+            .filter(|k| shared.contains(k))
+            .collect();
+        let kept: HashSet<(i64, i64)> = simp.iter().map(|&p| qkey(p)).collect();
+        for k in orig_shared {
+            if !kept.contains(&k) {
+                violations += 1;
+            }
+        }
+    }
+
+    // 子集式 LOD 平滑性：在最大一条折线上构造 [fine, coarse]
+    let smooth = polylines
+        .iter()
+        .max_by_key(|l| l.len())
+        .map(|l| {
+            let fine = ferrisnav::map::simplify::simplify(l, SimplifyConfig { min_points: l.len().min(64), min_area: 0.0 });
+            let coarse = ferrisnav::map::simplify::simplify(l, SimplifyConfig { min_points: min_points.max(2), min_area: 0.0 });
+            lod_is_smooth(&[fine, coarse], 100.0)
+        })
+        .unwrap_or(true);
+
+    println!("简化探针: {}", file.path);
+    println!("  root=({},{}) zoom={}..{}", key.0, key.1,
+             file.map_indexes[key.0].roots[key.1].min_zoom,
+             file.map_indexes[key.0].roots[key.1].max_zoom);
+    println!("  objects={} (线/面 {} / 面积 {}) 原始点={}", objects.len(), lines, areas, original_pts);
+    println!("  单对象化简(min_points={}): 点={} 压缩={:.1}%", min_points, new_pts,
+             (1.0 - new_pts as f64 / original_pts.max(1) as f64) * 100.0);
+    println!("  拓扑保持化简: 点={} 压缩={:.1}% 共享节点={} 违反={}",
+             topo_pts,
+             (1.0 - topo_pts as f64 / original_pts.max(1) as f64) * 100.0,
+             shared.len(), violations);
+    println!("  子集式 LOD 平滑={}", smooth);
+}
+
+/// 用法: ferrisnav probe-obf-write <src.obf> <zoom> <out.obf> [max_objects]
+/// 端到端验证：读源 OBF → simplify 逐级泛化 → ObfWriter 写出 → 再读回。
+fn probe_obf_write(args: &[String]) {
+    use ferrisnav::mapgen::{MapBuilder, ObfWriter};
+    if args.len() < 3 {
+        eprintln!("用法: ferrisnav probe-obf-write <src.obf> <zoom> <out.obf> [max_objects]");
+        return;
+    }
+    let src_path = &args[0];
+    let zoom = match args[1].parse::<f64>() {
+        Ok(v) => v,
+        Err(e) => { eprintln!("zoom 解析失败: {}", e); return; }
+    };
+    let out = &args[2];
+    let max_objects = args.get(3).and_then(|s| s.parse::<usize>().ok()).unwrap_or(2000);
+
+    let src = match ObfFile::open(src_path) {
+        Ok(f) => f,
+        Err(e) => { eprintln!("打开源 OBF 失败: {}", e); return; }
+    };
+    let key = match select_map_root(&src.map_indexes, zoom) {
+        Some(k) => k,
+        None => { eprintln!("无可用 map root"); return; }
+    };
+    let objects = match src.read_objects(key.0, key.1) {
+        Ok(o) => o,
+        Err(e) => { eprintln!("读取对象失败: {}", e); return; }
+    };
+    let base: Vec<MapObject> = objects.iter().take(max_objects).cloned().collect();
+    if base.is_empty() { eprintln!("源对象为空"); return; }
+    let original_pts: usize = base.iter().map(|o| o.points.len()).sum();
+
+    // simplify 逐级泛化 → 三个 zoom 层
+    let builder = MapBuilder::new(base.clone());
+    let zooms = [(8, 10), (11, 13), (14, 16)];
+    let keep = [8usize, 24, 64];
+    let layers = builder.build(&zooms, &keep);
+
+    let mut w = ObfWriter::new(2, 0);
+    w.name = "FerrisNav probe".into();
+    // 复制源索引的编码规则表：官方 reader 靠 "name" 规则定位名称 stag，
+    // 缺失规则时 getName() 恒为空（types 也依赖规则 id 才有语义）
+    if let Some(mi) = src.map_indexes.get(key.0) {
+        for r in &mi.rules {
+            w.add_rule(ferrisnav::mapgen::EncodingRuleOut {
+                id: r.id,
+                tag: r.tag.clone(),
+                value: r.value.clone(),
+                min_zoom: r.min_zoom,
+                type_flags: r.type_flags,
+            });
+        }
+    }
+    for l in layers {
+        w.add_layer(l);
+    }
+    if let Err(e) = w.write_to(out) {
+        eprintln!("写 OBF 失败: {}", e);
+        return;
+    }
+
+    // 读回验证
+    let f = match ObfFile::open(out) {
+        Ok(f) => f,
+        Err(e) => { eprintln!("读回失败: {}", e); return; }
+    };
+    println!("OBF 写读回合探针: {}", out);
+    println!("  源: {} root=({},{}) 源对象={} 采用={} 原始点={}",
+             src_path, key.0, key.1, objects.len(), base.len(), original_pts);
+    if let Some(mi) = f.map_indexes.first() {
+        println!("  读回: map_indexes={} name={} roots={}", f.map_indexes.len(), mi.name, mi.roots.len());
+        for (i, root) in mi.roots.iter().enumerate() {
+            match f.read_objects(0, i) {
+                Ok(objs) => {
+                    let pts: usize = objs.iter().map(|o| o.points.len()).sum();
+                    let sample = objs.first().map(|o| {
+                        (o.names.first().map(|n| n.1.clone()).unwrap_or_default(),
+                         o.points.first().copied())
+                    });
+                    println!("  level[{}] zoom={}..{} objects={} points={} sample={:?}",
+                             i, root.min_zoom, root.max_zoom, objs.len(), pts, sample);
+                }
+                Err(e) => println!("  level[{}] 读回失败: {}", i, e),
+            }
+        }
+    }
 }
 
 fn probe_obf(path: Option<&str>) {
