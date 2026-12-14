@@ -7,10 +7,9 @@
 # 单个 rustc 峰值可达 1~2 GB，并发过高必然 OOM / 页缓存抖动。
 
 [build]
-# 原为 jobs = 4（会覆盖全局的 jobs = 3）。这里降到 2：先保内存、避免卡死；
-# 追求全量速度且内存有余时可临时 `cargo check -j 4`，
-# 内存仍吃紧时用 `cargo check -j 1`。
-jobs = 2
+# check 阶段只做类型检查，峰值内存远低于 build，4 并发安全
+# 真正全量 build 时用 `cargo build -j 2` 或临时 `cargo check -j 2`
+jobs = 4
 
 # 磁盘占用优化（2026-12-10）
 # 把 build script 的 OUT_DIR 产物（slint-build 生成的巨型代码、

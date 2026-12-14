@@ -68,7 +68,7 @@ slint-build = "1.19"
 opt-level = 0
 debug = "line-tables-only"
 codegen-units = 16
-incremental = false
+incremental = true
 
 [profile.release]
 opt-level = 3
