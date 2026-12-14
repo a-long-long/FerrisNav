@@ -23,6 +23,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         probe_obf_write(&args[2..]);
         return Ok(());
     }
+    if args.get(1).map(|s| s.as_str()) == Some("probe-icon-export") {
+        probe_icon_export(&args[2..]);
+        return Ok(());
+    }
     if args.get(1).map(|s| s.as_str()) == Some("probe-route") {
         probe_route(args.get(2).map(|s| s.as_str()));
         return Ok(());
@@ -953,6 +957,49 @@ fn probe_obf(path: Option<&str>) {
             }
         }
         Err(e) => eprintln!("解析失败: {}", e),
+    }
+}
+
+/// 用法: ferrisnav probe-icon-export <svg_dir> <png_dir> [size]
+/// 把生成器从 OsmAnd vector drawable 导出的 SVG 批量栅格化为 Slint 可用的 PNG。
+fn probe_icon_export(args: &[String]) {
+    use ferrisnav::map::svg_icons::SvgIcons;
+    if args.len() < 2 {
+        eprintln!("用法: ferrisnav probe-icon-export <svg_dir> <png_dir> [size]");
+        return;
+    }
+    let src = std::path::Path::new(&args[0]);
+    let dst = std::path::Path::new(&args[1]);
+    let size: u32 = args.get(2).and_then(|s| s.parse().ok()).unwrap_or(32);
+    if let Err(e) = std::fs::create_dir_all(dst) {
+        eprintln!("创建输出目录失败: {}", e);
+        return;
+    }
+    let mut ok = 0;
+    let mut failed = Vec::new();
+    let files: Vec<_> = match std::fs::read_dir(src) {
+        Ok(rd) => rd.filter_map(|e| e.ok().map(|e| e.path())).filter(|p| p.extension().map(|x| x == "svg").unwrap_or(false)).collect(),
+        Err(e) => { eprintln!("读取 SVG 目录失败: {}", e); return; }
+    };
+    for path in files {
+        let name = path.file_stem().and_then(|s| s.to_str()).unwrap_or("");
+        match SvgIcons::rasterize(&path, size) {
+            Some(icon) => {
+                let out = dst.join(format!("{}.png", name));
+                match image::ImageBuffer::from_raw(icon.width, icon.height, icon.rgba)
+                    .map(image::DynamicImage::ImageRgba8)
+                    .and_then(|img| img.save(&out).ok())
+                {
+                    Some(_) => ok += 1,
+                    None => failed.push(name.to_string()),
+                }
+            }
+            None => failed.push(name.to_string()),
+        }
+    }
+    println!("图标栅格化: {} 个成功, {} 个失败 -> {}", ok, failed.len(), dst.display());
+    if !failed.is_empty() {
+        println!("失败: {}", failed.join(", "));
     }
 }
 

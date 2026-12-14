@@ -35,6 +35,7 @@ class Node(TypedDict):
     id: str
     text: str
     tag: str
+    icon: str  # @drawable/xxx 图标名（已导出为 ui/icons/*.png 时显示真实图标）
     visible: bool
     children: list["Node"]
 
@@ -185,6 +186,8 @@ def parse_element(el: ET.Element, stack: frozenset[Path], depth: int) -> list[No
 
     ident = clean_id(attrs.get("id", ""))
     kind = classify(el.tag, attrs)
+    icon_raw = attrs.get("srcCompat") or attrs.get("src") or attrs.get("app:srcCompat") or ""
+    icon = icon_raw.split("/")[-1] if icon_raw.startswith(("@drawable/", "@mipmap/")) else ""
     value = attrs.get("text") or attrs.get("hint") or attrs.get("contentDescription")
     design = attrs.get("tools:text")
     text = resolve_text(value, design, ident)
@@ -195,6 +198,7 @@ def parse_element(el: ET.Element, stack: frozenset[Path], depth: int) -> list[No
         "id": ident,
         "text": text,
         "tag": tag,
+        "icon": icon,
         "visible": visible,
         "children": [child for group in children for child in group],
     }
@@ -217,6 +221,12 @@ def emit_node(node: Node, lines: list[str], indent: int) -> None:
 
     comment = f"// {node['tag']}" + (f" #{node['id']}" if node["id"] else "")
     lines.append(f"{pad}{comment}")
+    icon = node.get("icon") or ""
+    if icon and icon in MOBILE_ICON_NAMES:
+        lines.append(
+            f'{pad}Image {{ source: @image-url("icons/{icon}.png"); width: 24px; height: 24px; }}'
+        )
+        return
     text = esc(node["text"])
     if kind == "Text":
         lines.append(f'{pad}Text {{ text: "{text}"; }}')
@@ -232,65 +242,227 @@ def emit_node(node: Node, lines: list[str], indent: int) -> None:
         lines.append(f"{pad}Slider {{ value: 0; }}")
 
 
-def generate_mobile() -> None:
-    lines = [
-        "// 由 tools/gen_ui_from_osmand.py 从 E:/Osmand/OsmAnd/OsmAnd 自动生成，请勿手改。",
-        'import { Button, LineEdit, CheckBox, ComboBox, Slider, ScrollView } from "std-widgets.slint";',
-        "",
-        "// OsmAnd Android 手机形态：全部 layout/menu 控件目录 + 中文文案。",
-        "// 逐控件结构来自 res/layout*/*.xml；include 已递归展开，@string 已解析为简体中文。",
-        "export component MobileApp inherits Window {",
-        "    width: 480px;",
-        "    height: 800px;",
-        '    title: "OsmAnd 手机端（Slint 复刻）";',
-        '    in-out property <string> hint: "手机 UI 已加载 OsmAnd 控件目录";',
-        "    in-out property <image> map-frame;",
-        "    callback locate-pressed();",
-        "    callback control-activated(string);",
-        "    ScrollView {",
-        "        VerticalLayout {",
-        "            spacing: 4px;",
-        '            Button { text: "我的位置（定位入口）"; clicked => { root.locate-pressed(); root.control-activated("我的位置"); } }',
-        '            Image { source: root.map-frame; width: 240px; height: 400px; }',
-    ]
+# 手机端界面图标：从 OsmAnd 源码的 Android vector drawable 导出 SVG，
+# 再由 `ferrisnav probe-icon-export` 栅格化为 ui/icons/*.png 供 Slint @image-url 使用。
+# 只取高频 ic_* 动作图标，避免把 2492 个 drawable 全部塞进 UI。
+MOBILE_ICON_NAMES = list(dict.fromkeys([
+    "ic_map", "ic_action_car_dark", "ic_action_settings", "ic_overflow_menu_white",
+    "ic_action_info_dark", "ic_world_globe_dark", "ic_action_search_dark",
+    "ic_arrow_back", "ic_arrow_forward", "ic_action_arrow_down", "ic_action_arrow_up",
+    "ic_action_close", "ic_action_close_rounded", "ic_action_plus", "ic_action_remove",
+    "ic_action_done", "ic_action_edit_dark", "ic_action_favorite", "ic_action_folder",
+    "ic_action_coordinates_latitude", "ic_action_coordinates_longitude",
+    "ic_action_polygom_dark", "ic_direction_arrow", "ic_action_time_16",
+    "ic_action_distance_16", "ic_action_item_move", "ic_action_rec_stop",
+    "ic_action_read_later_fill", "ic_action_read_article",
+]))
+ANDROID_NS = "http://schemas.android.com/apk/res/android"
 
+
+def export_mobile_icons() -> None:
+    out_dir = ROOT / "ui" / "icons" / "svg"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    drawables: dict[str, Path] = {}
+    for folder in sorted(ANDROID.glob("res/drawable*")):
+        if folder.is_dir():
+            for path in folder.glob("*.xml"):
+                drawables.setdefault(path.stem, path)
+    made = 0
+    for name in MOBILE_ICON_NAMES:
+        path = drawables.get(name)
+        if not path:
+            continue
+        try:
+            root = ET.parse(path).getroot()
+        except ET.ParseError:
+            continue
+        vw = float(root.get(f"{{{ANDROID_NS}}}viewportWidth") or 24)
+        vh = float(root.get(f"{{{ANDROID_NS}}}viewportHeight") or 24)
+        paths: list[str] = []
+        for el in root.iter():
+            if local_name(el.tag) != "path":
+                continue
+            data = el.get(f"{{{ANDROID_NS}}}pathData")
+            if not data:
+                continue
+            fill = el.get(f"{{{ANDROID_NS}}}fillColor") or "#37474f"
+            # Android 深色主题图标多为纯白，Slint 浅色窗口上不可见 → 换成深灰。
+            if fill.startswith("@") or fill.lower() in ("#fff", "#ffffff", "#ffffffff"):
+                fill = "#37474f"
+            paths.append(f'<path d="{esc(data)}" fill="{fill}"/>')
+        if not paths:
+            continue
+        svg = (
+            f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {vw:g} {vh:g}" '
+            f'width="{vw:g}" height="{vh:g}">' + "".join(paths) + "</svg>"
+        )
+        (out_dir / f"{name}.svg").write_text(svg, encoding="utf-8")
+        made += 1
+    print(f"icons: {made} svg -> {out_dir}")
+
+
+# 手机端页面分组：显示顺序即索引，分类按文件名优先级匹配（先弹窗、后设置/菜单/导航）。
+# 这样 1070 个 layout 不再是平铺长列表，而是可在手机上切换的设置/菜单/弹窗页面。
+MOBILE_PAGES = ["地图", "导航", "设置", "菜单", "弹窗", "其它"]
+MOBILE_RULES = [
+    (4, re.compile(r"dialog|alert|confirmation|bottom_sheet|sheet")),
+    (2, re.compile(r"setting|pref|config")),
+    (3, re.compile(r"menu|drawer|context")),
+    (1, re.compile(r"map|route|nav|search|widget|card")),
+]
+
+
+def mobile_page(rel: str) -> int:
+    name = rel.rsplit("/", 1)[-1].lower()
+    for idx, pattern in MOBILE_RULES:
+        if pattern.search(name):
+            return idx
+    return len(MOBILE_PAGES) - 1
+
+
+def generate_mobile() -> None:
+    page_icons = [
+        "ic_map", "ic_action_car_dark", "ic_action_settings",
+        "ic_overflow_menu_white", "ic_action_info_dark", "ic_world_globe_dark",
+    ]
+    PAGE_ICONS = page_icons  # noqa: N806 - 生成脚本内的页面→图标映射
+    buckets: list[list[str]] = [[] for _ in MOBILE_PAGES]
     count = 0
+
     for path in sorted(ANDROID.glob("res/layout*/*.xml")):
         nodes = parse_layout(path)
         if not nodes:
             continue
         rel = path.relative_to(ANDROID).as_posix()
-        lines.append(f"            // === {rel} ===")
-        lines.append(f'            Text {{ text: "=== {esc(rel)} ==="; font-size: 13px; }}')
+        section = [f"            // === {rel} ===",
+                   f'            Text {{ text: "=== {esc(rel)} ==="; font-size: 13px; }}']
         for node in nodes:
-            emit_node(node, lines, 12)
+            emit_node(node, section, 12)
             count += 1
+        buckets[mobile_page(rel)].extend(section)
 
-    # 菜单 XML（30 个扁平 item）作为独立段列出。
+    # 菜单 XML 的 item 归入「菜单」页，保留原有可点击行为。
     for path in sorted(ANDROID.glob("res/menu*/*.xml")):
         try:
             root = ET.parse(path).getroot()
         except ET.ParseError:
             continue
         rel = path.relative_to(ANDROID).as_posix()
-        lines.append(f"            // === {rel} ===")
-        lines.append(f'            Text {{ text: "=== {esc(rel)} ==="; font-size: 13px; }}')
+        section = [f"            // === {rel} ===",
+                   f'            Text {{ text: "=== {esc(rel)} ==="; font-size: 13px; }}']
         for item in root.iter():
             if local_name(item.tag) != "item":
                 continue
             a = element_attrs(item)
             title = resolve_text(a.get("title"), None, clean_id(a.get("id", "")))
-            lines.append(f'            Button {{ text: "{esc(title)}"; clicked => {{ root.control-activated("{esc(title)}"); }} }}')
+            section.append(
+                f'            Button {{ text: "{esc(title)}"; '
+                f'clicked => {{ root.control-activated("{esc(title)}"); }} }}'
+            )
             count += 1
+        buckets[3].extend(section)
 
+    lines = [
+        "// 由 tools/gen_ui_from_osmand.py 从 E:/Osmand/OsmAnd/OsmAnd 自动生成，请勿手改。",
+        'import { Button, LineEdit, CheckBox, ComboBox, Slider, ScrollView } from "std-widgets.slint";',
+        "",
+        "// OsmAnd Android 手机形态（APK oracle: base.apk 4.12.0）。",
+        "// 全部 layout/menu 控件按地图/导航/设置/菜单/弹窗/其它分页；include 已递归展开，",
+        "// @string 已解析为简体中文；页面切换与标题/状态文案由 ui_mobile.rs 驱动。",
+        "export component MobileApp inherits Window {",
+        "    width: 480px;",
+        "    height: 800px;",
+        '    title: "OsmAnd 手机端（Slint 复刻）";',
+        '    in-out property <string> hint: "点击顶部按钮切换页面";',
+        '    in-out property <string> page-title: "地图";',
+        "    in-out property <int> page: 0;",
+        "    in-out property <image> map-frame;",
+        "    callback locate-pressed();",
+        "    callback control-activated(string);",
+        "    callback page-selected(int);",
+        "",
+        "    VerticalLayout {",
+        "        spacing: 4px;",
+    ]
+    # 两行导航条（每行 3 页），图标取自 OsmAnd 官方 vector drawable。
+    for start in (0, 3):
+        lines.append("        HorizontalLayout {")
+        lines.append("            spacing: 2px;")
+        for idx in range(start, start + 3):
+            title = MOBILE_PAGES[idx]
+            icon = PAGE_ICONS[idx]
+            lines.append("            HorizontalLayout {")
+            lines.append(
+                f'                Image {{ source: @image-url("icons/{icon}.png"); width: 14px; height: 14px; }}'
+            )
+            lines.append(
+                f'                Button {{ text: "{title}"; clicked => {{ root.page-selected({idx}); }} }}'
+            )
+            lines.append("            }")
+        lines.append("        }")
+    lines.append("        HorizontalLayout {")
+    lines.append("            spacing: 4px;")
+    for idx, icon in enumerate(PAGE_ICONS):
+        lines.append(
+            f'            if root.page == {idx} : Image {{ source: @image-url("icons/{icon}.png"); width: 24px; height: 24px; }}'
+        )
+    lines.append('            Text { text: root.page-title; font-size: 18px; }')
+    lines.append("        }")
+    # 地图页：真实 OBF 帧铺满 + 悬浮控件（搜索栏 / 缩放 / 定位），接近 OsmAnd 主界面形态。
     lines += [
+        "",
+        "        if root.page == 0 : Rectangle {",
+        "            vertical-stretch: 1;",
+        "            Image { source: root.map-frame; width: 100%; height: 100%; }",
+        "            // 顶部悬浮搜索栏",
+        "            Rectangle {",
+        "                x: 8px; y: 8px; width: parent.width - 16px; height: 40px;",
+        "                background: rgba(255, 255, 255, 0.92); border-radius: 6px;",
+        "                HorizontalLayout {",
+        "                    padding-left: 10px; padding-right: 10px; spacing: 8px;",
+        '                    Image { source: @image-url("icons/ic_action_search_dark.png"); width: 18px; height: 18px; }',
+        '                    Text { text: "搜索地点…"; color: #37474f; font-size: 14px; }',
+        "                }",
+        "                TouchArea { clicked => { root.control-activated(\"搜索地点\"); } }",
+        "            }",
+        "            // 右侧悬浮缩放按钮",
+        "            Rectangle {",
+        "                x: parent.width - 52px; y: 60px; width: 44px; height: 92px;",
+        "                background: rgba(255, 255, 255, 0.92); border-radius: 6px;",
+        "                VerticalLayout {",
+        '                    Button { text: "+"; clicked => { root.control-activated("放大"); } }',
+        '                    Button { text: "−"; clicked => { root.control-activated("缩小"); } }',
+        "                }",
+        "            }",
+        "            // 右下悬浮定位按钮",
+        "            Rectangle {",
+        "                x: parent.width - 60px; y: parent.height - 60px; width: 48px; height: 48px;",
+        "                background: rgba(255, 255, 255, 0.92); border-radius: 24px;",
+        '                Image { source: @image-url("icons/ic_map.png"); width: 26px; height: 26px; x: 11px; y: 11px; }',
+        "                TouchArea { clicked => { root.locate-pressed(); root.control-activated(\"我的位置\"); } }",
+        "            }",
         "        }",
+    ]
+    for idx in range(1, len(MOBILE_PAGES)):
+        lines += [
+            f"        if root.page == {idx} : ScrollView {{",
+            "            VerticalLayout {",
+            "                spacing: 4px;",
+        ]
+        lines.extend(buckets[idx])
+        lines += [
+            "            }",
+            "        }",
+            "",
+        ]
+    lines += [
+        '        Text { text: root.hint; font-size: 12px; }',
         "    }",
         "}",
         "",
     ]
     _ = OUT_MOBILE.write_text("\n".join(lines), encoding="utf-8")
-    print(f"mobile: {count} controls -> {OUT_MOBILE}")
+    print(f"mobile: {count} controls in {len(MOBILE_PAGES)} pages -> {OUT_MOBILE}")
 
 
 DESKTOP_EXTRA = [
@@ -320,6 +492,52 @@ def java_ui_strings() -> list[tuple[str, str]]:
     return found
 
 
+# 桌面端控件目录复用手机端图标集：按文案关键词映射到同一套 MOBILE_ICON_NAMES。
+# 顺序敏感，先匹配到的优先；所有取值都必须在手机端图标集内（PNG 已随手机端移植导出）。
+TEXT_ICON_HINTS: list[tuple[tuple[str, ...], str]] = [
+    (("搜索", "查找"), "ic_action_search_dark"),
+    (("收藏", "书签"), "ic_action_favorite"),
+    (("设置", "偏好", "单位", "语言"), "ic_action_settings"),
+    (("关闭",), "ic_action_close"),
+    (("取消",), "ic_action_close_rounded"),
+    (("删除", "移除", "清除"), "ic_action_remove"),
+    (("添加", "新建", "放大", "增加"), "ic_action_plus"),
+    (("缩小",), "ic_action_remove"),
+    (("返回", "上一步"), "ic_arrow_back"),
+    (("前进", "下一步"), "ic_arrow_forward"),
+    (("地图", "图层"), "ic_map"),
+    (("导航", "驾车", "出行"), "ic_action_car_dark"),
+    (("路线", "行程", "转向"), "ic_direction_arrow"),
+    (("信息", "关于", "帮助"), "ic_action_info_dark"),
+    (("世界", "全球", "昼夜"), "ic_world_globe_dark"),
+    (("菜单", "主菜单"), "ic_overflow_menu_white"),
+    (("完成", "确定", "保存", "应用"), "ic_action_done"),
+    (("编辑", "重命名", "复制"), "ic_action_edit_dark"),
+    (("停止", "录制", "记录"), "ic_action_rec_stop"),
+    (("时间", "计时"), "ic_action_time_16"),
+    (("距离", "里程"), "ic_action_distance_16"),
+    (("文件夹", "目录", "下载"), "ic_action_folder"),
+    (("稍后",), "ic_action_read_later_fill"),
+    (("阅读", "文章"), "ic_action_read_article"),
+    (("纬度", "坐标"), "ic_action_coordinates_latitude"),
+    (("经度",), "ic_action_coordinates_longitude"),
+    (("区域", "多边形", "边界"), "ic_action_polygom_dark"),
+    (("移动", "排序"), "ic_action_item_move"),
+    (("向下",), "ic_action_arrow_down"),
+    (("向上",), "ic_action_arrow_up"),
+]
+
+
+def icon_for_text(text: str) -> str:
+    """按文案语义返回手机端图标名（必须在 MOBILE_ICON_NAMES 内），无匹配返回空串。"""
+    for keywords, icon in TEXT_ICON_HINTS:
+        if icon not in MOBILE_ICON_NAMES:
+            continue
+        if any(word in text for word in keywords):
+            return icon
+    return ""
+
+
 def desktop_kind(text: str) -> str:
     if any(word in text for word in ("显示", "启用", "自动", "跟随", "仅已", "不播报", "在线路由")):
         return "CheckBox"
@@ -337,26 +555,114 @@ def desktop_kind(text: str) -> str:
 
 
 def generate_desktop() -> None:
+    # 布局参考 nav-desktop（ChromeLayout：地图铺满 + 绝对定位悬浮岛）与 OsmAnd 手机端：
+    # 左上搜索栏/类别 chips、右侧 8 颗圆钮、左下路线卡、底部状态条/坐标读数；
+    # 全部控件文案收进「控件目录」悬浮面板，由右侧菜单钮开关，不丢失原有内容。
     lines = [
         "// 由 tools/gen_ui_from_osmand.py 从 E:/Osmand/nav-desktop 自动生成，请勿手改。",
         'import { Button, LineEdit, CheckBox, ScrollView } from "std-widgets.slint";',
         "",
-        "// nav-desktop 桌面形态：主菜单 13 段、14 浮层、20+ 对话框的全部可见文案。",
-        "// 控件文案来自 src/main/**/*.java 的中文字符串字面量，并补充主菜单/快捷芯片/右列按钮。",
+        "// nav-desktop 桌面形态：地图铺满 + 悬浮控件岛；全量控件文案收进可开关的「控件目录」。",
+        "// 布局参考 ChromeLayout.java + OsmAnd 手机端，文案来自 src/main/**/*.java 的中文字符串。",
         "export component DesktopApp inherits Window {",
         "    width: 1280px;",
         "    height: 800px;",
         '    title: "OsmAnd 桌面导航（Slint 复刻）";',
-        '    in-out property <string> hint: "桌面 UI 已加载 nav-desktop 控件目录";',
+        '    in-out property <string> hint: "点右侧菜单展开控件目录，点左上放大镜展开搜索";',
         "    in-out property <image> map-frame;",
+        "    in-out property <bool> search-open: true;",
+        "    in-out property <bool> catalog-open: false;",
+        '    in-out property <string> coord-text: "22.19870°N  113.54390°E";',
+        '    in-out property <string> map-info: "zoom 15 · Macao_asia.obf";',
         "    callback locate-pressed();",
         "    callback control-activated(string);",
-        "    ScrollView {",
-        "        VerticalLayout {",
-        "            spacing: 4px;",
-        '            Button { text: "我的位置"; clicked => { root.locate-pressed(); root.control-activated("我的位置"); } }',
-        '            Image { source: root.map-frame; width: 240px; height: 400px; }',
+        "    callback search-toggled();",
+        "    callback catalog-toggled();",
+        "",
+        "    // 底层：真实 OBF 地图帧铺满整个窗口。",
+        "    Image { source: root.map-frame; width: 100%; height: 100%; }",
+        "",
+        "    // 左上搜索栏（展开态）：放大镜 + 输入框 + 收起钮。",
+        "    if root.search-open : Rectangle {",
+        "        x: 12px; y: 12px; width: 560px; height: 46px;",
+        "        background: rgba(255, 255, 255, 0.94); border-radius: 8px;",
+        "        HorizontalLayout {",
+        "            padding-left: 8px; padding-right: 8px; spacing: 6px;",
+        '            Image { source: @image-url("icons/ic_action_search_dark.png"); width: 20px; height: 20px; }',
         '            LineEdit { text: "搜索地点…"; }',
+        '            Button { text: "×"; clicked => { root.search-toggled(); } }',
+        "        }",
+        "    }",
+        "    // 类别 chips 条（展开态）。",
+        "    if root.search-open : Rectangle {",
+        "        x: 12px; y: 64px; width: 560px; height: 38px;",
+        "        background: rgba(255, 255, 255, 0.92); border-radius: 8px;",
+        "        HorizontalLayout { padding: 4px; spacing: 4px;",
+    ]
+    for chip in ("加油站", "停车场", "美食", "酒店", "厕所", "超市", "地铁站", "景点"):
+        lines.append(
+            f'            Button {{ text: "{chip}"; clicked => {{ root.control-activated("{chip}"); }} }}'
+        )
+    lines += [
+        "        }",
+        "    }",
+        "    // 收起态搜索圆钮。",
+        "    if !root.search-open : Rectangle {",
+        "        x: 12px; y: 12px; width: 46px; height: 46px;",
+        "        background: rgba(255, 255, 255, 0.94); border-radius: 23px;",
+        '        Image { source: @image-url("icons/ic_action_search_dark.png"); width: 24px; height: 24px; x: 11px; y: 11px; }',
+        "        TouchArea { clicked => { root.search-toggled(); } }",
+        "    }",
+        "    // 右侧圆钮列：定位 / 放大 / 缩小 / 正北 / 路线 / 网格 / 昼夜 / 菜单。",
+    ]
+    # (图标, 点击动作)；菜单钮切换控件目录浮层。
+    right_buttons = [
+        ("ic_map", 'root.locate-pressed(); root.control-activated("我的位置");'),
+        ("ic_action_plus", 'root.control-activated("放大");'),
+        ("ic_action_remove", 'root.control-activated("缩小");'),
+        ("ic_direction_arrow", 'root.control-activated("正北朝上");'),
+        ("ic_action_car_dark", 'root.control-activated("路线");'),
+        ("ic_world_globe_dark", 'root.control-activated("网格");'),
+        ("ic_action_info_dark", 'root.control-activated("夜间");'),
+        ("ic_overflow_menu_white", 'root.catalog-toggled();'),
+    ]
+    for i, (icon, action) in enumerate(right_buttons):
+        y = 12 + i * 56
+        lines += [
+            "    Rectangle {",
+            f"        x: 1216px; y: {y}px; width: 46px; height: 46px;",
+            "        background: rgba(255, 255, 255, 0.94); border-radius: 23px;",
+            f'        Image {{ source: @image-url("icons/{icon}.png"); width: 24px; height: 24px; x: 11px; y: 11px; }}',
+            f"        TouchArea {{ clicked => {{ {action} }} }}",
+            "    }",
+        ]
+    lines += [
+        "    // 左下路线总览卡。",
+        "    Rectangle {",
+        "        x: 12px; y: 690px; width: 360px; height: 76px;",
+        "        background: rgba(255, 255, 255, 0.94); border-radius: 8px;",
+        "        VerticalLayout { padding: 8px; spacing: 2px;",
+        '            Text { text: "路线总览 · 3.2 km / 15 min"; font-size: 15px; }',
+        "            Text { text: root.hint; font-size: 12px; overflow: elide; }",
+        '            Button { text: "出发"; clicked => { root.control-activated("路线"); } }',
+        "        }",
+        "    }",
+        "    // 右下坐标读数卡。",
+        "    Rectangle {",
+        "        x: 1000px; y: 690px; width: 268px; height: 76px;",
+        "        background: rgba(255, 255, 255, 0.9); border-radius: 8px;",
+        "        VerticalLayout { padding: 8px;",
+        '            Text { text: root.coord-text; font-size: 14px; overflow: elide; }',
+        '            Text { text: root.map-info; font-size: 12px; overflow: elide; }',
+        "        }",
+        "    }",
+        "    // 控件目录浮层（右侧菜单钮开关）。",
+        "    if root.catalog-open : Rectangle {",
+        "        x: 250px; y: 48px; width: 740px; height: 620px;",
+        "        background: rgba(255, 255, 255, 0.97); border-radius: 8px;",
+        "        VerticalLayout { padding: 8px; spacing: 4px;",
+        "            ScrollView {",
+        "                VerticalLayout { spacing: 4px;",
     ]
 
     seen: set[str] = set()
@@ -371,12 +677,24 @@ def generate_desktop() -> None:
         comment = text.splitlines()[0][:60]
         lines.append(f'            // {esc(comment)}')
         safe = esc(text)
-        if kind == "Button":
-            lines.append(f'            Button {{ text: "{safe}"; clicked => {{ root.control-activated("{safe}"); }} }}')
-        elif kind == "CheckBox":
-            lines.append(f'            CheckBox {{ text: "{safe}"; checked: false; toggled => {{ root.control-activated("{safe}"); }} }}')
+        icon = icon_for_text(text)
+        if icon:
+            # 复用手机端图标：文案与图标并排，沿用同一套 ui/icons/*.png。
+            lines.append('            HorizontalLayout { spacing: 6px;')
+            lines.append(
+                f'                Image {{ source: @image-url("icons/{icon}.png"); width: 16px; height: 16px; }}'
+            )
+            pad = "                "
         else:
-            lines.append(f'            Text {{ text: "{safe}"; }}')
+            pad = "            "
+        if kind == "Button":
+            lines.append(f'{pad}Button {{ text: "{safe}"; clicked => {{ root.control-activated("{safe}"); }} }}')
+        elif kind == "CheckBox":
+            lines.append(f'{pad}CheckBox {{ text: "{safe}"; checked: false; toggled => {{ root.control-activated("{safe}"); }} }}')
+        else:
+            lines.append(f'{pad}Text {{ text: "{safe}"; }}')
+        if icon:
+            lines.append('            }')
         count += 1
 
     lines.append('            Text { text: "=== 核心壳 / 快捷项 ==="; font-size: 13px; }')
@@ -392,6 +710,9 @@ def generate_desktop() -> None:
         emit(text)
 
     lines += [
+        "                }",
+        "            }",
+        '            Button { text: "关闭目录"; clicked => { root.catalog-toggled(); } }',
         "        }",
         "    }",
         "}",
@@ -403,4 +724,5 @@ def generate_desktop() -> None:
 
 if __name__ == "__main__":
     generate_desktop()
+    export_mobile_icons()
     generate_mobile()

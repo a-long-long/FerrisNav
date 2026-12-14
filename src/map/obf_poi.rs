@@ -188,7 +188,7 @@ pub fn category_tags(kw: &str) -> Vec<(&'static str, &'static str)> {
     match kw {
         "加油" | "加油站" => vec![("amenity", "fuel")],
         "停车" | "停车场" => vec![("amenity", "parking")],
-        "餐饮" | "餐厅" | "吃饭" => vec![("amenity", "restaurant"), ("amenity", "cafe"), ("amenity", "fast_food")],
+        "餐饮" | "餐厅" | "吃饭" | "美食" => vec![("amenity", "restaurant"), ("amenity", "cafe"), ("amenity", "fast_food")],
         "酒店" | "宾馆" => vec![("tourism", "hotel")],
         "医院" => vec![("amenity", "hospital"), ("amenity", "doctors")],
         "银行" | "ATM" => vec![("amenity", "bank"), ("amenity", "atm")],
@@ -197,6 +197,7 @@ pub fn category_tags(kw: &str) -> Vec<(&'static str, &'static str)> {
         "充电" => vec![("amenity", "charging_station")],
         "厕所" | "公厕" => vec![("amenity", "toilets")],
         "超市" => vec![("shop", "supermarket")],
+        "地铁站" | "地铁" => vec![("railway", "station"), ("railway", "subway_entrance")],
         "景点" | "旅游" => vec![("tourism", "")],
         _ => vec![],
     }
