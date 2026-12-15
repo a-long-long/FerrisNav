@@ -92,19 +92,62 @@ EN_STRINGS = load_strings("values")
 ZH_STRINGS = load_strings("values-zh-rCN")
 
 
-def resolve_text(value: str | None, design: str | None, ident: str) -> str:
-    if value:
-        if value.startswith("@string/"):
-            name = value.split("/", 1)[1]
-            return ZH_STRINGS.get(name) or EN_STRINGS.get(name) or name
-        if value.startswith("@android:string/"):
-            return value.split("/", 1)[1]
-        if value.startswith("@"):
-            return value
-        return value
-    if design:
-        return design
-    return ident
+ID_WORDS = {
+    "icon": "图标", "img": "图片", "image": "图片", "button": "按钮", "btn": "按钮",
+    "edit": "输入", "text": "文本", "name": "名称", "checkbox": "复选", "check": "复选",
+    "radio": "单选", "spinner": "选择", "list": "列表", "menu": "菜单", "search": "搜索",
+    "arrow": "箭头", "action": "操作", "item": "项", "error": "错误", "widget": "控件",
+    "direction": "方向", "secondary": "次要", "app": "应用", "version": "版本",
+    "points": "点数", "count": "数量", "field": "字段", "message": "消息",
+    "password": "密码", "title": "标题", "label": "标签", "primary": "主",
+    "cancel": "取消", "ok": "确定", "close": "关闭", "done": "完成", "back": "返回",
+    "next": "下一步", "map": "地图", "route": "路线", "nav": "导航", "file": "文件",
+    "folder": "目录", "month": "月份", "reports": "报告", "view": "视图",
+    "noname": "未命名",
+}
+KIND_LABEL = {
+    "Button": "按钮", "CheckBox": "复选框", "LineEdit": "输入框",
+    "ComboBox": "选择框", "Slider": "滑块",
+}
+
+
+def label_from_id(ident: str, tag: str = "") -> str:
+    """把 XML id 回退成可读标签，避免生成 Button { text: "name_edit" } 这类占位文案。"""
+    if not ident:
+        return KIND_LABEL.get(tag, "控件")
+    whole = ID_WORDS.get(ident.lower())
+    if whole:
+        return whole
+    parts = [
+        p for p in re.sub(r"(?<=[a-z0-9])(?=[A-Z])", "_", ident).split("_") if p
+    ]
+    words = [ID_WORDS.get(p.lower(), p) for p in parts]
+    if not words:
+        return KIND_LABEL.get(tag, "控件")
+    if all(CJK.match(w) for w in words):
+        return "".join(words)
+    return " ".join(words)
+
+
+def resolve_string(name: str) -> str:
+    """解析 @string/name：优先简体中文，其次英文，最后回退为可读标签。"""
+    return ZH_STRINGS.get(name) or EN_STRINGS.get(name) or label_from_id(name, "Text")
+
+
+def resolve_text(value: str | None, design: str | None, ident: str, tag: str = "") -> str:
+    raw = value or design
+    if not raw:
+        return label_from_id(ident, tag)
+    if raw.startswith("@string/"):
+        return resolve_string(raw.split("/", 1)[1])
+    if raw.startswith("@android:string/"):
+        return raw.split("/", 1)[1]
+    if raw.startswith("@null"):
+        return label_from_id(ident, tag)
+    # 源码里直接写 app_version / NoName 这类资源名时，同样转成可读标签。
+    if re.fullmatch(r"[A-Za-z0-9_]+", raw):
+        return label_from_id(raw, tag)
+    return raw
 
 
 def clean_id(raw: str) -> str:
@@ -190,7 +233,7 @@ def parse_element(el: ET.Element, stack: frozenset[Path], depth: int) -> list[No
     icon = icon_raw.split("/")[-1] if icon_raw.startswith(("@drawable/", "@mipmap/")) else ""
     value = attrs.get("text") or attrs.get("hint") or attrs.get("contentDescription")
     design = attrs.get("tools:text")
-    text = resolve_text(value, design, ident)
+    text = resolve_text(value, design, ident, local_name(el.tag))
     visible = attrs.get("visibility", "visible") != "gone"
 
     node: Node = {
@@ -207,39 +250,69 @@ def parse_element(el: ET.Element, stack: frozenset[Path], depth: int) -> list[No
 
 def emit_node(node: Node, lines: list[str], indent: int) -> None:
     pad = " " * indent
-    kind = node["kind"]
+    # gone 节点在 Android 上不参与布局，生成物里也不应作为可见控件出现。
     if not node["visible"]:
         lines.append(f"{pad}// gone: {node['tag']} {node['id']}")
+        return
+    kind = node["kind"]
     if kind in {"vbox", "hbox"}:
+        # 没有任何子节点（或子节点全被过滤）的布局壳对界面没有贡献。
+        if not node["children"]:
+            return
+        children: list[str] = []
+        for child in node["children"]:
+            emit_node(child, children, indent + 4)
+        # 只有 gone 注释、没有任何真实控件的布局壳同样应该丢掉。
+        if not [line for line in children if not line.strip().startswith("//")]:
+            return
         layout = "VerticalLayout" if kind == "vbox" else "HorizontalLayout"
         lines.append(f"{pad}{layout} {{")
         lines.append(f"{pad}    spacing: 2px;")
-        for child in node["children"]:
-            emit_node(child, lines, indent + 4)
+        lines.extend(children)
         lines.append(f"{pad}}}")
+        return
+
+    text = esc(node["text"])
+    # 没有文案也没有 id 的图片按钮，生成后只是空文案按钮，点击结果是 `已触发：`。
+    if kind in {"Button", "CheckBox"} and not text.strip():
         return
 
     comment = f"// {node['tag']}" + (f" #{node['id']}" if node["id"] else "")
     lines.append(f"{pad}{comment}")
     icon = node.get("icon") or ""
     if icon and icon in MOBILE_ICON_NAMES:
+        # 图标与控件并排保留：原来在这里提前 return，会丢掉文案和点击回调。
         lines.append(
-            f'{pad}Image {{ source: @image-url("icons/{icon}.png"); width: 24px; height: 24px; }}'
+            f'{pad}HorizontalLayout {{ spacing: 4px;'
         )
-        return
-    text = esc(node["text"])
+        lines.append(
+            f'{pad}    Image {{ source: @image-url("icons/{icon}.png"); width: 24px; height: 24px; }}'
+        )
+        inner = pad + "    "
+    else:
+        inner = pad
     if kind == "Text":
-        lines.append(f'{pad}Text {{ text: "{text}"; }}')
+        lines.append(f'{inner}Text {{ text: "{text}"; }}')
     elif kind == "Button":
-        lines.append(f'{pad}Button {{ text: "{text}"; clicked => {{ root.control-activated("{text}"); }} }}')
+        lines.append(f'{inner}Button {{ text: "{text}"; clicked => {{ root.control-activated("{text}"); }} }}')
     elif kind == "LineEdit":
-        lines.append(f'{pad}LineEdit {{ text: "{text}"; }}')
+        lines.append(
+            f'{inner}LineEdit {{ text: "{text}"; '
+            'accepted(value) => { root.search-submitted(value); } }'
+        )
     elif kind == "CheckBox":
-        lines.append(f'{pad}CheckBox {{ text: "{text}"; checked: false; toggled => {{ root.control-activated("{text}"); }} }}')
+        lines.append(f'{inner}CheckBox {{ text: "{text}"; checked: false; toggled => {{ root.control-activated("{text}"); }} }}')
     elif kind == "ComboBox":
-        lines.append(f'{pad}ComboBox {{ model: ["{text}"]; current-index: 0; }}')
+        lines.append(
+            f'{inner}ComboBox {{ model: ["{text}"]; current-index: 0; '
+            'selected(value) => { root.combo-selected(value); } }'
+        )
     elif kind == "Slider":
-        lines.append(f"{pad}Slider {{ value: 0; }}")
+        lines.append(
+            f"{inner}Slider {{ value: 0; changed(value) => {{ root.slider-changed(value); }} }}"
+        )
+    if icon and icon in MOBILE_ICON_NAMES:
+        lines.append(f"{pad}}}")
 
 
 # 手机端界面图标：从 OsmAnd 源码的 Android vector drawable 导出 SVG，
@@ -251,10 +324,9 @@ MOBILE_ICON_NAMES = list(dict.fromkeys([
     "ic_arrow_back", "ic_arrow_forward", "ic_action_arrow_down", "ic_action_arrow_up",
     "ic_action_close", "ic_action_close_rounded", "ic_action_plus", "ic_action_remove",
     "ic_action_done", "ic_action_edit_dark", "ic_action_favorite", "ic_action_folder",
-    "ic_action_coordinates_latitude", "ic_action_coordinates_longitude",
-    "ic_action_polygom_dark", "ic_direction_arrow", "ic_action_time_16",
+    "ic_action_coordinates_latitude", "ic_action_polygom_dark",
+    "ic_direction_arrow", "ic_action_time_16",
     "ic_action_distance_16", "ic_action_item_move", "ic_action_rec_stop",
-    "ic_action_read_later_fill", "ic_action_read_article",
 ]))
 ANDROID_NS = "http://schemas.android.com/apk/res/android"
 
@@ -320,13 +392,81 @@ def mobile_page(rel: str) -> int:
     return len(MOBILE_PAGES) - 1
 
 
+def emit_panel(lines: list[str], pad: str, x: int, y: int, width: int, height: int) -> None:
+    """双形态共用的管理面板浮层：顶部页签 + 输入框 + 滚动行/动作列表 + 轮询 Timer。"""
+    tab_rows = [
+        [("收藏", "favorites"), ("历史", "history"), ("标记", "markers"),
+         ("停车", "parking"), ("GPX", "gpx")],
+        [("图层", "layers"), ("设置", "settings"), ("下载", "downloads"),
+         ("语音", "voice"), ("工具", "tools")],
+    ]
+    lines += [
+        f'{pad}if root.panel-open : Rectangle {{',
+        f'{pad}    x: {x}px; y: {y}px; width: {width}px; height: {height}px;',
+        f'{pad}    background: rgba(255, 255, 255, 0.98); border-radius: 10px;',
+        f'{pad}    border-width: 1px; border-color: #90a4ae;',
+        f'{pad}    VerticalLayout {{',
+        f'{pad}        padding: 10px; spacing: 6px;',
+        f'{pad}        HorizontalLayout {{ spacing: 6px;',
+        f'{pad}            Text {{ text: root.panel-title; font-size: 18px; vertical-alignment: center; }}',
+        f'{pad}            Button {{ text: "关闭"; clicked => {{ root.panel-closed(); }} }}',
+        f'{pad}        }}',
+    ]
+    for row in tab_rows:
+        lines.append(f'{pad}        HorizontalLayout {{ spacing: 4px;')
+        for label, key in row:
+            lines.append(
+                f'{pad}            Button {{ text: "{label}"; clicked => {{ root.panel-opened("{key}"); }} }}'
+            )
+        lines.append(f'{pad}        }}')
+    lines += [
+        f'{pad}        if root.panel-show-input : HorizontalLayout {{ spacing: 4px;',
+        f'{pad}            LineEdit {{ text: root.panel-input; placeholder-text: root.panel-placeholder; accepted(t) => {{ root.panel-input-submitted(t); }} }}',
+        f'{pad}            Button {{ text: "确定"; clicked => {{ root.panel-input-submitted(root.panel-input); }} }}',
+        f'{pad}        }}',
+        f'{pad}        ScrollView {{',
+        f'{pad}            VerticalLayout {{ spacing: 4px;',
+        f'{pad}                for l[idx] in root.panel-lines : HorizontalLayout {{ spacing: 4px;',
+        f'{pad}                    Button {{ text: l; clicked => {{ root.panel-row-activated(idx); }} }}',
+        f'{pad}                    if root.panel-deletable : Button {{ text: "删除"; clicked => {{ root.panel-row-deleted(idx); }} }}',
+        f'{pad}                }}',
+        f'{pad}                for a[idx] in root.panel-actions : Button {{ text: a; clicked => {{ root.panel-action-activated(idx); }} }}',
+        f'{pad}            }}',
+        f'{pad}        }}',
+        f'{pad}        Timer {{ interval: 1s; running: root.panel-open; triggered => {{ root.panel-polled(); }} }}',
+        f'{pad}    }}',
+        f'{pad}}}',
+    ]
+
+
+PANEL_PROPERTIES = [
+    "    in-out property <bool> panel-open: false;",
+    '    in-out property <string> panel-title: "管理面板";',
+    "    in-out property <[string]> panel-actions: [];",
+    "    in-out property <[string]> panel-lines: [];",
+    '    in-out property <string> panel-input: "";',
+    '    in-out property <string> panel-placeholder: "输入内容…";',
+    "    in-out property <bool> panel-deletable: false;",
+    "    in-out property <bool> panel-show-input: false;",
+    "    callback panel-closed();",
+    "    callback panel-opened(string);",
+    "    callback panel-tab-activated(int);",
+    "    callback panel-action-activated(int);",
+    "    callback panel-row-activated(int);",
+    "    callback panel-row-deleted(int);",
+    "    callback panel-input-submitted(string);",
+    "    callback panel-polled();",
+]
+
+
 def generate_mobile() -> None:
     page_icons = [
         "ic_map", "ic_action_car_dark", "ic_action_settings",
         "ic_overflow_menu_white", "ic_action_info_dark", "ic_world_globe_dark",
     ]
     PAGE_ICONS = page_icons  # noqa: N806 - 生成脚本内的页面→图标映射
-    buckets: list[list[str]] = [[] for _ in MOBILE_PAGES]
+    # 地图页（0）由主地图 UI 自己构造，目录只填 1~5 页。
+    buckets: dict[int, list[str]] = {idx: [] for idx in range(1, len(MOBILE_PAGES))}
     count = 0
 
     for path in sorted(ANDROID.glob("res/layout*/*.xml")):
@@ -334,12 +474,18 @@ def generate_mobile() -> None:
         if not nodes:
             continue
         rel = path.relative_to(ANDROID).as_posix()
-        section = [f"            // === {rel} ===",
-                   f'            Text {{ text: "=== {esc(rel)} ==="; font-size: 13px; }}']
+        body: list[str] = []
         for node in nodes:
-            emit_node(node, section, 12)
-            count += 1
-        buckets[mobile_page(rel)].extend(section)
+            before = len(body)
+            emit_node(node, body, 12)
+            if len(body) > before:
+                count += 1
+        # 只有标题、没有真实控件的 section 不生成（节点被 gone/空布局/空文案过滤）。
+        if any(not line.strip().startswith("//") for line in body):
+            section = [f"            // === {rel} ===",
+                       f'            Text {{ text: "=== {esc(rel)} ==="; font-size: 13px; }}']
+            section.extend(body)
+            buckets[mobile_page(rel)].extend(section)
 
     # 菜单 XML 的 item 归入「菜单」页，保留原有可点击行为。
     for path in sorted(ANDROID.glob("res/menu*/*.xml")):
@@ -348,19 +494,22 @@ def generate_mobile() -> None:
         except ET.ParseError:
             continue
         rel = path.relative_to(ANDROID).as_posix()
-        section = [f"            // === {rel} ===",
-                   f'            Text {{ text: "=== {esc(rel)} ==="; font-size: 13px; }}']
+        items: list[str] = []
         for item in root.iter():
             if local_name(item.tag) != "item":
                 continue
             a = element_attrs(item)
-            title = resolve_text(a.get("title"), None, clean_id(a.get("id", "")))
-            section.append(
+            title = resolve_text(a.get("title"), None, clean_id(a.get("id", "")), "Button")
+            items.append(
                 f'            Button {{ text: "{esc(title)}"; '
                 f'clicked => {{ root.control-activated("{esc(title)}"); }} }}'
             )
             count += 1
-        buckets[3].extend(section)
+        if items:
+            section = [f"            // === {rel} ===",
+                       f'            Text {{ text: "=== {esc(rel)} ==="; font-size: 13px; }}']
+            section.extend(items)
+            buckets[3].extend(section)
 
     lines = [
         "// 由 tools/gen_ui_from_osmand.py 从 E:/Osmand/OsmAnd/OsmAnd 自动生成，请勿手改。",
@@ -377,10 +526,26 @@ def generate_mobile() -> None:
         '    in-out property <string> page-title: "地图";',
         "    in-out property <int> page: 0;",
         "    in-out property <image> map-frame;",
+        "    in-out property <[string]> search-results: [];",
+        '    in-out property <string> route-text: "尚未规划路线";',
+        "    property <length> drag-last-x: 0px;",
+        "    property <length> drag-last-y: 0px;",
         "    callback locate-pressed();",
         "    callback control-activated(string);",
         "    callback page-selected(int);",
+        "    callback search-submitted(string);",
+        "    callback combo-selected(string);",
+        "    callback slider-changed(float);",
+        "    callback result-focused(int);",
+        "    callback result-destination(int);",
+        "    callback route-started();",
+        "    callback route-stopped();",
+        "    callback map-panned(float, float);",
+        "    callback map-clicked(float, float, float, float);",
+        *PANEL_PROPERTIES,
         "",
+        "    Rectangle {",
+        "        width: 100%; height: 100%;",
         "    VerticalLayout {",
         "        spacing: 4px;",
     ]
@@ -407,6 +572,7 @@ def generate_mobile() -> None:
             f'            if root.page == {idx} : Image {{ source: @image-url("icons/{icon}.png"); width: 24px; height: 24px; }}'
         )
     lines.append('            Text { text: root.page-title; font-size: 18px; }')
+    lines.append('            Button { text: "管理"; clicked => { root.panel-opened("settings"); } }')
     lines.append("        }")
     # 地图页：真实 OBF 帧铺满 + 悬浮控件（搜索栏 / 缩放 / 定位），接近 OsmAnd 主界面形态。
     lines += [
@@ -414,6 +580,27 @@ def generate_mobile() -> None:
         "        if root.page == 0 : Rectangle {",
         "            vertical-stretch: 1;",
         "            Image { source: root.map-frame; width: 100%; height: 100%; }",
+        "            // 地图手势层：拖动平移、点击查询、滚轮缩放。",
+        "            map-touch := TouchArea {",
+        "                width: 100%; height: 100%;",
+        "                pointer-event(event) => {",
+        "                    if (event.kind == PointerEventKind.down) {",
+        "                        root.drag-last-x = map-touch.mouse-x;",
+        "                        root.drag-last-y = map-touch.mouse-y;",
+        "                    }",
+        "                }",
+        "                moved => {",
+        "                    root.map-panned((map-touch.mouse-x - root.drag-last-x) / map-touch.width * 480, (map-touch.mouse-y - root.drag-last-y) / map-touch.height * 640);",
+        "                    root.drag-last-x = map-touch.mouse-x;",
+        "                    root.drag-last-y = map-touch.mouse-y;",
+        "                }",
+        "                clicked => { root.map-clicked(map-touch.pressed-x / map-touch.width * 480, map-touch.pressed-y / map-touch.height * 640, 480, 640); }",
+        "                scroll-event(event) => {",
+        "                    if (event.delta-y < 0) { root.control-activated(\"放大\"); }",
+        "                    else if (event.delta-y > 0) { root.control-activated(\"缩小\"); }",
+        "                    return accept;",
+        "                }",
+        "            }",
         "            // 顶部悬浮搜索栏",
         "            Rectangle {",
         "                x: 8px; y: 8px; width: parent.width - 16px; height: 40px;",
@@ -421,9 +608,35 @@ def generate_mobile() -> None:
         "                HorizontalLayout {",
         "                    padding-left: 10px; padding-right: 10px; spacing: 8px;",
         '                    Image { source: @image-url("icons/ic_action_search_dark.png"); width: 18px; height: 18px; }',
-        '                    Text { text: "搜索地点…"; color: #37474f; font-size: 14px; }',
+        '                    search-input := LineEdit { text: ""; placeholder-text: "搜索地点…"; accepted(value) => { root.search-submitted(value); } }',
+        '                    Button { text: "搜索"; clicked => { root.search-submitted(search-input.text); } }',
         "                }",
-        "                TouchArea { clicked => { root.control-activated(\"搜索地点\"); } }",
+        "            }",
+        "            // 类别快捷 chips（点击触发类别 POI 搜索）。",
+        "            Rectangle {",
+        "                x: 8px; y: 52px; width: parent.width - 76px; height: 30px;",
+        "                background: rgba(255, 255, 255, 0.92); border-radius: 6px;",
+        "                HorizontalLayout { padding: 2px; spacing: 2px;",
+        '                    Button { text: "加油站"; clicked => { root.control-activated("加油站"); } }',
+        '                    Button { text: "停车场"; clicked => { root.control-activated("停车场"); } }',
+        '                    Button { text: "美食"; clicked => { root.control-activated("美食"); } }',
+        '                    Button { text: "酒店"; clicked => { root.control-activated("酒店"); } }',
+        "                }",
+        "            }",
+        "            // 搜索结果列表：点击条目定位，点「终点」设为路线目的地。",
+        "            if root.search-results.length > 0 : Rectangle {",
+        "                x: 8px; y: 88px; width: parent.width - 76px; height: 150px;",
+        "                background: rgba(255, 255, 255, 0.95); border-radius: 6px;",
+        "                VerticalLayout { padding: 4px; spacing: 4px;",
+        "                    ScrollView {",
+        "                        VerticalLayout { spacing: 4px;",
+        "                            for r[idx] in root.search-results : HorizontalLayout { spacing: 4px;",
+        "                                Button { text: r; clicked => { root.result-focused(idx); } }",
+        "                                Button { text: \"终点\"; clicked => { root.result-destination(idx); } }",
+        "                            }",
+        "                        }",
+        "                    }",
+        "                }",
         "            }",
         "            // 右侧悬浮缩放按钮",
         "            Rectangle {",
@@ -434,12 +647,31 @@ def generate_mobile() -> None:
         '                    Button { text: "−"; clicked => { root.control-activated("缩小"); } }',
         "                }",
         "            }",
+        "            // 罗盘/正北朝上按钮。",
+        "            Rectangle {",
+        "                x: parent.width - 52px; y: 160px; width: 44px; height: 40px;",
+        "                background: rgba(255, 255, 255, 0.92); border-radius: 6px;",
+        '                Button { text: "北"; clicked => { root.control-activated("正北朝上"); } }',
+        "            }",
+        "            // 底部路线/导航 HUD",
+        "            Rectangle {",
+        "                x: 8px; y: parent.height - 124px; width: parent.width - 76px; height: 66px;",
+        "                background: rgba(255, 255, 255, 0.92); border-radius: 6px;",
+        "                VerticalLayout { padding: 4px; spacing: 2px;",
+        "                    Text { text: root.route-text; font-size: 12px; overflow: elide; }",
+        "                    HorizontalLayout { spacing: 4px;",
+        '                        Button { text: "出发"; clicked => { root.route-started(); } }',
+        '                        Button { text: "停止"; clicked => { root.route-stopped(); } }',
+        '                        Button { text: "配置"; clicked => { root.panel-opened("settings"); } }',
+        "                    }",
+        "                }",
+        "            }",
         "            // 右下悬浮定位按钮",
         "            Rectangle {",
         "                x: parent.width - 60px; y: parent.height - 60px; width: 48px; height: 48px;",
         "                background: rgba(255, 255, 255, 0.92); border-radius: 24px;",
         '                Image { source: @image-url("icons/ic_map.png"); width: 26px; height: 26px; x: 11px; y: 11px; }',
-        "                TouchArea { clicked => { root.locate-pressed(); root.control-activated(\"我的位置\"); } }",
+        "                TouchArea { clicked => { root.locate-pressed(); } }",
         "            }",
         "        }",
     ]
@@ -457,6 +689,10 @@ def generate_mobile() -> None:
         ]
     lines += [
         '        Text { text: root.hint; font-size: 12px; }',
+        "    }",
+    ]
+    emit_panel(lines, "        ", 12, 84, 456, 620)
+    lines += [
         "    }",
         "}",
         "",
@@ -517,10 +753,7 @@ TEXT_ICON_HINTS: list[tuple[tuple[str, ...], str]] = [
     (("时间", "计时"), "ic_action_time_16"),
     (("距离", "里程"), "ic_action_distance_16"),
     (("文件夹", "目录", "下载"), "ic_action_folder"),
-    (("稍后",), "ic_action_read_later_fill"),
-    (("阅读", "文章"), "ic_action_read_article"),
-    (("纬度", "坐标"), "ic_action_coordinates_latitude"),
-    (("经度",), "ic_action_coordinates_longitude"),
+    (("纬度", "坐标", "经度"), "ic_action_coordinates_latitude"),
     (("区域", "多边形", "边界"), "ic_action_polygom_dark"),
     (("移动", "排序"), "ic_action_item_move"),
     (("向下",), "ic_action_arrow_down"),
@@ -574,27 +807,76 @@ def generate_desktop() -> None:
         "    in-out property <bool> catalog-open: false;",
         '    in-out property <string> coord-text: "22.19870°N  113.54390°E";',
         '    in-out property <string> map-info: "zoom 15 · Macao_asia.obf";',
+        "    in-out property <string> search-text: \"\";",
+        "    in-out property <[string]> search-results: [];",
+        "    in-out property <string> route-text: \"尚未规划路线\";",
+        "    property <length> drag-last-x: 0px;",
+        "    property <length> drag-last-y: 0px;",
         "    callback locate-pressed();",
         "    callback control-activated(string);",
         "    callback search-toggled();",
         "    callback catalog-toggled();",
+        "    callback search-submitted(string);",
+        "    callback result-focused(int);",
+        "    callback result-destination(int);",
+        "    callback route-started();",
+        "    callback route-stopped();",
+        "    callback map-panned(float, float);",
+        "    callback map-clicked(float, float, float, float);",
+        *PANEL_PROPERTIES,
+        "",
+        # 根 FocusScope 保证 Ctrl+F 在任何子控件聚焦时都能被捕获。
+        "    forward-focus: keys;",
+        "    keys := FocusScope {",
+        "        focus-on-click: false;",
+        "        capture-key-pressed(event) => {",
+        "            if (event.modifiers.control && (event.text == \"f\" || event.text == \"F\")) {",
+        "                root.search-open = true;",
+        "                search-input.focus();",
+        "                return accept;",
+        "            }",
+        "            return reject;",
+        "        }",
         "",
         "    // 底层：真实 OBF 地图帧铺满整个窗口。",
         "    Image { source: root.map-frame; width: 100%; height: 100%; }",
         "",
+        "    // 地图手势层：拖动平移、点击查询、滚轮缩放。",
+        "    map-touch := TouchArea {",
+        "        width: 100%; height: 100%;",
+        "        pointer-event(event) => {",
+        "            if (event.kind == PointerEventKind.down) {",
+        "                root.drag-last-x = map-touch.mouse-x;",
+        "                root.drag-last-y = map-touch.mouse-y;",
+        "            }",
+        "        }",
+        "        moved => {",
+        "            root.map-panned((map-touch.mouse-x - root.drag-last-x) / map-touch.width * 1280, (map-touch.mouse-y - root.drag-last-y) / map-touch.height * 800);",
+        "            root.drag-last-x = map-touch.mouse-x;",
+        "            root.drag-last-y = map-touch.mouse-y;",
+        "        }",
+        "        clicked => { root.map-clicked(map-touch.pressed-x / map-touch.width * 1280, map-touch.pressed-y / map-touch.height * 800, 1280, 800); }",
+        "        scroll-event(event) => {",
+        "            if (event.delta-y < 0) { root.control-activated(\"放大\"); }",
+        "            else if (event.delta-y > 0) { root.control-activated(\"缩小\"); }",
+        "            return accept;",
+        "        }",
+        "    }",
+        "",
         "    // 左上搜索栏（展开态）：放大镜 + 输入框 + 收起钮。",
-        "    if root.search-open : Rectangle {",
+        "    Rectangle { visible: root.search-open;",
         "        x: 12px; y: 12px; width: 560px; height: 46px;",
         "        background: rgba(255, 255, 255, 0.94); border-radius: 8px;",
         "        HorizontalLayout {",
         "            padding-left: 8px; padding-right: 8px; spacing: 6px;",
         '            Image { source: @image-url("icons/ic_action_search_dark.png"); width: 20px; height: 20px; }',
-        '            LineEdit { text: "搜索地点…"; }',
-        '            Button { text: "×"; clicked => { root.search-toggled(); } }',
+        '            search-input := LineEdit { placeholder-text: "搜索地点…"; text: root.search-text; edited(text) => { root.search-text = text; } accepted(text) => { root.search-submitted(text); } }',
+        '            Button { text: "搜索"; clicked => { root.search-submitted(root.search-text); } }',
+        '            Button { text: "×"; clicked => { root.toggle-search(); } }',
         "        }",
         "    }",
         "    // 类别 chips 条（展开态）。",
-        "    if root.search-open : Rectangle {",
+        "    Rectangle { visible: root.search-open;",
         "        x: 12px; y: 64px; width: 560px; height: 38px;",
         "        background: rgba(255, 255, 255, 0.92); border-radius: 8px;",
         "        HorizontalLayout { padding: 4px; spacing: 4px;",
@@ -606,18 +888,33 @@ def generate_desktop() -> None:
     lines += [
         "        }",
         "    }",
+        "    // 搜索结果列表：点击条目定位，点「终点」设为路线目的地。",
+        "    if root.search-open && root.search-results.length > 0 : Rectangle {",
+        "        x: 12px; y: 108px; width: 560px; height: 210px;",
+        "        background: rgba(255, 255, 255, 0.95); border-radius: 8px;",
+        "        VerticalLayout { padding: 6px; spacing: 4px;",
+        "            ScrollView {",
+        "                VerticalLayout { spacing: 4px;",
+        "                    for r[idx] in root.search-results : HorizontalLayout { spacing: 6px;",
+        "                        Button { text: r; clicked => { root.result-focused(idx); } }",
+        "                        Button { text: \"终点\"; clicked => { root.result-destination(idx); } }",
+        "                    }",
+        "                }",
+        "            }",
+        "        }",
+        "    }",
         "    // 收起态搜索圆钮。",
         "    if !root.search-open : Rectangle {",
         "        x: 12px; y: 12px; width: 46px; height: 46px;",
         "        background: rgba(255, 255, 255, 0.94); border-radius: 23px;",
         '        Image { source: @image-url("icons/ic_action_search_dark.png"); width: 24px; height: 24px; x: 11px; y: 11px; }',
-        "        TouchArea { clicked => { root.search-toggled(); } }",
+        "        TouchArea { clicked => { root.toggle-search(); } }",
         "    }",
         "    // 右侧圆钮列：定位 / 放大 / 缩小 / 正北 / 路线 / 网格 / 昼夜 / 菜单。",
     ]
     # (图标, 点击动作)；菜单钮切换控件目录浮层。
     right_buttons = [
-        ("ic_map", 'root.locate-pressed(); root.control-activated("我的位置");'),
+        ("ic_map", 'root.locate-pressed();'),
         ("ic_action_plus", 'root.control-activated("放大");'),
         ("ic_action_remove", 'root.control-activated("缩小");'),
         ("ic_direction_arrow", 'root.control-activated("正北朝上");'),
@@ -625,6 +922,7 @@ def generate_desktop() -> None:
         ("ic_world_globe_dark", 'root.control-activated("网格");'),
         ("ic_action_info_dark", 'root.control-activated("夜间");'),
         ("ic_overflow_menu_white", 'root.catalog-toggled();'),
+        ("ic_action_settings", 'root.panel-opened("settings");'),
     ]
     for i, (icon, action) in enumerate(right_buttons):
         y = 12 + i * 56
@@ -637,14 +935,17 @@ def generate_desktop() -> None:
             "    }",
         ]
     lines += [
-        "    // 左下路线总览卡。",
+        "    // 左下路线/导航 HUD 卡。",
         "    Rectangle {",
-        "        x: 12px; y: 690px; width: 360px; height: 76px;",
+        "        x: 12px; y: 690px; width: 480px; height: 96px;",
         "        background: rgba(255, 255, 255, 0.94); border-radius: 8px;",
         "        VerticalLayout { padding: 8px; spacing: 2px;",
-        '            Text { text: "路线总览 · 3.2 km / 15 min"; font-size: 15px; }',
+        "            Text { text: root.route-text; font-size: 14px; overflow: elide; }",
         "            Text { text: root.hint; font-size: 12px; overflow: elide; }",
-        '            Button { text: "出发"; clicked => { root.control-activated("路线"); } }',
+        "            HorizontalLayout { spacing: 6px;",
+        '                Button { text: "出发"; clicked => { root.route-started(); } }',
+        '                Button { text: "停止"; clicked => { root.route-stopped(); } }',
+        "            }",
         "        }",
         "    }",
         "    // 右下坐标读数卡。",
@@ -713,6 +1014,19 @@ def generate_desktop() -> None:
         "                }",
         "            }",
         '            Button { text: "关闭目录"; clicked => { root.catalog-toggled(); } }',
+        "        }",
+        "    }",
+    ]
+    emit_panel(lines, "    ", 300, 70, 680, 640)
+    lines += [
+        "    }",
+        # 收起搜索栏后把焦点还给根 FocusScope，保证 Ctrl+F 仍能被捕获。
+        "    public function toggle-search() {",
+        "        root.search-toggled();",
+        "        if (root.search-open) {",
+        "            search-input.focus();",
+        "        } else {",
+        "            keys.focus();",
         "        }",
         "    }",
         "}",

@@ -13,27 +13,90 @@ export component DesktopApp inherits Window {
     in-out property <bool> catalog-open: false;
     in-out property <string> coord-text: "22.19870°N  113.54390°E";
     in-out property <string> map-info: "zoom 15 · Macao_asia.obf";
+    in-out property <string> search-text: "";
+    in-out property <[string]> search-results: [];
+    in-out property <string> route-text: "尚未规划路线";
+    property <length> drag-last-x: 0px;
+    property <length> drag-last-y: 0px;
     callback locate-pressed();
     callback control-activated(string);
     callback search-toggled();
     callback catalog-toggled();
+    callback search-submitted(string);
+    callback result-focused(int);
+    callback result-destination(int);
+    callback route-started();
+    callback route-stopped();
+    callback map-panned(float, float);
+    callback map-clicked(float, float, float, float);
+    in-out property <bool> panel-open: false;
+    in-out property <string> panel-title: "管理面板";
+    in-out property <[string]> panel-actions: [];
+    in-out property <[string]> panel-lines: [];
+    in-out property <string> panel-input: "";
+    in-out property <string> panel-placeholder: "输入内容…";
+    in-out property <bool> panel-deletable: false;
+    in-out property <bool> panel-show-input: false;
+    callback panel-closed();
+    callback panel-opened(string);
+    callback panel-tab-activated(int);
+    callback panel-action-activated(int);
+    callback panel-row-activated(int);
+    callback panel-row-deleted(int);
+    callback panel-input-submitted(string);
+    callback panel-polled();
+
+    forward-focus: keys;
+    keys := FocusScope {
+        focus-on-click: false;
+        capture-key-pressed(event) => {
+            if (event.modifiers.control && (event.text == "f" || event.text == "F")) {
+                root.search-open = true;
+                search-input.focus();
+                return accept;
+            }
+            return reject;
+        }
 
     // 底层：真实 OBF 地图帧铺满整个窗口。
     Image { source: root.map-frame; width: 100%; height: 100%; }
 
+    // 地图手势层：拖动平移、点击查询、滚轮缩放。
+    map-touch := TouchArea {
+        width: 100%; height: 100%;
+        pointer-event(event) => {
+            if (event.kind == PointerEventKind.down) {
+                root.drag-last-x = map-touch.mouse-x;
+                root.drag-last-y = map-touch.mouse-y;
+            }
+        }
+        moved => {
+            root.map-panned((map-touch.mouse-x - root.drag-last-x) / map-touch.width * 1280, (map-touch.mouse-y - root.drag-last-y) / map-touch.height * 800);
+            root.drag-last-x = map-touch.mouse-x;
+            root.drag-last-y = map-touch.mouse-y;
+        }
+        clicked => { root.map-clicked(map-touch.pressed-x / map-touch.width * 1280, map-touch.pressed-y / map-touch.height * 800, 1280, 800); }
+        scroll-event(event) => {
+            if (event.delta-y < 0) { root.control-activated("放大"); }
+            else if (event.delta-y > 0) { root.control-activated("缩小"); }
+            return accept;
+        }
+    }
+
     // 左上搜索栏（展开态）：放大镜 + 输入框 + 收起钮。
-    if root.search-open : Rectangle {
+    Rectangle { visible: root.search-open;
         x: 12px; y: 12px; width: 560px; height: 46px;
         background: rgba(255, 255, 255, 0.94); border-radius: 8px;
         HorizontalLayout {
             padding-left: 8px; padding-right: 8px; spacing: 6px;
             Image { source: @image-url("icons/ic_action_search_dark.png"); width: 20px; height: 20px; }
-            LineEdit { text: "搜索地点…"; }
-            Button { text: "×"; clicked => { root.search-toggled(); } }
+            search-input := LineEdit { placeholder-text: "搜索地点…"; text: root.search-text; edited(text) => { root.search-text = text; } accepted(text) => { root.search-submitted(text); } }
+            Button { text: "搜索"; clicked => { root.search-submitted(root.search-text); } }
+            Button { text: "×"; clicked => { root.toggle-search(); } }
         }
     }
     // 类别 chips 条（展开态）。
-    if root.search-open : Rectangle {
+    Rectangle { visible: root.search-open;
         x: 12px; y: 64px; width: 560px; height: 38px;
         background: rgba(255, 255, 255, 0.92); border-radius: 8px;
         HorizontalLayout { padding: 4px; spacing: 4px;
@@ -47,19 +110,34 @@ export component DesktopApp inherits Window {
             Button { text: "景点"; clicked => { root.control-activated("景点"); } }
         }
     }
+    // 搜索结果列表：点击条目定位，点「终点」设为路线目的地。
+    if root.search-open && root.search-results.length > 0 : Rectangle {
+        x: 12px; y: 108px; width: 560px; height: 210px;
+        background: rgba(255, 255, 255, 0.95); border-radius: 8px;
+        VerticalLayout { padding: 6px; spacing: 4px;
+            ScrollView {
+                VerticalLayout { spacing: 4px;
+                    for r[idx] in root.search-results : HorizontalLayout { spacing: 6px;
+                        Button { text: r; clicked => { root.result-focused(idx); } }
+                        Button { text: "终点"; clicked => { root.result-destination(idx); } }
+                    }
+                }
+            }
+        }
+    }
     // 收起态搜索圆钮。
     if !root.search-open : Rectangle {
         x: 12px; y: 12px; width: 46px; height: 46px;
         background: rgba(255, 255, 255, 0.94); border-radius: 23px;
         Image { source: @image-url("icons/ic_action_search_dark.png"); width: 24px; height: 24px; x: 11px; y: 11px; }
-        TouchArea { clicked => { root.search-toggled(); } }
+        TouchArea { clicked => { root.toggle-search(); } }
     }
     // 右侧圆钮列：定位 / 放大 / 缩小 / 正北 / 路线 / 网格 / 昼夜 / 菜单。
     Rectangle {
         x: 1216px; y: 12px; width: 46px; height: 46px;
         background: rgba(255, 255, 255, 0.94); border-radius: 23px;
         Image { source: @image-url("icons/ic_map.png"); width: 24px; height: 24px; x: 11px; y: 11px; }
-        TouchArea { clicked => { root.locate-pressed(); root.control-activated("我的位置"); } }
+        TouchArea { clicked => { root.locate-pressed(); } }
     }
     Rectangle {
         x: 1216px; y: 68px; width: 46px; height: 46px;
@@ -103,14 +181,23 @@ export component DesktopApp inherits Window {
         Image { source: @image-url("icons/ic_overflow_menu_white.png"); width: 24px; height: 24px; x: 11px; y: 11px; }
         TouchArea { clicked => { root.catalog-toggled(); } }
     }
-    // 左下路线总览卡。
     Rectangle {
-        x: 12px; y: 690px; width: 360px; height: 76px;
+        x: 1216px; y: 460px; width: 46px; height: 46px;
+        background: rgba(255, 255, 255, 0.94); border-radius: 23px;
+        Image { source: @image-url("icons/ic_action_settings.png"); width: 24px; height: 24px; x: 11px; y: 11px; }
+        TouchArea { clicked => { root.panel-opened("settings"); } }
+    }
+    // 左下路线/导航 HUD 卡。
+    Rectangle {
+        x: 12px; y: 690px; width: 480px; height: 96px;
         background: rgba(255, 255, 255, 0.94); border-radius: 8px;
         VerticalLayout { padding: 8px; spacing: 2px;
-            Text { text: "路线总览 · 3.2 km / 15 min"; font-size: 15px; }
+            Text { text: root.route-text; font-size: 14px; overflow: elide; }
             Text { text: root.hint; font-size: 12px; overflow: elide; }
-            Button { text: "出发"; clicked => { root.control-activated("路线"); } }
+            HorizontalLayout { spacing: 6px;
+                Button { text: "出发"; clicked => { root.route-started(); } }
+                Button { text: "停止"; clicked => { root.route-stopped(); } }
+            }
         }
     }
     // 右下坐标读数卡。
@@ -6066,6 +6153,55 @@ export component DesktopApp inherits Window {
                 }
             }
             Button { text: "关闭目录"; clicked => { root.catalog-toggled(); } }
+        }
+    }
+    if root.panel-open : Rectangle {
+        x: 300px; y: 70px; width: 680px; height: 640px;
+        background: rgba(255, 255, 255, 0.98); border-radius: 10px;
+        border-width: 1px; border-color: #90a4ae;
+        VerticalLayout {
+            padding: 10px; spacing: 6px;
+            HorizontalLayout { spacing: 6px;
+                Text { text: root.panel-title; font-size: 18px; vertical-alignment: center; }
+                Button { text: "关闭"; clicked => { root.panel-closed(); } }
+            }
+            HorizontalLayout { spacing: 4px;
+                Button { text: "收藏"; clicked => { root.panel-opened("favorites"); } }
+                Button { text: "历史"; clicked => { root.panel-opened("history"); } }
+                Button { text: "标记"; clicked => { root.panel-opened("markers"); } }
+                Button { text: "停车"; clicked => { root.panel-opened("parking"); } }
+                Button { text: "GPX"; clicked => { root.panel-opened("gpx"); } }
+            }
+            HorizontalLayout { spacing: 4px;
+                Button { text: "图层"; clicked => { root.panel-opened("layers"); } }
+                Button { text: "设置"; clicked => { root.panel-opened("settings"); } }
+                Button { text: "下载"; clicked => { root.panel-opened("downloads"); } }
+                Button { text: "语音"; clicked => { root.panel-opened("voice"); } }
+                Button { text: "工具"; clicked => { root.panel-opened("tools"); } }
+            }
+            if root.panel-show-input : HorizontalLayout { spacing: 4px;
+                LineEdit { text: root.panel-input; placeholder-text: root.panel-placeholder; accepted(t) => { root.panel-input-submitted(t); } }
+                Button { text: "确定"; clicked => { root.panel-input-submitted(root.panel-input); } }
+            }
+            ScrollView {
+                VerticalLayout { spacing: 4px;
+                    for l[idx] in root.panel-lines : HorizontalLayout { spacing: 4px;
+                        Button { text: l; clicked => { root.panel-row-activated(idx); } }
+                        if root.panel-deletable : Button { text: "删除"; clicked => { root.panel-row-deleted(idx); } }
+                    }
+                    for a[idx] in root.panel-actions : Button { text: a; clicked => { root.panel-action-activated(idx); } }
+                }
+            }
+            Timer { interval: 1s; running: root.panel-open; triggered => { root.panel-polled(); } }
+        }
+    }
+    }
+    public function toggle-search() {
+        root.search-toggled();
+        if (root.search-open) {
+            search-input.focus();
+        } else {
+            keys.focus();
         }
     }
 }

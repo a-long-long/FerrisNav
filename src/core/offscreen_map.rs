@@ -17,6 +17,7 @@ use crate::model::proj::Proj;
 use image::imageops::{overlay, resize, FilterType};
 use image::{Rgba, RgbaImage};
 use std::collections::HashMap;
+use std::sync::{Mutex, OnceLock};
 
 /// 一块已缓存的瓦片片段（PNG/JPG 字节 + 原始 z/x/y）
 #[derive(Clone, Debug)]
@@ -35,6 +36,19 @@ pub struct TerrainTileFragment {
     pub z: u32,
     pub x: u32,
     pub y: u32,
+}
+
+/// 当前地图朝向（度）。Slint UI 与 CLI 都可设置；渲染器统一从这里读取。
+static VIEW_ROTATE: OnceLock<Mutex<f64>> = OnceLock::new();
+
+/// 设置地图旋转角（0 = 正北朝上）。
+pub fn set_view_rotate(deg: f64) {
+    *VIEW_ROTATE.get_or_init(|| Mutex::new(0.0)).lock().unwrap() = deg;
+}
+
+/// 读取地图旋转角（度）。
+pub fn view_rotate() -> f64 {
+    *VIEW_ROTATE.get_or_init(|| Mutex::new(0.0)).lock().unwrap()
 }
 
 /// 离屏渲染所需输入
@@ -96,7 +110,14 @@ pub fn render_to_image(input: &OffscreenMapInput) -> Result<RgbaImage, String> {
         }
     }
 
-    let proj = Proj::new(input.view_lat, input.view_lon, input.zoom, 0.0, w as f32, h as f32);
+    let proj = Proj::new(
+        input.view_lat,
+        input.view_lon,
+        input.zoom,
+        view_rotate().to_radians(),
+        w as f32,
+        h as f32,
+    );
 
     // P2 #4：图层开关 helper（None = 全部开启）
     let layer_on = |key: &str| -> bool {

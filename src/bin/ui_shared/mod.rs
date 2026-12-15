@@ -1,17 +1,64 @@
-// 双 Slint UI 共用的控件动作分发：把逐控件点击映射到 FerrisNav 核心库。
-// UI 骨架从 OsmAnd 源码提取，行为入口沿用旧 Slint 回调命名与核心库公开 API。
-
+use ferrisnav::core::daynight;
 use ferrisnav::core::grid::{format_label, GridMode};
-use ferrisnav::core::offscreen_map::{render_to_rgba, OffscreenMapInput};
-use ferrisnav::core::settings::{Settings, K_GRID, K_GRID_MODE, K_LAT, K_LON, K_ZOOM};
+use ferrisnav::core::offscreen_map::{render_to_rgba, set_view_rotate, OffscreenMapInput};
+use ferrisnav::core::settings::{
+    Settings, K_APPLY_IF, K_DAYNIGHT, K_FAV_SHOW, K_GPX_SHOW, K_GRID, K_GRID_MODE, K_LAT, K_LON,
+    K_MAPDIR, K_MARKERS_SHOW, K_OBF_MAP, K_STYLE, K_VEHICLE, K_VOICE, K_ZOOM,
+};
 use ferrisnav::data::favorites::Favorites;
 use ferrisnav::data::search_history::SearchHistory;
+use ferrisnav::gps::connection::{connect_tcp, start_simulated, GpsEvent, GpsReader};
+use ferrisnav::gps::nmea::{parse_nmea, GpsInfo};
 use ferrisnav::map::layers::LayerSet;
 use ferrisnav::map::style_engine::RenderContext;
+use ferrisnav::mobile::MobileEngine;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::thread;
+use std::time::Duration;
+
+mod panel;
+pub use panel::{
+    panel_action, panel_close, panel_input, panel_open, panel_poll, panel_row_activated,
+    panel_row_deleted, panel_tab, panel_tab_for_control, PanelView,
+};
 
 /// 重渲染防重入：大帧渲染放后台线程，渲染中再次触发动作直接提示。
 static RENDER_BUSY: AtomicBool = AtomicBool::new(false);
+
+#[derive(Clone, Debug)]
+pub struct SearchHit {
+    pub name: String,
+    pub lat: f64,
+    pub lon: f64,
+}
+
+fn results() -> &'static Mutex<Vec<SearchHit>> {
+    static R: OnceLock<Mutex<Vec<SearchHit>>> = OnceLock::new();
+    R.get_or_init(|| Mutex::new(Vec::new()))
+}
+
+fn destination() -> &'static Mutex<Option<SearchHit>> {
+    static D: OnceLock<Mutex<Option<SearchHit>>> = OnceLock::new();
+    D.get_or_init(|| Mutex::new(None))
+}
+
+fn gps_info_slot() -> &'static Mutex<GpsInfo> {
+    static G: OnceLock<Mutex<GpsInfo>> = OnceLock::new();
+    G.get_or_init(|| Mutex::new(GpsInfo::default()))
+}
+
+fn gps_reader_slot() -> &'static Mutex<Option<GpsReader>> {
+    static R: OnceLock<Mutex<Option<GpsReader>>> = OnceLock::new();
+    R.get_or_init(|| Mutex::new(None))
+}
+
+fn engine() -> &'static Mutex<MobileEngine> {
+    static E: OnceLock<Mutex<MobileEngine>> = OnceLock::new();
+    E.get_or_init(|| Mutex::new(MobileEngine::new()))
+}
+
+static NAV_ACTIVE: AtomicBool = AtomicBool::new(false);
 
 fn try_begin_render() -> bool {
     RENDER_BUSY.compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst).is_ok()
@@ -21,11 +68,74 @@ fn end_render() {
     RENDER_BUSY.store(false, Ordering::SeqCst);
 }
 
-/// 定位按钮：读取实际设置，给 UI 一个可验证的反馈。
+/// 确保 GPS 读取线程已启动：优先使用 FERRISNAV_GPS_TCP=host:port，否则用内置模拟源。
+fn ensure_gps() {
+    let mut guard = gps_reader_slot().lock().unwrap();
+    if guard.is_some() {
+        return;
+    }
+    let reader = match std::env::var("FERRISNAV_GPS_TCP") {
+        Ok(addr) => {
+            let (host, port) = addr.rsplit_once(':').unwrap_or(("127.0.0.1", "10110"));
+            connect_tcp(host, port.parse::<u16>().unwrap_or(10110))
+                .unwrap_or_else(|_| start_simulated())
+        }
+        Err(_) => start_simulated(),
+    };
+    *guard = Some(reader);
+}
+
+/// 拉取并解析当前 GPS 状态。
+fn poll_gps() -> GpsInfo {
+    ensure_gps();
+    let info = gps_info_slot();
+    let mut out = info.lock().unwrap();
+    let readers = gps_reader_slot().lock().unwrap();
+    if let Some(reader) = readers.as_ref() {
+        for ev in reader.try_drain() {
+            if let GpsEvent::Line(line) = ev {
+                parse_nmea(&line, &mut out);
+            }
+        }
+    }
+    out.clone()
+}
+
+/// 当前定位快照（纬度, 经度, 速度 km/h, 航向度）。
+pub fn gps_snapshot() -> Option<(f64, f64, f64, f64)> {
+    let g = poll_gps();
+    if g.fix_valid || g.fix_quality > 0 {
+        Some((g.latitude, g.longitude, g.speed_kmh, g.track_deg))
+    } else {
+        None
+    }
+}
+
+/// 定位按钮：把地图中心移到当前定位点并设置跟随。
+pub fn locate_action() -> ActionOutcome {
+    let Some((lat, lon, speed, track)) = gps_snapshot() else {
+        return ActionOutcome::hint_only("定位：暂无有效定位，请稍候".into());
+    };
+    let mut s = Settings::load();
+    s.put_f64(K_LAT, lat);
+    s.put_f64(K_LON, lon);
+    s.put_bool("loc.follow", true);
+    if s.get_f64(K_ZOOM, 15.0) < 16.0 {
+        s.put_f64(K_ZOOM, 16.0);
+    }
+    s.put_f64("view.rotate", track);
+    s.save();
+    set_view_rotate(track);
+    ActionOutcome::redraw(format!(
+        "定位：{:.5}, {:.5} · {:.0} km/h · 航向 {:.0}°",
+        lat, lon, speed, track
+    ))
+}
+
+#[allow(dead_code)]
 pub fn locate() -> String {
-    let settings = Settings::load();
-    let map_dir = settings.get("mapdir", "未设置");
-    format!("定位入口已触发；地图目录：{}", map_dir)
+    let map_dir = Settings::load().get(K_MAPDIR, "未设置");
+    format!("定位入口已触发；地图目录：{}（{}）", map_dir, locate_action().hint)
 }
 
 /// 渲染一张核心库离屏地图帧，供两个 UI 顶部 Image 消费。
@@ -56,14 +166,36 @@ pub fn map_frame() -> Result<slint::Image, String> {
 }
 
 /// 候选 OBF：(路径, 默认视野中心纬度, 默认视野中心经度)。
-/// 优先级：FERRISNAV_OBF > 澳门样本 > 北京样本。
+/// 优先级：FERRISNAV_OBF 环境变量 > 设置 obf.map > mapDir 目录扫描 > 随包世界底图 > 本机样本。
 fn candidate_obfs() -> Vec<(String, f64, f64)> {
     let mut v = Vec::new();
+    let s = Settings::load();
     if let Ok(p) = std::env::var("FERRISNAV_OBF") {
         v.push((p, 22.1987, 113.5439));
     }
+    let obf_map = s.get(K_OBF_MAP, "");
+    if !obf_map.is_empty() {
+        v.push((obf_map, 22.1987, 113.5439));
+    }
+    let map_dir = s.get(K_MAPDIR, "");
+    if !map_dir.is_empty() {
+        if let Ok(entries) = std::fs::read_dir(&map_dir) {
+            let mut found: Vec<String> = entries
+                .flatten()
+                .map(|e| e.path())
+                .filter(|p| p.extension().map_or(false, |x| x == "obf"))
+                .map(|p| p.to_string_lossy().into_owned())
+                .collect();
+            found.sort();
+            for p in found {
+                v.push((p, 22.1987, 113.5439));
+            }
+        }
+    }
+    v.push(("res/world/World_basemap.obf".into(), 31.2397, 121.4998));
     v.push(("F:/net.osmand.plus/files/Macao_asia.obf".into(), 22.1987, 113.5439));
     v.push(("E:/Osmand/map_data/China_beijing_asia_2.obf".into(), 39.9042, 116.4074));
+    v.dedup_by(|a, b| a.0 == b.0);
     v
 }
 
@@ -138,6 +270,21 @@ pub fn render_obf_rgba(width: u32, height: u32) -> Result<(u32, u32, Vec<u8>), S
     let saved_lon = settings.get(K_LON, "").parse::<f64>().ok();
     let zoom = settings.get_f64(K_ZOOM, 15.0).clamp(3.0, 19.0);
     let grid = grid_mode_of(&settings);
+    // 地图朝向以 Settings 为准（定位/正北按钮会同时写全局与 Settings）。
+    set_view_rotate(settings.get_f64("view.rotate", 0.0));
+    // P0：图层、昼夜、GPS、路线全部从真实状态进入渲染管线。
+    let layers = LayerSet::from_settings(&settings);
+    let (vlat, _, _) = current_view();
+    daynight::set_lat(vlat);
+    let night = daynight::is_night(&settings.get(K_DAYNIGHT, "day"), 8);
+    let gps = gps_snapshot();
+    let route_points: Vec<(f64, f64)> = engine()
+        .lock()
+        .unwrap()
+        .route
+        .as_ref()
+        .map(|r| r.points.clone())
+        .unwrap_or_default();
     let mut last_err = "无可用 OBF".to_string();
 
     for (path, clat, clon) in candidate_obfs() {
@@ -181,7 +328,7 @@ pub fn render_obf_rgba(width: u32, height: u32) -> Result<(u32, u32, Vec<u8>), S
             continue;
         };
 
-        let style_path = RenderStyle::builtin_dir().join("default.render.xml");
+        let style_path = resolve_style_path(&settings.get(K_STYLE, "default.render.xml"));
         let style = match RenderStyle::open(&style_path) {
             Ok(s) => s,
             Err(e) => {
@@ -191,7 +338,13 @@ pub fn render_obf_rgba(width: u32, height: u32) -> Result<(u32, u32, Vec<u8>), S
         };
         let mut style_ctx = RenderContext::default();
         style_ctx.road_style = "default".into();
-        style_ctx.app_mode = "car".into();
+        style_ctx.night = night;
+        style_ctx.apply_if_enabled = settings.get_bool(K_APPLY_IF, true);
+        let vehicle = settings.get(K_VEHICLE, "car");
+        style_ctx.app_mode = match vehicle.as_str() {
+            "bicycle" | "pedestrian" | "public_transport" | "truck" => vehicle.clone(),
+            _ => "car".into(),
+        };
 
         let input = OffscreenMapInput {
             view_lat: lat,
@@ -201,21 +354,22 @@ pub fn render_obf_rgba(width: u32, height: u32) -> Result<(u32, u32, Vec<u8>), S
             height,
             obf_file: Some(&file),
             obf_objects: &visible,
-            gps_lat: None,
-            gps_lon: None,
-            route_points: &[],
+            gps_lat: gps.map(|g| g.0),
+            gps_lon: gps.map(|g| g.1),
+            route_points: &route_points,
             tiles: &[],
             terrain_tiles: &[],
             terrain_view_zoom: zoom,
-            layers: None,
+            layers: Some(&layers),
             style: Some(&style),
             style_ctx,
-            night: false,
+            night,
         };
         let (w, h, mut rgba) = render_to_rgba(&input)?;
         if let Some(mode) = grid {
             draw_grid_overlay(&mut rgba, w, h, lat, lon, zoom, mode);
         }
+        draw_pin_overlays(&mut rgba, w, h, lat, lon, zoom, &settings);
         return Ok((w, h, rgba));
     }
     Err(last_err)
@@ -280,7 +434,7 @@ fn draw_grid_overlay(
     mode: GridMode,
 ) {
     use ferrisnav::model::proj::Proj;
-    let proj = Proj::new(lat, lon, zoom, 0.0, w as f32, h as f32);
+    let proj = Proj::new(lat, lon, zoom, set_view_rotate_read().to_radians(), w as f32, h as f32);
     let step = match mode {
         GridMode::Wgs84 => {
             if zoom >= 17.0 { 0.002 } else if zoom >= 16.0 { 0.005 } else if zoom >= 15.0 { 0.01 }
@@ -339,6 +493,216 @@ fn blend_pixel(rgba: &mut [u8], w: u32, h: u32, x: i32, y: i32, c: [u8; 3], a: f
     for k in 0..3 {
         let v = rgba[idx + k] as f32;
         rgba[idx + k] = (v * (1.0 - a) + c[k] as f32 * a) as u8;
+    }
+}
+
+/// 解析样式名/路径：支持绝对路径、内置样式文件名（可省略 .render.xml）。
+pub(super) fn resolve_style_path(key: &str) -> std::path::PathBuf {
+    use ferrisnav::map::style_engine::RenderStyle;
+    let base = RenderStyle::builtin_dir();
+    let key = key.trim();
+    if !key.is_empty() {
+        let direct = std::path::Path::new(key);
+        if direct.is_file() {
+            return direct.to_path_buf();
+        }
+        let p = base.join(key);
+        if p.is_file() {
+            return p;
+        }
+        let p2 = base.join(format!("{}.render.xml", key));
+        if p2.is_file() {
+            return p2;
+        }
+    }
+    base.join("default.render.xml")
+}
+
+/// 列出内置样式文件名（default.render.xml 等），用于设置面板循环切换。
+pub(super) fn builtin_styles() -> Vec<String> {
+    use ferrisnav::map::style_engine::RenderStyle;
+    let dir = RenderStyle::builtin_dir();
+    let mut names: Vec<String> = std::fs::read_dir(&dir)
+        .ok()
+        .map(|rd| {
+            rd.flatten()
+                .map(|e| e.path())
+                .filter(|p| p.is_file())
+                .filter_map(|p| p.file_name().and_then(|n| n.to_str()).map(|s| s.to_string()))
+                .filter(|n| n.ends_with(".render.xml"))
+                .collect()
+        })
+        .unwrap_or_default();
+    names.sort();
+    names
+}
+
+/// P1 地图叠加：收藏/标记/停车点位与 GPX 轨迹线，直接画在 RGBA 帧上。
+fn draw_pin_overlays(
+    rgba: &mut [u8],
+    w: u32,
+    h: u32,
+    lat: f64,
+    lon: f64,
+    zoom: f64,
+    settings: &Settings,
+) {
+    use ferrisnav::data::markers::MapMarkers;
+    use ferrisnav::data::parking::Parking;
+    use ferrisnav::model::proj::Proj;
+    let proj = Proj::new(
+        lat,
+        lon,
+        zoom,
+        set_view_rotate_read().to_radians(),
+        w as f32,
+        h as f32,
+    );
+
+    if settings.get_bool(K_GPX_SHOW, true) {
+        let pts = panel::gpx_overlay_points();
+        if pts.len() >= 2 {
+            for pair in pts.windows(2) {
+                let a = proj.from_latlon(pair[0].0, pair[0].1);
+                let b = proj.from_latlon(pair[1].0, pair[1].1);
+                draw_clipped_line(
+                    rgba,
+                    w,
+                    h,
+                    a.0 as f64,
+                    a.1 as f64,
+                    b.0 as f64,
+                    b.1 as f64,
+                    [30, 170, 90],
+                    0.85,
+                );
+            }
+        }
+    }
+    if settings.get_bool(K_FAV_SHOW, true) {
+        let fav = Favorites::load();
+        for e in &fav.entries {
+            let p = proj.from_latlon(e.lat, e.lon);
+            draw_disc(rgba, w, h, p.0.round() as i32, p.1.round() as i32, [230, 180, 0]);
+        }
+    }
+    if settings.get_bool(K_MARKERS_SHOW, true) {
+        let mark = MapMarkers::load();
+        for m in &mark.markers {
+            let p = proj.from_latlon(m.lat, m.lon);
+            draw_disc(rgba, w, h, p.0.round() as i32, p.1.round() as i32, [230, 126, 34]);
+        }
+    }
+    if settings.get_bool("parking.show", true) {
+        let parking = Parking::load();
+        for spot in &parking.spots {
+            let p = proj.from_latlon(spot.lat, spot.lon);
+            draw_disc(rgba, w, h, p.0.round() as i32, p.1.round() as i32, [33, 120, 220]);
+        }
+    }
+}
+
+fn draw_disc(rgba: &mut [u8], w: u32, h: u32, cx: i32, cy: i32, color: [u8; 3]) {
+    for dy in -6..=6 {
+        for dx in -6..=6 {
+            let d2 = dx * dx + dy * dy;
+            if d2 <= 36 {
+                let c = if d2 >= 25 { [40, 40, 40] } else { color };
+                blend_pixel(rgba, w, h, cx + dx, cy + dy, c, 1.0);
+            }
+        }
+    }
+}
+
+fn clip_line(
+    x0: f64,
+    y0: f64,
+    x1: f64,
+    y1: f64,
+    max_x: f64,
+    max_y: f64,
+) -> Option<(f64, f64, f64, f64)> {
+    let dx = x1 - x0;
+    let dy = y1 - y0;
+    let mut t0 = 0.0f64;
+    let mut t1 = 1.0f64;
+    let checks = [
+        (-dx, x0),
+        (dx, max_x - x0),
+        (-dy, y0),
+        (dy, max_y - y0),
+    ];
+    for (p, q) in checks {
+        if p.abs() < 1e-12 {
+            if q < 0.0 {
+                return None;
+            }
+        } else {
+            let r = q / p;
+            if p < 0.0 {
+                if r > t1 {
+                    return None;
+                }
+                if r > t0 {
+                    t0 = r;
+                }
+            } else {
+                if r < t0 {
+                    return None;
+                }
+                if r < t1 {
+                    t1 = r;
+                }
+            }
+        }
+    }
+    Some((x0 + t0 * dx, y0 + t0 * dy, x0 + t1 * dx, y0 + t1 * dy))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw_clipped_line(
+    rgba: &mut [u8],
+    w: u32,
+    h: u32,
+    x0: f64,
+    y0: f64,
+    x1: f64,
+    y1: f64,
+    color: [u8; 3],
+    alpha: f32,
+) {
+    if w == 0 || h == 0 {
+        return;
+    }
+    let Some((ax, ay, bx, by)) = clip_line(x0, y0, x1, y1, (w - 1) as f64, (h - 1) as f64) else {
+        return;
+    };
+    let mut px = ax.round() as i32;
+    let mut py = ay.round() as i32;
+    let ex = bx.round() as i32;
+    let ey = by.round() as i32;
+    let dx = (ex - px).abs();
+    let dy = (ey - py).abs();
+    let sx = if px < ex { 1 } else { -1 };
+    let sy = if py < ey { 1 } else { -1 };
+    let mut err = dx - dy;
+    let mut guard = 0usize;
+    let max_steps = (w as usize + h as usize) * 2 + 8;
+    loop {
+        blend_pixel(rgba, w, h, px, py, color, alpha);
+        if (px == ex && py == ey) || guard > max_steps {
+            break;
+        }
+        guard += 1;
+        let e2 = 2 * err;
+        if e2 > -dy {
+            err -= dy;
+            px += sx;
+        }
+        if e2 < dx {
+            err += dx;
+            py += sy;
+        }
     }
 }
 
@@ -425,24 +789,271 @@ impl ActionOutcome {
 pub fn map_action(text: &str) -> Option<ActionOutcome> {
     let t = text.trim();
     match t {
+        "我的位置" => return Some(locate_action()),
         "放大" => return Some(zoom_by(1.0)),
         "缩小" => return Some(zoom_by(-1.0)),
         "正北朝上" => {
             let mut s = Settings::load();
-            s.put("view.rotate", "0");
+            s.put_f64("view.rotate", 0.0);
             s.put_bool("loc.follow", false);
             s.save();
-            return Some(ActionOutcome::redraw(
-                "正北朝上：旋转复位，跟随已关闭".into(),
-            ));
+            set_view_rotate(0.0);
+            return Some(ActionOutcome::redraw("正北朝上：旋转复位".into()));
         }
         "网格" => return Some(cycle_grid()),
+        "夜间" => return Some(toggle_night()),
+        "图层" => return Some(toggle_layer("poi_icons")),
+        "路线" => return Some(plan_route_action()),
         _ => {}
     }
     if !ferrisnav::map::obf_poi::category_tags(t).is_empty() {
         return Some(category_search(t));
     }
     None
+}
+
+fn toggle_night() -> ActionOutcome {
+    let mut s = Settings::load();
+    let cur = s.get(K_DAYNIGHT, "day");
+    let next = if cur == "night" { "day" } else { "night" };
+    s.put(K_DAYNIGHT, next);
+    s.save();
+    ActionOutcome::redraw(format!("昼夜模式：{}", if next == "night" { "夜间" } else { "白天" }))
+}
+
+fn toggle_layer(key: &str) -> ActionOutcome {
+    let mut s = Settings::load();
+    let mut layers = LayerSet::from_settings(&s);
+    let on = layers.toggle(key);
+    layers.save_to_settings(&mut s);
+    s.save();
+    let name = ferrisnav::map::layers::layer_display_name(key);
+    ActionOutcome::redraw(format!("图层 {}：{}", name, if on { "开启" } else { "关闭" }))
+}
+
+fn plan_route_action() -> ActionOutcome {
+    let Some(dest) = destination().lock().unwrap().clone() else {
+        return ActionOutcome::hint_only("路线：请先从搜索结果选择终点".into());
+    };
+    let Some((path, _, _)) = candidate_obfs().into_iter().find(|(p, _, _)| std::path::Path::new(p).is_file()) else {
+        return ActionOutcome::hint_only("路线：无可用 OBF".into());
+    };
+    let mut eng = engine().lock().unwrap();
+    if eng.obf_path != path {
+        if let Err(e) = eng.load_obf(&path) {
+            return ActionOutcome::hint_only(format!("路线：加载路网失败（{}）", e));
+        }
+    }
+    let (vlat, vlon, _) = current_view();
+    let from = gps_snapshot().map(|g| (g.0, g.1)).unwrap_or((vlat, vlon));
+    if !eng.plan(from, (dest.lat, dest.lon)) {
+        return ActionOutcome::hint_only("路线：未找到可达路径".into());
+    }
+    let (total_distance, total_time) = {
+        let r = eng.route.as_ref().unwrap();
+        (r.total_distance, r.total_time)
+    };
+    // 规划后先把 NavState 对齐到整条路线，避免出发前 HUD 显示 0 km。
+    eng.nav.dist_remaining = total_distance;
+    eng.nav.eta_sec = total_time;
+    NAV_ACTIVE.store(false, Ordering::SeqCst);
+    ActionOutcome::redraw(format!(
+        "路线：{:.1} km / {:.0} min → {}",
+        total_distance / 1000.0,
+        total_time / 60.0,
+        dest.name
+    ))
+}
+
+/// 把一次搜索命中写入全局结果槽（最多 20 条，供结果列表消费）。
+fn fill_results(hits: &[&ferrisnav::map::obf_poi::Poi]) {
+    let items: Vec<SearchHit> = hits
+        .iter()
+        .take(20)
+        .map(|p| {
+            let n = p.display_name();
+            let name = if n.is_empty() { p.kind() } else { n.to_string() };
+            SearchHit { name, lat: p.lat, lon: p.lon }
+        })
+        .collect();
+    *results().lock().unwrap() = items;
+}
+
+/// 搜索结果文本（供 Slint 结果列表消费）。
+pub fn search_result_labels() -> Vec<String> {
+    results().lock().unwrap().iter().map(|h| h.name.clone()).collect()
+}
+
+/// 搜索结果模型（Slint `for` 列表消费，须在 UI 线程构造）。
+pub fn results_model() -> slint::ModelRc<slint::SharedString> {
+    string_model(search_result_labels())
+}
+
+/// 通用字符串列表模型（Slint 面板行/动作列表消费）。
+pub fn string_model(items: Vec<String>) -> slint::ModelRc<slint::SharedString> {
+    let labels: Vec<slint::SharedString> = items.into_iter().map(Into::into).collect();
+    slint::ModelRc::from(std::rc::Rc::new(slint::VecModel::from(labels)))
+}
+
+/// 选中结果：把地图中心移到该 POI，返回给 UI 的提示。
+pub fn focus_result(idx: usize) -> String {
+    let hit = results().lock().unwrap().get(idx).cloned();
+    let Some(hit) = hit else { return "结果：索引无效".into() };
+    let mut s = Settings::load();
+    s.put_f64(K_LAT, hit.lat);
+    s.put_f64(K_LON, hit.lon);
+    s.save();
+    format!("已定位到：{}（{:.5}, {:.5}）", hit.name, hit.lat, hit.lon)
+}
+
+/// 把搜索结果设为路线终点。
+pub fn set_route_destination(idx: usize) -> String {
+    let hit = results().lock().unwrap().get(idx).cloned();
+    let Some(hit) = hit else { return "终点：索引无效".into() };
+    *destination().lock().unwrap() = Some(hit.clone());
+    {
+        let mut eng = engine().lock().unwrap();
+        eng.route = None;
+        eng.nav = Default::default();
+    }
+    NAV_ACTIVE.store(false, Ordering::SeqCst);
+    format!("已设终点：{}，点击右侧「路线」或「出发」规划", hit.name)
+}
+
+pub fn route_go() -> ActionOutcome {
+    let has_route = engine().lock().unwrap().route.is_some();
+    if !has_route {
+        let planned = plan_route_action();
+        let now = engine().lock().unwrap().route.is_some();
+        if !now {
+            return planned;
+        }
+        NAV_ACTIVE.store(true, Ordering::SeqCst);
+        panel::voice_start_nav();
+        return ActionOutcome::redraw(format!("{} · 导航已开始", planned.hint));
+    }
+    NAV_ACTIVE.store(true, Ordering::SeqCst);
+    panel::voice_start_nav();
+    ActionOutcome::hint_only("导航已开始".into())
+}
+
+pub fn route_stop() -> String {
+    NAV_ACTIVE.store(false, Ordering::SeqCst);
+    "导航已停止".into()
+}
+
+pub fn route_status() -> String {
+    let eng = engine().lock().unwrap();
+    let Some(r) = &eng.route else {
+        return "尚未规划路线".into();
+    };
+    if NAV_ACTIVE.load(Ordering::SeqCst) {
+        let n = &eng.nav;
+        format!(
+            "剩余 {} · ETA {:.0} min · {} · 导航中",
+            panel::route_distance_text(n.dist_remaining),
+            n.eta_sec / 60.0,
+            panel::route_speed_text(n.current_speed)
+        )
+    } else {
+        format!(
+            "路线 {} · 约 {:.0} min（待出发）",
+            panel::route_distance_text(r.total_distance),
+            r.total_time / 60.0
+        )
+    }
+}
+
+/// 导航 tick：有定位且处于导航态时推进 NavState，并更新语音路由器。
+pub fn tick_nav() -> Option<String> {
+    if !NAV_ACTIVE.load(Ordering::SeqCst) {
+        return None;
+    }
+    let Some((lat, lon, speed, _)) = gps_snapshot() else { return None };
+    let speed_mps = speed / 3.6;
+    let (advanced, route_snapshot, nav_snapshot) = {
+        let mut eng = engine().lock().unwrap();
+        let advanced = eng.tick(lat, lon, speed_mps);
+        if advanced {
+            (true, eng.route.clone(), Some(eng.nav.clone()))
+        } else {
+            (false, None, None)
+        }
+    };
+    if !advanced {
+        return None;
+    }
+    if let (Some(route), Some(nav)) = (route_snapshot.as_ref(), nav_snapshot.as_ref()) {
+        panel::voice_update_nav(route, nav, speed_mps);
+    }
+    Some(route_status())
+}
+
+/// 后台导航轮询：把状态文本交回 UI 线程。
+pub fn spawn_nav_loop<F>(apply: F)
+where
+    F: Fn(String) + Send + 'static,
+{
+    let apply = Arc::new(Mutex::new(apply));
+    thread::spawn(move || loop {
+        thread::sleep(Duration::from_millis(800));
+        panel::sample_track();
+        if let Some(status) = tick_nav() {
+            let apply = Arc::clone(&apply);
+            let _ = slint::invoke_from_event_loop(move || {
+                if let Ok(f) = apply.lock() {
+                    f(status);
+                }
+            });
+        }
+    });
+}
+
+/// 拖动地图：按当前 zoom 把像素位移换算成经纬度并写回设置。
+pub fn map_pan(dx: f32, dy: f32) {
+    let (lat, lon, zoom) = current_view();
+    let lon_per_px = 360.0 / (256.0 * 2f64.powf(zoom));
+    let lat_per_px = lon_per_px * lat.to_radians().cos().max(0.05);
+    let rot = set_view_rotate_read().to_radians();
+    let (dx, dy) = (dx as f64, dy as f64);
+    // 屏幕位移按旋转角还原到东/南方向：与 Proj 的正向旋转互逆。
+    let rx = dx * rot.cos() + dy * rot.sin();
+    let ry = -dx * rot.sin() + dy * rot.cos();
+    let mut s = Settings::load();
+    s.put_f64(K_LON, (lon - rx * lon_per_px).clamp(-180.0, 180.0));
+    s.put_f64(K_LAT, (lat + ry * lat_per_px).clamp(-85.0, 85.0));
+    s.save();
+}
+
+/// 点击地图：换算坐标并给出最近 POI 提示。
+pub fn map_click(x: f32, y: f32, width: u32, height: u32) -> String {
+    use ferrisnav::map::obf::ObfFile;
+    use ferrisnav::map::obf_poi::read_poi_index;
+    use ferrisnav::model::proj::Proj;
+    let (lat, lon, zoom) = current_view();
+    let proj = Proj::new(lat, lon, zoom, set_view_rotate_read().to_radians(), width as f32, height as f32);
+    let clat = proj.lat_of(x as f64, y as f64);
+    let clon = proj.lon_of(x as f64, y as f64);
+    let mut nearest = String::new();
+    if let Some((path, _, _)) = candidate_obfs().into_iter().find(|(p, _, _)| std::path::Path::new(p).is_file()) {
+        if let Ok(file) = ObfFile::open(&path) {
+            if let Ok(idx) = read_poi_index(&file, None) {
+                let hits = idx.search_in_view(clat - 0.01, clat + 0.01, clon - 0.01, clon + 0.01, 20);
+                if let Some(p) = hits.into_iter().min_by(|a, b| {
+                    let da = (a.lat - clat).powi(2) + (a.lon - clon).powi(2);
+                    let db = (b.lat - clat).powi(2) + (b.lon - clon).powi(2);
+                    da.partial_cmp(&db).unwrap_or(std::cmp::Ordering::Equal)
+                }) {
+                    nearest = format!(" · 最近：{}", p.display_name());
+                }
+            }
+        }
+    }
+    format!("点击：{:.5}, {:.5}{}", clat, clon, nearest)
+}
+
+fn set_view_rotate_read() -> f64 {
+    ferrisnav::core::offscreen_map::view_rotate()
 }
 
 fn zoom_by(delta: f64) -> ActionOutcome {
@@ -482,6 +1093,7 @@ fn category_search(kw: &str) -> ActionOutcome {
     use ferrisnav::map::obf_poi::read_poi_index;
     let mut history = SearchHistory::load();
     history.record(kw);
+    results().lock().unwrap().clear();
     let (vlat, vlon, _) = current_view();
     let mut last_err = "无可用 OBF".to_string();
     for (path, _, _) in candidate_obfs() {
@@ -509,6 +1121,7 @@ fn category_search(kw: &str) -> ActionOutcome {
             let db = (b.lat - vlat).powi(2) + (b.lon - vlon).powi(2);
             da.partial_cmp(&db).unwrap_or(std::cmp::Ordering::Equal)
         });
+        fill_results(&hits);
         let names: Vec<String> = hits
             .iter()
             .take(3)
@@ -525,6 +1138,64 @@ fn category_search(kw: &str) -> ActionOutcome {
         ));
     }
     ActionOutcome::hint_only(format!("类别「{}」：未找到（{}）", kw, last_err))
+}
+
+/// 搜索框提交：记录历史；类别词走类别索引，其它词按 POI 名称查找。
+#[allow(dead_code)]
+pub fn submit_search(text: &str) -> String {
+    let q = text.trim();
+    if q.is_empty() {
+        return "搜索：请输入关键词".into();
+    }
+    // 类别词由 category_search 记录历史，这里只处理普通文本搜索，避免重复落盘。
+    if !ferrisnav::map::obf_poi::category_tags(q).is_empty() {
+        return category_search(q).hint;
+    }
+    let mut history = SearchHistory::load();
+    history.record(q);
+    results().lock().unwrap().clear();
+
+    use ferrisnav::map::obf::ObfFile;
+    use ferrisnav::map::obf_poi::read_poi_index;
+    let (vlat, vlon, _) = current_view();
+    let mut last_err = "无可用 OBF".to_string();
+    for (path, _, _) in candidate_obfs() {
+        let file = match ObfFile::open(&path) {
+            Ok(f) => f,
+            Err(e) => {
+                last_err = e;
+                continue;
+            }
+        };
+        let idx = match read_poi_index(&file, None) {
+            Ok(i) => i,
+            Err(e) => {
+                last_err = e;
+                continue;
+            }
+        };
+        let mut hits = idx.search_by_name(q, 20);
+        if hits.is_empty() {
+            last_err = format!("{} 无「{}」结果", path, q);
+            continue;
+        }
+        hits.sort_by(|a, b| {
+            let da = (a.lat - vlat).powi(2) + (a.lon - vlon).powi(2);
+            let db = (b.lat - vlat).powi(2) + (b.lon - vlon).powi(2);
+            da.partial_cmp(&db).unwrap_or(std::cmp::Ordering::Equal)
+        });
+        fill_results(&hits);
+        let names: Vec<String> = hits
+            .iter()
+            .take(3)
+            .map(|p| {
+                let n = p.display_name();
+                if n.is_empty() { p.kind() } else { n.to_string() }
+            })
+            .collect();
+        return format!("搜索「{}」：{} 个结果，最近：{}", q, hits.len(), names.join("、"));
+    }
+    format!("搜索「{}」：未找到（{}）", q, last_err)
 }
 
 /// 每个生成控件触发的统一入口。按文案分派到核心库，无法安全执行的动作给出明确提示。
@@ -545,7 +1216,7 @@ pub fn activate(text: &str) -> String {
     if text.contains("夜间") || text.contains("白天") || text.contains("昼夜") {
         let mut settings = Settings::load();
         let night = text.contains("夜间");
-        settings.put("daynight", if night { "night" } else { "day" });
+        settings.put(K_DAYNIGHT, if night { "night" } else { "day" });
         settings.save();
         return format!("昼夜模式已写入：{}", if night { "night" } else { "day" });
     }
@@ -555,17 +1226,56 @@ pub fn activate(text: &str) -> String {
         return format!("已记录搜索词：{}", text);
     }
     if text.contains("语音") || text.contains("播报") || text.contains("TTS") {
-        return format!("语音入口已触发：{}（VoiceRouter/VoicePlayer 已保留）", text);
+        let settings = Settings::load();
+        return format!(
+            "语音：{} · {} · 后端 Piper TTS（zh_CN-huayan-medium）",
+            if settings.get_bool(K_VOICE, true) { "开启" } else { "关闭" },
+            ferrisnav::voice::tts::status_line()
+        );
     }
     if text.contains("路线") || text.contains("导航") || text.contains("行程") {
-        return format!("路线入口已触发：{}（起终点交由 fnav_plan / RoadGraph::plan）", text);
+        return route_status();
     }
     if text.contains("下载") || text.contains("更新") || text.contains("区域") {
-        return format!("资源入口已触发：{}（ResourceManager/DownloadManager 已保留）", text);
+        let settings = Settings::load();
+        let map_dir = settings.get(K_MAPDIR, "");
+        let dir = if map_dir.trim().is_empty() {
+            ferrisnav::data::downloader::DownloadManager::default_dir()
+        } else {
+            std::path::PathBuf::from(map_dir)
+        };
+        let mgr = ferrisnav::data::resources::ResourceManager::load(dir.clone())
+            .unwrap_or_else(|_| ferrisnav::data::resources::ResourceManager::new(dir.clone()));
+        let installed = mgr
+            .list()
+            .iter()
+            .filter(|r| r.state == ferrisnav::data::resources::ResourceState::Installed)
+            .count();
+        let regions = ferrisnav::map::region_tree::RegionTree::open(
+            &ferrisnav::map::region_tree::RegionTree::builtin_path(),
+        )
+        .map(|t| t.len())
+        .unwrap_or(0);
+        return format!(
+            "资源：已安装 {} 项 · 区域树 {} 个节点 · 目录 {}",
+            installed,
+            regions,
+            dir.display()
+        );
     }
     if text.contains("设置") || text.contains("单位") || text.contains("语言") {
         let settings = Settings::load();
-        return format!("设置入口已触发：{}（当前键数 {}）", text, settings.keys("").len());
+        let units = settings.get("units", "METRIC");
+        let lang = ferrisnav::core::i18n::current_language(&settings);
+        let style = settings.get(K_STYLE, "default.render.xml");
+        return format!(
+            "设置：单位 {} · 语言 {} · 样式 {} · 出行 {} · 键数 {}",
+            units,
+            lang,
+            style,
+            settings.get(K_VEHICLE, "car"),
+            settings.keys("").len()
+        );
     }
     if text.contains("退出") {
         return "退出动作已收到；Slint 窗口关闭由各 UI 入口处理".to_string();
