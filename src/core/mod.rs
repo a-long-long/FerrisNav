@@ -2,6 +2,7 @@
 // 对齐 nav-desktop: src/main/osmand/nav/core/
 
 pub mod color;
+pub mod attribution;
 pub mod daynight;
 pub mod export;
 pub mod grid;
