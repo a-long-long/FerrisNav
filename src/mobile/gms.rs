@@ -100,11 +100,6 @@ impl GmsLocationClient {
             .new_object(callback_class, "()V", &[])
             .map_err(|e| format!("new RustLocationCallback: {e}"))?;
 
-        let callback_global = env
-            .new_global_ref(callback)
-            .map_err(|e| format!("new_global_ref callback: {e}"))?;
-        self.callback = Some(callback_global.clone());
-
         // 4. requestLocationUpdates(request, callback, looper)
         let looper_class = env
             .find_class("android/os/Looper")
@@ -132,6 +127,12 @@ impl GmsLocationClient {
             ],
         )
         .map_err(|e| format!("requestLocationUpdates: {e}"))?;
+
+        // 3. 保存全局引用（requestLocationUpdates 之后，避免所有权冲突）
+        let callback_global = env
+            .new_global_ref(callback)
+            .map_err(|e| format!("new_global_ref callback: {e}"))?;
+        self.callback = Some(callback_global.clone());
 
         self.started = true;
         Ok(())

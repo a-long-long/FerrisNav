@@ -26,8 +26,21 @@ build-dir = "/home/along/.cache/cargo-build"
 ck = "check --lib"
 ckbins = "check --bins"
 
-# 保留原有设置（未改动）：
-# 注意 rustflags 参与编译指纹，与全局/其他项目不同 → 无法共享 target 缓存；
-# 每次改动它都会触发整棵依赖树重编译，不要频繁调整。
-# 2026-12-10: 删除 --no-rosegment（GNU ld 不支持），让 build script 能正常链接
+# ---------------------------------------------------------------------------
+# Android 交叉编译配置（2026-12-16）
+# 开发机：ARM64 Linux（系统 clang 24）
+# 目标：Android aarch64（arm64-v8a）
+# 注意：NDK 自带 clang 是 x86_64 二进制，在 ARM64 上无法运行；
+#       这里用系统 ARM64 clang + NDK sysroot 替代。
+# ---------------------------------------------------------------------------
 
+[target.aarch64-linux-android]
+linker = "/usr/local/bin/clang"
+ar = "/usr/local/bin/llvm-ar"
+
+[target.aarch64-linux-android.env]
+CC_aarch64_linux_android = "/usr/local/bin/clang"
+CXX_aarch64_linux_android = "/usr/local/bin/clang++"
+AR_aarch64_linux_android = "/usr/local/bin/llvm-ar"
+CFLAGS_aarch64_linux_android = "--target=aarch64-linux-android26 --sysroot=/home/along/Android/Sdk/ndk/27.3.13750724/toolchains/llvm/prebuilt/linux-x86_64/sysroot"
+CXXFLAGS_aarch64_linux_android = "--target=aarch64-linux-android26 --sysroot=/home/along/Android/Sdk/ndk/27.3.13750724/toolchains/llvm/prebuilt/linux-x86_64/sysroot"
