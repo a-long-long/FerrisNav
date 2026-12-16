@@ -179,15 +179,20 @@ pub fn collect_terrain_fragments(
     fragments
 }
 
-/// P2 #9：检查是否有新下载完成（返回自上次调用以来的完成数增量）。
+/// P2 #9/#12：检查是否有新下载完成（返回自上次调用以来的完成数增量）。
+/// 有下载完成时自动触发 LRU 磁盘缓存淘汰（限制 5000 文件）。
 /// UI 据此判断是否需要触发重绘。
 pub fn poll_download_progress() -> usize {
     let dl = downloader().lock().unwrap();
     let total = dl.done_count();
+    drop(dl);
     static LAST: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     let prev = LAST.load(std::sync::atomic::Ordering::Relaxed);
     if total > prev {
         LAST.store(total, std::sync::atomic::Ordering::Relaxed);
+        // P2 #12：下载完成时 LRU 淘汰磁盘缓存
+        let cache = tile_cache().lock().unwrap();
+        cache.evict_disk_cache(5000);
         total - prev
     } else {
         0

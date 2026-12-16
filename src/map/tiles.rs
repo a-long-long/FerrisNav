@@ -99,6 +99,27 @@ pub fn count_cache_files(dir: &std::path::Path) -> usize {
     n
 }
 
+/// P2 #12：递归收集目录下所有文件路径及其修改时间
+fn collect_files_recursive(
+    dir: &std::path::Path,
+    out: &mut Vec<(PathBuf, std::time::SystemTime)>,
+) {
+    if let Ok(rd) = fs::read_dir(dir) {
+        for e in rd.flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                collect_files_recursive(&p, out);
+            } else if p.is_file() {
+                if let Ok(meta) = p.metadata() {
+                    if let Ok(modified) = meta.modified() {
+                        out.push((p, modified));
+                    }
+                }
+            }
+        }
+    }
+}
+
 /// 清空目录内容（保留目录本身），返回删除的文件数
 pub fn clear_cache_dir(dir: &std::path::Path) -> usize {
     let n = count_cache_files(dir);
@@ -266,6 +287,29 @@ impl TileCache {
         if d.exists() { fs::remove_dir_all(&d).map_err(|e| e.to_string())?; }
         Ok(())
     }
+
+    /// P2 #12：磁盘缓存 LRU 淘汰——超过 max_files 时按修改时间删最旧的文件。
+    /// 通常在后台下载完成后调用，避免缓存无限增长。
+    /// 返回删除的文件数。
+    pub fn evict_disk_cache(&self, max_files: usize) -> usize {
+        // 递归收集所有文件及其修改时间
+        let mut files: Vec<(PathBuf, std::time::SystemTime)> = Vec::new();
+        collect_files_recursive(&self.dir, &mut files);
+
+        if files.len() <= max_files {
+            return 0;
+        }
+        // 按修改时间升序（最旧的在前）
+        files.sort_by(|a, b| a.1.cmp(&b.1));
+        let to_delete = files.len() - max_files;
+        let mut deleted = 0;
+        for (path, _) in files.iter().take(to_delete) {
+            if fs::remove_file(path).is_ok() {
+                deleted += 1;
+            }
+        }
+        deleted
+    }
 }
 
 impl Default for TileCache { fn default() -> Self { Self::new() } }
@@ -430,5 +474,27 @@ mod tests {
         let y = lat_to_tile_y(39.0, z);
         assert!((tile_x_to_lon(x, z) - 117.0).abs() < 1e-6);
         assert!((tile_y_to_lat(y, z) - 39.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn evict_disk_cache_removes_old_files() {
+        let dir = std::env::temp_dir().join("ferrisnav-evict-test");
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("esri").join("12")).unwrap();
+        // 造 3 个文件，间隔 10ms 确保修改时间不同
+        for i in 0..3 {
+            fs::write(dir.join("esri").join("12").join(format!("{}_0.png", i)), b"x").unwrap();
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        let mut cache = TileCache::new();
+        cache.dir = dir.clone();
+        // 限制 2 个文件 → 应删除 1 个最旧的
+        let deleted = cache.evict_disk_cache(2);
+        assert_eq!(deleted, 1, "应删除 1 个文件");
+        assert_eq!(count_cache_files(&dir), 2, "应剩 2 个文件");
+        // 不超限时不删除
+        let deleted2 = cache.evict_disk_cache(10);
+        assert_eq!(deleted2, 0);
+        let _ = fs::remove_dir_all(&dir);
     }
 }
