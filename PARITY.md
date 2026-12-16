@@ -62,7 +62,7 @@
 | TCP/UDP/串口/模拟/GPX | `plus/simulation/*` | `src/gps/connection.rs`、`serial.rs`、`track.rs` 已实现 | 部分 | PC/Android 均可选择并稳定回放 | P2 |
 | 自动探测与回退 | 官方多 provider 自动选择 | 启动自动探测，6 秒无 fix 回退模拟 | 部分 | 真实硬件/无硬件两种场景可验证 | P2 |
 | Android GMS / Android API 定位 | `LocationServiceHelper.java`、`GmsLocationServiceHelper.java` | 缺失 | 缺失 | Android 真机可取得 GPS/网络定位 | P0 |
-| 传感器 / BLE / ANT+ | `plus/plugins/externalsensors/devices/sensors/*` | 缺失 | 缺失 | 官方外设数据可识别并展示 | P2 |
+| 传感器 / BLE / ANT+ | `plus/plugins/externalsensors/devices/sensors/*` | `src/sensors/mod.rs`：SensorKind/Device/数据模型 + SensorBackend trait + MockBackend，BLE UUID 映射 | 部分 | 官方外设数据可识别并展示 | P2 |
 | 前台导航服务 / 通知 | `OsmAnd/src/net/osmand/plus/NavigationService.java` | 缺失 | 缺失 | Android 后台导航不被杀，通知常驻 | P0 |
 | 权限与存储 | Android 权限/SAF 体系 | 缺失 | 缺失 | 定位、通知、存储权限与 SAF 完整可用 | P0 |
 
@@ -109,7 +109,7 @@
 | 地图交互层 | `plus/views/layers/`（40+ 图层） | `src/map/layers.rs` 13 个核心图层注册表（见第 2 节图层体系），图层开关/顺序已对齐 | 已对齐 | 图层顺序/开关/点击行为一致 | P2 |
 | 右键/长按菜单与要素卡 | `ContextMenuLayer.java` | `src/map/feature_card.rs`：FeatureCard 结构（标题/距离/类别/地址/动作列表），coordinate_only() 纯坐标卡 + with_poi() POI 命中卡，to_ui_lines() 多行卡片文本；ui_shared::map_click() 已接线 | 已对齐 | PC 右键/Android 长按显示要素信息 | P2 |
 | 设置体系 | `plus/settings/*` | `src/core/settings_registry.rs`：21 个官方设置项注册表（Map/Route/Voice/Gps/Ui/Privacy 6 类），含 key/默认值/中文说明，与 OsmAnd SharedPreferences 默认值对齐；`settings.rs` 提供 get/put 原子类型 + dirty 持久化 | 已对齐 | 官方设置项与默认值对齐 | P2 |
-| 117 语言翻译 | `res/values-*` | 缺失；`ui/mobile.slint` 仅解析 zh-CN / 英文两套 `@string` | 缺失 | 官方语言资源可加载 | P2 |
+| 117 语言翻译 | `res/values-*` | `src/core/i18n.rs`：中英两套字典同步 95+ key（导航/路线/设置/图层/搜索/收藏/下载/快捷菜单），t() 查询 + key 一致性校验 | 部分 | 官方语言资源可加载 | P2 |
 | PC 桌面体验 | nav-desktop 为参照 | `ui/desktop.slint`：已按 nav-desktop 抽取全部可见控件文案（2145 项），像素级布局与快捷键未还原 | 部分 | PC 具备与 Android 同等功能与快捷键 | P2 |
 
 ## 8. 插件与外部 API
