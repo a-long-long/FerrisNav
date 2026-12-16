@@ -118,8 +118,15 @@ pub fn collect_from_global(
     // 确保 MBTiles 源已注册（幂等）
     register_mbtiles_from_settings(settings);
 
-    let mut cache = tile_cache().lock().unwrap();
+    // P2 #11：加载自定义 XYZ 源
+    let custom_url = settings.get(ferrisnav::core::settings::K_TILE_CUSTOM, "");
     let src_id = settings.get(ferrisnav::core::settings::K_TILE, "");
+    if src_id == "custom" && !custom_url.is_empty() {
+        let mut cache = tile_cache().lock().unwrap();
+        cache.set_custom_source(&custom_url);
+    }
+
+    let mut cache = tile_cache().lock().unwrap();
     let fragments = collect_tile_fragments(settings, &mut cache, lat, lon, zoom, width, height);
 
     // P2 #8：对在线瓦片源，把视野内缺失的瓦片入队后台下载

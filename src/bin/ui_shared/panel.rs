@@ -107,6 +107,8 @@ struct PanelState {
     gpx_files: Vec<PathBuf>,
     seen_remote_rev: u64,
     last_export: String,
+    /// P2 #11：设置面板输入模式（""=无输入框，"tile_custom"=输入自定义 XYZ URL）
+    settings_input_mode: String,
 }
 
 impl Default for PanelState {
@@ -120,6 +122,7 @@ impl Default for PanelState {
             gpx_files: Vec::new(),
             seen_remote_rev: 0,
             last_export: String::new(),
+            settings_input_mode: String::new(),
         }
     }
 }
@@ -535,6 +538,7 @@ fn build_tab(st: &mut PanelState, tab: &str) -> PanelView {
                 format!("界面语言：{}（点击切换）", lang_label(&lang)),
                 format!("地图样式：{}（点击切换）", style),
                 format!("瓦片源：{}（点击切换）", tile_label),
+                "自定义 XYZ 源：输入 URL 模板 {z}/{x}/{y}".into(),
                 format!("自动缩放：{}（点击切换）", onoff(s.get_bool(K_AUTOSCALE, true))),
                 format!("在线搜索：{}（点击切换）", onoff(s.get_bool(K_ONLINESEARCH, false))),
                 format!("在线路由：{}（点击切换）", onoff(online_route_on(&s))),
@@ -544,7 +548,9 @@ fn build_tab(st: &mut PanelState, tab: &str) -> PanelView {
                 format!("标记叠加：{}（点击切换）", onoff(s.get_bool(K_MARKERS_SHOW, true))),
                 format!("GPX 叠加：{}（点击切换）", onoff(s.get_bool(K_GPX_SHOW, true))),
             ];
-            PanelView::open_view(title, lines, actions, false, false, "", &st.input)
+            let show_input = st.settings_input_mode == "tile_custom";
+            let placeholder = if show_input { "https://example.com/{z}/{x}/{y}.png" } else { "" };
+            PanelView::open_view(title, lines, actions, false, show_input, placeholder, &st.input)
         }
         "downloads" => build_downloads(st, title),
         "voice" => {
@@ -870,6 +876,33 @@ pub fn panel_input(text: &str) -> PanelView {
             let mut v = build_tab(&mut st, "voice");
             v.open = true;
             v.hint = Some(hint);
+            v
+        }
+        "settings" => {
+            // P2 #11：自定义 XYZ 源 URL 输入提交
+            if st.settings_input_mode == "tile_custom" {
+                st.settings_input_mode.clear();
+                st.input = input.clone();
+                let hint = if input.is_empty() {
+                    "已取消自定义瓦片源".into()
+                } else if ferrisnav::map::tiles::Source::custom(&input).is_none() {
+                    format!("URL 非法：需含 {{z}}/{{x}}/{{y}} — {}", input)
+                } else {
+                    // 写入设置并切换到 custom 源
+                    let mut s = Settings::load();
+                    s.put(ferrisnav::core::settings::K_TILE_CUSTOM, &input);
+                    s.put(ferrisnav::core::settings::K_TILE, "custom");
+                    s.save();
+                    format!("自定义瓦片源已设置：{}", input)
+                };
+                let mut v = build_tab(&mut st, "settings");
+                v.open = true;
+                v.hint = Some(hint);
+                v.redraw = !input.is_empty();
+                return v;
+            }
+            let mut v = build_tab(&mut st, "settings");
+            v.open = true;
             v
         }
         _ => {
@@ -1364,7 +1397,7 @@ fn dispatch_action(st: &mut PanelState, tab: &str, act: &str) -> (String, bool, 
                 );
             }
         }
-        "settings" => return dispatch_settings(act),
+        "settings" => return dispatch_settings(st, act),
         "downloads" => return dispatch_downloads(st, act),
         "voice" => {
             if act.starts_with("语音播报：") {
@@ -1386,7 +1419,7 @@ fn dispatch_action(st: &mut PanelState, tab: &str, act: &str) -> (String, bool, 
     (format!("已触发：{}", act), false, false)
 }
 
-fn dispatch_settings(act: &str) -> (String, bool, bool) {
+fn dispatch_settings(st: &mut PanelState, act: &str) -> (String, bool, bool) {
     if act.starts_with("出行方式：") {
         let mut s = Settings::load();
         let cur = s.get(K_VEHICLE, "car");
@@ -1522,6 +1555,12 @@ fn dispatch_settings(act: &str) -> (String, bool, bool) {
         s.save();
         let label = tile_source_label(next);
         return (format!("瓦片源：{}", label), true, false);
+    }
+    if act.starts_with("自定义 XYZ 源") {
+        // P2 #11：进入输入模式，等用户输入 URL 模板
+        st.settings_input_mode = "tile_custom".into();
+        st.input = String::new();
+        return ("请输入瓦片 URL 模板（含 {z}/{x}/{y}）".into(), false, false);
     }
     (format!("已触发：{}", act), false, false)
 }
