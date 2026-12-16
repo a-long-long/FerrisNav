@@ -26,6 +26,14 @@ pub struct TileFragment {
     pub z: u32,
     pub x: u32,
     pub y: u32,
+    /// P2 #13：瓦片透明度（0.0=完全透明，1.0=不透明），默认 1.0
+    pub opacity: f32,
+}
+
+impl Default for TileFragment {
+    fn default() -> Self {
+        Self { data: Vec::new(), z: 0, x: 0, y: 0, opacity: 1.0 }
+    }
 }
 
 /// P2 #1：一块已解码的地形高程瓦片（256×256 米），UI 线程只读
@@ -216,7 +224,21 @@ fn draw_tiles(img: &mut RgbaImage, tiles: &[TileFragment], proj: &Proj, night: b
         if tw > 4096 || th > 4096 { continue; }
         let mut tile = resize(&decoded, tw, th, FilterType::Triangle);
         if night { darken(&mut tile); }
+        // P2 #13：应用瓦片透明度
+        if t.opacity < 0.999 {
+            apply_opacity(&mut tile, t.opacity);
+        }
         overlay(img, &tile, tl.0 as i64, tl.1 as i64);
+    }
+}
+
+/// P2 #13：调整瓦片透明度（按 alpha 缩放每个像素的 RGB）
+fn apply_opacity(img: &mut RgbaImage, opacity: f32) {
+    let a = opacity.clamp(0.0, 1.0);
+    for px in img.pixels_mut() {
+        px[0] = (px[0] as f32 * a) as u8;
+        px[1] = (px[1] as f32 * a) as u8;
+        px[2] = (px[2] as f32 * a) as u8;
     }
 }
 
@@ -657,7 +679,7 @@ mod tests {
             gps_lat: None,
             gps_lon: None,
             route_points: &[],
-            tiles: &[TileFragment { data: png, z, x, y }],
+            tiles: &[TileFragment { data: png, z, x, y, opacity: 1.0 }],
             terrain_tiles: &[],
             terrain_view_zoom: z as f64,
             layers: None,

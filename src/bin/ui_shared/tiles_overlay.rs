@@ -52,18 +52,20 @@ pub fn collect_tile_fragments(
     }
 
     let (z, x_min, x_max, y_min, y_max) = viewport_tile_range(lat, lon, zoom, width, height);
+    // P2 #13：读取瓦片透明度设置
+    let opacity = settings.get_f64(ferrisnav::core::settings::K_TILE_OPACITY, 1.0) as f32;
     let mut fragments = Vec::new();
 
     for ty in y_min..=y_max {
         for tx in x_min..=x_max {
             // 1. 先尝试当前 zoom 瓦片
             if let Some(data) = cache.get_cached(&src_id, z, tx, ty) {
-                fragments.push(TileFragment { data, z, x: tx, y: ty });
+                fragments.push(TileFragment { data, z, x: tx, y: ty, opacity });
                 continue;
             }
             // 2. 父瓦片兜底（已缓存的上级瓦片会带其原始 z/x/y）
             if let Some((data, pz, px, py)) = cache.parent_cached(&src_id, z, tx, ty) {
-                fragments.push(TileFragment { data, z: pz, x: px, y: py });
+                fragments.push(TileFragment { data, z: pz, x: px, y: py, opacity });
             }
         }
     }

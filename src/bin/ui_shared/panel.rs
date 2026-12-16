@@ -308,6 +308,16 @@ fn tile_source_label(id: &str) -> String {
     }
 }
 
+/// P2 #13：瓦片透明度设置 → 显示名
+fn tile_opacity_label(s: &Settings) -> String {
+    let v = s.get_f64(ferrisnav::core::settings::K_TILE_OPACITY, 1.0);
+    if (v - 1.0).abs() < 0.01 { "100%（不透明）".into() }
+    else if (v - 0.75).abs() < 0.01 { "75%".into() }
+    else if (v - 0.5).abs() < 0.01 { "50%（半透明）".into() }
+    else if (v - 0.3).abs() < 0.01 { "30%（浅色底图）".into() }
+    else { format!("{:.0}%", v * 100.0) }
+}
+
 fn online_route_on(s: &Settings) -> bool {
     let v = s.get(K_ONLINE_ENGINE, "");
     !(v.is_empty() || v == "off")
@@ -539,6 +549,7 @@ fn build_tab(st: &mut PanelState, tab: &str) -> PanelView {
                 format!("地图样式：{}（点击切换）", style),
                 format!("瓦片源：{}（点击切换）", tile_label),
                 "自定义 XYZ 源：输入 URL 模板 {z}/{x}/{y}".into(),
+                format!("瓦片透明度：{}（点击切换）", tile_opacity_label(&s)),
                 format!("自动缩放：{}（点击切换）", onoff(s.get_bool(K_AUTOSCALE, true))),
                 format!("在线搜索：{}（点击切换）", onoff(s.get_bool(K_ONLINESEARCH, false))),
                 format!("在线路由：{}（点击切换）", onoff(online_route_on(&s))),
@@ -1561,6 +1572,17 @@ fn dispatch_settings(st: &mut PanelState, act: &str) -> (String, bool, bool) {
         st.settings_input_mode = "tile_custom".into();
         st.input = String::new();
         return ("请输入瓦片 URL 模板（含 {z}/{x}/{y}）".into(), false, false);
+    }
+    if act.starts_with("瓦片透明度：") {
+        // P2 #13：循环切换透明度 100% → 75% → 50% → 30% → 100%
+        let levels = [1.0, 0.75, 0.5, 0.3];
+        let mut s = Settings::load();
+        let cur = s.get_f64(ferrisnav::core::settings::K_TILE_OPACITY, 1.0);
+        let idx = levels.iter().position(|x| (x - cur).abs() < 0.01).unwrap_or(0);
+        let next = levels[(idx + 1) % levels.len()];
+        s.put_f64(ferrisnav::core::settings::K_TILE_OPACITY, next);
+        s.save();
+        return (format!("瓦片透明度：{:.0}%", next * 100.0), true, false);
     }
     (format!("已触发：{}", act), false, false)
 }
