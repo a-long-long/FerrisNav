@@ -289,6 +289,22 @@ fn style_label(key: &str) -> String {
         .unwrap_or_else(|| key.to_string())
 }
 
+/// P2 #10：瓦片源 ID → 显示名
+fn tile_source_label(id: &str) -> String {
+    match id {
+        "" => "关闭（仅 OBF 矢量）".into(),
+        "esri" => "Esri 卫星影像".into(),
+        "osm" => "OpenStreetMap".into(),
+        "topo" => "OpenTopoMap".into(),
+        "carto_light" => "Carto 浅色".into(),
+        "carto_dark" => "Carto 深色".into(),
+        "cycle" => "CycleOSM".into(),
+        "custom" => "自定义 XYZ".into(),
+        other if other.starts_with("mb_") => format!("MBTiles · {}", &other[3..]),
+        other => other.into(),
+    }
+}
+
 fn online_route_on(s: &Settings) -> bool {
     let v = s.get(K_ONLINE_ENGINE, "");
     !(v.is_empty() || v == "off")
@@ -485,6 +501,12 @@ fn build_tab(st: &mut PanelState, tab: &str) -> PanelView {
             let style_key = s.get(K_STYLE, "default.render.xml");
             let style = style_label(&style_key);
             let (coord, info) = super::view_status();
+            let tile_src = s.get(ferrisnav::core::settings::K_TILE, "");
+            let tile_label = if tile_src.is_empty() {
+                "关闭（仅 OBF 矢量）".to_string()
+            } else {
+                tile_source_label(&tile_src)
+            };
             let lines = vec![
                 format!("视图：{} · {}", coord, info),
                 format!("样式：{} · 出行：{}", style, vehicle),
@@ -512,6 +534,7 @@ fn build_tab(st: &mut PanelState, tab: &str) -> PanelView {
                 format!("单位制：{}（点击切换）", units_label(units)),
                 format!("界面语言：{}（点击切换）", lang_label(&lang)),
                 format!("地图样式：{}（点击切换）", style),
+                format!("瓦片源：{}（点击切换）", tile_label),
                 format!("自动缩放：{}（点击切换）", onoff(s.get_bool(K_AUTOSCALE, true))),
                 format!("在线搜索：{}（点击切换）", onoff(s.get_bool(K_ONLINESEARCH, false))),
                 format!("在线路由：{}（点击切换）", onoff(online_route_on(&s))),
@@ -1487,6 +1510,18 @@ fn dispatch_settings(act: &str) -> (String, bool, bool) {
         s.put_bool(K_GPX_SHOW, next);
         s.save();
         return (format!("GPX 叠加：{}", onoff(next)), true, false);
+    }
+    if act.starts_with("瓦片源：") {
+        // P2 #10：循环切换内置瓦片源 → 关闭
+        let sources = ["", "esri", "osm", "topo", "carto_light", "carto_dark", "cycle"];
+        let mut s = Settings::load();
+        let cur = s.get(ferrisnav::core::settings::K_TILE, "");
+        let idx = sources.iter().position(|x| *x == cur.as_str()).unwrap_or(0);
+        let next = sources[(idx + 1) % sources.len()];
+        s.put(ferrisnav::core::settings::K_TILE, next);
+        s.save();
+        let label = tile_source_label(next);
+        return (format!("瓦片源：{}", label), true, false);
     }
     (format!("已触发：{}", act), false, false)
 }
