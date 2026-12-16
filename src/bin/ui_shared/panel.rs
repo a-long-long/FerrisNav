@@ -641,6 +641,7 @@ fn build_tab(st: &mut PanelState, tab: &str) -> PanelView {
             let actions = vec![
                 format!("导出当前地图为 PNG（{}）", export_res_label(st)),
                 "切换导出分辨率".into(),
+                "反查当前中心地址".into(),
                 "清除瓦片缓存".into(),
                 "清除地形缓存".into(),
                 "预下载当前视野（zoom 10-15）".into(),
@@ -1739,6 +1740,12 @@ fn dispatch_tools(st: &mut PanelState, act: &str) -> (String, bool, bool) {
         st.export_res_idx = (st.export_res_idx + 1) % EXPORT_RES_PRESETS.len();
         return (format!("导出分辨率：{}", export_res_label(st)), false, false);
     }
+    if act.starts_with("反查当前中心地址") {
+        // P2 #21：反向地理编码——查询当前视野中心的地址
+        let (lat, lon, _) = super::current_view();
+        geocoder_slot().reverse(lat, lon);
+        return (format!("正在反查 {:.4}, {:.4} 的地址…", lat, lon), false, false);
+    }
     if act.starts_with("导出当前地图") {
         return match export_map_png() {
             Ok(path) => {
@@ -1948,6 +1955,14 @@ fn spawn_remote_index() {
     });
 }
 
+/// P2 #21：Geocoder 全局实例（后台线程 Photon 查询）
+fn geocoder_slot() -> &'static ferrisnav::map::geocoder::Geocoder {
+    use ferrisnav::map::geocoder::Geocoder;
+    use std::sync::OnceLock;
+    static G: OnceLock<Geocoder> = OnceLock::new();
+    G.get_or_init(Geocoder::new)
+}
+
 /// P2 #20：导出分辨率预设列表（宽度，高度按 16:10 比例计算）
 const EXPORT_RES_PRESETS: [(u32, &str); 3] = [(1280, "1280×800"), (1920, "1920×1200"), (2560, "2560×1600")];
 
@@ -1980,6 +1995,23 @@ pub fn panel_poll() -> Option<PanelView> {
     let mut changed = false;
     let mut hint: Option<String> = None;
     let mut dl_msg: Option<String> = None;
+
+    // P2 #21：轮询反向地理编码结果
+    if let Some(res) = geocoder_slot().poll() {
+        if res.reverse {
+            match &res.error {
+                Some(e) => hint = Some(format!("反查失败：{}", e)),
+                None => {
+                    if let Some(place) = res.places.first() {
+                        hint = Some(format!("当前位置：{} · {}", place.name, place.description));
+                    } else {
+                        hint = Some("当前位置：未找到地址".into());
+                    }
+                }
+            }
+            changed = true;
+        }
+    }
 
     let dl_events = {
         let mut out: Vec<DownloadEvent> = Vec::new();
