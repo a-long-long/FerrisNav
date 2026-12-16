@@ -244,17 +244,21 @@ impl RoadGraph {
         -> impl Fn(&Edge) -> f64 + 'a {
         let sf = self.routing.as_ref().map(|r| r.speed_factor(vehicle)).unwrap_or(1.0);
         let mf = self.routing.as_ref().map(|r| r.motorway_factor(vehicle)).unwrap_or(1.0);
+        // P1 #2：从 routing.xml 读取 profile 速度参数
+        let default_speed = self.routing.as_ref().map(|r| r.default_speed(vehicle)).unwrap_or(8.0);
+        let min_speed = self.routing.as_ref().map(|r| r.min_speed(vehicle)).unwrap_or(1.0);
         let avoid_nodes: Vec<Node> = avoid.iter().map(|&(lat, lon)| Node {
             x: crate::model::proj::lon_to_x31(lon) as i32,
             y: crate::model::proj::lat_to_y31(lat) as i32,
         }).collect();
         move |e: &Edge| -> f64 {
             // P1 #1：routing.xml 消费 —— speedFactor 缩放速度，motorwayFactor 惩罚高速
-            let mut speed = e.speed * sf as f32;
+            // P1 #2：defaultSpeed 兜底（无 maxspeed 的道路），minSpeed 除零保护下限
+            let mut speed = if e.speed > 0.1 { e.speed * sf as f32 } else { default_speed as f32 };
             if e.highway == "motorway" && mf != 1.0 {
                 speed *= mf as f32;
             }
-            if speed < 0.1 { speed = 0.1; } // 除零保护
+            if speed < min_speed as f32 { speed = min_speed as f32; }
             let base = match profile {
                 PlanProfile::Fastest | PlanProfile::NoHighway => e.dist / speed as f64,
                 PlanProfile::Shortest => e.dist,

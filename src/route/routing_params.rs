@@ -47,7 +47,15 @@ impl RoutingParams {
                         }
                         "routingProfile" => {
                             if let Some(n) = attrs.get("name") {
-                                profiles.push(RoutingProfile { name: n.clone(), params: HashMap::new() });
+                                let mut profile = RoutingProfile { name: n.clone(), params: HashMap::new() };
+                                // P1 #2：解析 routingProfile 标签自身属性（minSpeed/defaultSpeed/maxSpeed/heuristicCoefficient 等）
+                                // 这些属性直接影响 A* 速度估算
+                                for (k, v) in &attrs {
+                                    if k != "name" && !v.is_empty() {
+                                        profile.params.insert(k.clone(), v.clone());
+                                    }
+                                }
+                                profiles.push(profile);
                                 in_profile = Some(profiles.len() - 1);
                             }
                         }
@@ -92,6 +100,31 @@ impl RoutingParams {
     /// 高速惩罚系数（默认 1；0 表示完全避开）
     pub fn motorway_factor(&self, profile: &str) -> f64 {
         self.value(profile, "motorwayFactor").and_then(|s| s.parse().ok()).unwrap_or(1.0)
+    }
+
+    /// P1 #2：默认速度（m/s），无 maxspeed 时的兜底速度
+    pub fn default_speed(&self, profile: &str) -> f64 {
+        self.value(profile, "defaultSpeed").and_then(|s| s.parse().ok()).unwrap_or(8.0)
+    }
+
+    /// P1 #2：最大速度（m/s），启发函数上限
+    pub fn max_speed(&self, profile: &str) -> f64 {
+        self.value(profile, "maxSpeed").and_then(|s| s.parse().ok()).unwrap_or(40.0)
+    }
+
+    /// P1 #2：最小速度（m/s），除零保护下限
+    pub fn min_speed(&self, profile: &str) -> f64 {
+        self.value(profile, "minSpeed").and_then(|s| s.parse().ok()).unwrap_or(1.0)
+    }
+
+    /// P1 #2：sharpTurn 惩罚（秒），急转弯延迟
+    pub fn sharp_turn_penalty(&self, profile: &str) -> f64 {
+        self.value(profile, "sharpTurn").and_then(|s| s.parse().ok()).unwrap_or(0.0)
+    }
+
+    /// P1 #2：slightTurn 惩罚（秒），缓转弯延迟
+    pub fn slight_turn_penalty(&self, profile: &str) -> f64 {
+        self.value(profile, "slightTurn").and_then(|s| s.parse().ok()).unwrap_or(0.0)
     }
 
     /// 参数总数（诊断）
