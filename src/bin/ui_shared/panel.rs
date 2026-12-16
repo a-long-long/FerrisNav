@@ -642,6 +642,7 @@ fn build_tab(st: &mut PanelState, tab: &str) -> PanelView {
                 format!("导出当前地图为 PNG（{}）", export_res_label(st)),
                 "切换导出分辨率".into(),
                 "反查当前中心地址".into(),
+                "沿路线搜索加油站/餐饮".into(),
                 "清除瓦片缓存".into(),
                 "清除地形缓存".into(),
                 "预下载当前视野（zoom 10-15）".into(),
@@ -1746,6 +1747,13 @@ fn dispatch_tools(st: &mut PanelState, act: &str) -> (String, bool, bool) {
         geocoder_slot().reverse(lat, lon);
         return (format!("正在反查 {:.4}, {:.4} 的地址…", lat, lon), false, false);
     }
+    if act.starts_with("沿路线搜索加油站") {
+        // P2 #22：沿路线 POI 搜索——搜索路线 500m 内加油站/餐饮
+        return match search_along_route() {
+            Ok(msg) => (msg, false, false),
+            Err(e) => (format!("沿路线搜索失败：{}", e), false, false),
+        };
+    }
     if act.starts_with("导出当前地图") {
         return match export_map_png() {
             Ok(path) => {
@@ -1961,6 +1969,70 @@ fn geocoder_slot() -> &'static ferrisnav::map::geocoder::Geocoder {
     use std::sync::OnceLock;
     static G: OnceLock<Geocoder> = OnceLock::new();
     G.get_or_init(Geocoder::new)
+}
+
+/// P2 #22：沿路线 POI 搜索——从 OBF 提取 POI，筛选加油站/餐饮，按沿路里程排序
+fn search_along_route() -> Result<String, String> {
+    use ferrisnav::map::along::search_along;
+    use ferrisnav::map::obf::ObfFile;
+    use ferrisnav::map::obf_poi::Poi;
+    use ferrisnav::model::route::Route;
+
+    let route = super::engine().lock().unwrap().route.clone()
+        .ok_or_else(|| "无当前路线，请先规划路线".to_string())?;
+
+    // 从候选 OBF 提取 POI（简化：用 MapObject 点构造 Poi）
+    let settings = Settings::load();
+    let zoom = settings.get_f64(K_ZOOM, 15.0);
+    let (lat, lon, _) = super::current_view();
+    let mut pois: Vec<Poi> = Vec::new();
+    for (path, _, _) in super::candidate_obfs() {
+        if let Ok(file) = ObfFile::open(&path) {
+            if let Some(key) = super::select_root(&file.map_indexes, zoom) {
+                if let Ok(objects) = file.read_objects(key.0, key.1) {
+                    for obj in objects {
+                        // 从 types 判断是否 POI（简化：有 name 就当 POI）
+                        if let Some((_, name)) = obj.names.first() {
+                            if name.is_empty() { continue; }
+                            let Some(&(plat, plon)) = obj.points.first() else { continue };
+                            // 只保留加油站/餐饮类（简化：按名称关键词过滤）
+                            let lower = name.to_lowercase();
+                            if lower.contains("fuel") || lower.contains("gas") || lower.contains("station")
+                                || lower.contains("restaurant") || lower.contains("food")
+                                || lower.contains("cafe") || lower.contains("bar")
+                            {
+                                pois.push(Poi {
+                                    id: obj.id as u64,
+                                    lat: plat, lon: plon,
+                                    name: name.clone(),
+                                    name_en: String::new(),
+                                    category: "amenity".into(),
+                                    subcategory: "poi".into(),
+                                    tags: Vec::new(),
+                                });
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if pois.is_empty() {
+        return Ok(format!("路线 {:.1} km 内未找到加油站/餐饮 POI", route.total_distance / 1000.0));
+    }
+
+    let hits = search_along(&pois, &route, 500.0, 10);
+    if hits.is_empty() {
+        return Ok(format!("路线 {:.1} km、500m 范围内未找到 POI（共 {} 个候选）", route.total_distance / 1000.0, pois.len()));
+    }
+
+    let mut lines = Vec::new();
+    for h in &hits {
+        lines.push(format!("{:.1}km · {}（距路线 {:.0}m）",
+            h.along_m / 1000.0, h.poi.name, h.dist_m));
+    }
+    Ok(format!("沿路线 POI（{} 个）：{}", hits.len(), lines.join("；")))
 }
 
 /// P2 #20：导出分辨率预设列表（宽度，高度按 16:10 比例计算）

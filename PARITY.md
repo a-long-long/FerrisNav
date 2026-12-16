@@ -75,7 +75,7 @@
 | 在线地理编码 | `NominatimPoiFilter.java`、`GeocodingLookupService.java` | `src/map/geocoder.rs` Photon 正向+反向 + UI 接入（tools tab 反查当前中心地址按钮 + panel_poll 轮询结果显示） | 已对齐 | Photon/Nominatim 正反查都可用 | P2 |
 | 搜索历史 | `plus/search/history/*` | `src/data/search_history.rs`：20 条环形缓冲 + 权重（高频 +1/收藏 +5）+ sorted_by_weight() 排序 + JSON 持久化 | 已对齐 | 历史权重、收藏加权与 OsmAnd 行为一致 | P2 |
 | 快搜按钮 / 要素卡 | `plus/search/dialogs/QuickSearch*` | Slint 仅有通用搜索框与结果行 | 缺失 | 分类快搜、结果要素卡可用 | P2 |
-| 沿路线 POI | `src/map/along.rs` | 库层完整，无 UI | 部分 | UI 可按类别搜索路线周边 POI | P2 |
+| 沿路线 POI | `src/map/along.rs` | 库层完整 + UI 接入（tools tab 按钮：从 OBF 提取 POI、按名称关键词筛选加油站/餐饮、search_along 500m 范围、按沿路里程排序） | 已对齐 | UI 可按类别搜索路线周边 POI | P2 |
 
 ## 5. 路由
 
