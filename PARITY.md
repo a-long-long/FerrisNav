@@ -38,7 +38,7 @@
 | MBTiles | `OsmAnd/src/net/osmand/map/TileSourceManager.java` | `src/map/mbtiles.rs` 库层完整，Slint 无入口 | 部分 | PC/Android 可加载官方/自建 MBTiles | P2 |
 | 官方资源集 | `render.xml`、`rendering_types.xml`、`routing.xml`、`poi_types.xml`、字体、SVG、语音包 | `resources.rs` 最小随包清单覆盖 regions/render/routing/poi/字体/5107 SVG/34 UI 图标；世界底图由 `tools/stage_world_basemap.py` 暂存（gitignored）；`res/ATTRIBUTION.md` 已随包 | 部分 | 官方资源原样可用，版本可追踪、署名合规 | P1 |
 | 资源管理器 | `OsmAnd/src/net/osmand/plus/resources/ResourceManager.java` | `resources.rs` 支持来源区分/CRC32/原子安装/卸载/扫描；`src/main.rs` 已接索引/入队/完成/失败事件、最小随包清单与署名页；10 项单测 | 部分 | 随包 + 下载统一 registry，安装/卸载/更新/校验；增量更新待做 | P0 |
-| 官方下载器 | `OsmAnd/src/net/osmand/plus/download/DownloadService.java` | `src/data/downloader.rs` 支持索引与断点续传；Done/Failed 事件已接入 `ResourceManager` 校验登记 | 部分 | 官方索引 XML、Range 续传、后台服务、校验和、增量更新（增量更新待做） | P1 |
+| 官方下载器 | `OsmAnd/src/net/osmand/plus/download/DownloadService.java` | `src/data/downloader.rs`：索引解析、断点续传（.part Range）、后台 worker、Done/Failed 事件接入 ResourceManager、增量更新（plan_incremental_updates + download_incremental diff/full 回退） | 已对齐 | 官方索引 XML、Range 续传、后台服务、校验和、增量更新 | P1 |
 
 ## 2. 地图渲染
 
