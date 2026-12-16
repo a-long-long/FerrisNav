@@ -18,6 +18,7 @@ use std::thread;
 use std::time::Duration;
 
 mod panel;
+mod tiles_overlay;
 pub use panel::{
     panel_action, panel_close, panel_input, panel_open, panel_poll, panel_row_activated,
     panel_row_deleted, panel_tab, panel_tab_for_control, PanelView,
@@ -346,6 +347,9 @@ pub fn render_obf_rgba(width: u32, height: u32) -> Result<(u32, u32, Vec<u8>), S
             _ => "car".into(),
         };
 
+        // P2 #6：从 TileCache 取已缓存的瓦片叠加到地图帧
+        let tile_fragments = tiles_overlay::collect_from_global(&settings, lat, lon, zoom, width, height);
+
         let input = OffscreenMapInput {
             view_lat: lat,
             view_lon: lon,
@@ -357,7 +361,7 @@ pub fn render_obf_rgba(width: u32, height: u32) -> Result<(u32, u32, Vec<u8>), S
             gps_lat: gps.map(|g| g.0),
             gps_lon: gps.map(|g| g.1),
             route_points: &route_points,
-            tiles: &[],
+            tiles: &tile_fragments,
             terrain_tiles: &[],
             terrain_view_zoom: zoom,
             layers: Some(&layers),

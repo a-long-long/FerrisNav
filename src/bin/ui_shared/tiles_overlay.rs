@@ -1,0 +1,124 @@
+// P2 #6：离线瓦片叠加——根据当前视野计算需要的 XYZ 瓦片范围，
+// 从 TileCache 取已缓存的瓦片（只读，不触发网络），构造 TileFragment 数组。
+//
+// 数据流：view_lat/view_lon/zoom/width/height → 瓦片范围 → TileCache.get_cached() → TileFragment
+// 网络下载由 Downloader 在后台线程执行，UI 渲染循环只取已缓存数据。
+
+use ferrisnav::core::offscreen_map::TileFragment;
+use ferrisnav::core::settings::Settings;
+use ferrisnav::map::tiles::{lat_to_tile_y, lon_to_tile_x, TileCache};
+
+/// 计算视野内的瓦片范围（z/x_start/x_end/y_start/y_end）
+///
+/// 瓦片编号从左上角开始（XYZ 方案）。
+/// 返回 (z, x_min, x_max, y_min, y_max)
+pub fn viewport_tile_range(
+    lat: f64, lon: f64, zoom: f64, width: u32, height: u32,
+) -> (u32, u32, u32, u32, u32) {
+    let z = zoom.round() as u32;
+    // 视野半宽（度）近似：每像素约 zoom 级瓦片宽度 / 256
+    // 一个瓦片在 zoom 级覆盖 360 / 2^z 经度范围
+    let tiles_across_x = width as f64 / 256.0;
+    let tiles_across_y = height as f64 / 256.0;
+
+    // 视野中心对应的浮点瓦片坐标
+    let center_tx = lon_to_tile_x(lon, z);
+    let center_ty = lat_to_tile_y(lat, z);
+
+    // 视野四角对应的浮点瓦片坐标
+    let x_min = (center_tx - tiles_across_x / 2.0).floor().max(0.0) as u32;
+    let x_max = (center_tx + tiles_across_x / 2.0).ceil().min((1u64 << z) as f64 - 1.0) as u32;
+    let y_min = (center_ty - tiles_across_y / 2.0).floor().max(0.0) as u32;
+    let y_max = (center_ty + tiles_across_y / 2.0).ceil().min((1u64 << z) as f64 - 1.0) as u32;
+
+    (z, x_min, x_max, y_min, y_max)
+}
+
+/// 从 TileCache 取视野内已缓存的瓦片，构造 TileFragment 数组。
+/// 不触发网络下载——只取已缓存数据；缺失的瓦片由父瓦片兜底（parent_cached）。
+///
+/// 返回空数组表示：未选择瓦片源，或所有瓦片均未缓存。
+pub fn collect_tile_fragments(
+    settings: &Settings, cache: &mut TileCache,
+    lat: f64, lon: f64, zoom: f64, width: u32, height: u32,
+) -> Vec<TileFragment> {
+    let src_id = settings.get(ferrisnav::core::settings::K_TILE, "");
+    if src_id.is_empty() {
+        return vec![];
+    }
+    if cache.source(&src_id).is_none() {
+        return vec![];
+    }
+
+    let (z, x_min, x_max, y_min, y_max) = viewport_tile_range(lat, lon, zoom, width, height);
+    let mut fragments = Vec::new();
+
+    for ty in y_min..=y_max {
+        for tx in x_min..=x_max {
+            // 1. 先尝试当前 zoom 瓦片
+            if let Some(data) = cache.get_cached(&src_id, z, tx, ty) {
+                fragments.push(TileFragment { data, z, x: tx, y: ty });
+                continue;
+            }
+            // 2. 父瓦片兜底（已缓存的上级瓦片会带其原始 z/x/y）
+            if let Some((data, pz, px, py)) = cache.parent_cached(&src_id, z, tx, ty) {
+                fragments.push(TileFragment { data, z: pz, x: px, y: py });
+            }
+        }
+    }
+
+    fragments
+}
+
+/// 全局 TileCache（UI 线程复用，避免每次渲染重建）
+static TILE_CACHE: std::sync::OnceLock<std::sync::Mutex<TileCache>> =
+    std::sync::OnceLock::new();
+
+fn tile_cache() -> &'static std::sync::Mutex<TileCache> {
+    TILE_CACHE.get_or_init(|| std::sync::Mutex::new(TileCache::new()))
+}
+
+/// 便捷入口：从全局缓存取瓦片片段
+pub fn collect_from_global(
+    settings: &Settings, lat: f64, lon: f64, zoom: f64, width: u32, height: u32,
+) -> Vec<TileFragment> {
+    let mut cache = tile_cache().lock().unwrap();
+    collect_tile_fragments(settings, &mut cache, lat, lon, zoom, width, height)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn viewport_tile_range_computes_correctly() {
+        // 上海 z15, 240x400 屏幕
+        let (z, x_min, x_max, y_min, y_max) = viewport_tile_range(31.2304, 121.4737, 15.0, 240, 400);
+        assert_eq!(z, 15);
+        // 240px 宽 ≈ 0.94 个瓦片 → 至少 1 列，至多 2 列
+        assert!(x_max >= x_min);
+        assert!((x_max - x_min) <= 2);
+        // 400px 高 ≈ 1.56 个瓦片 → 至少 2 行，至多 3 行
+        assert!(y_max >= y_min);
+        assert!((y_max - y_min) <= 3);
+    }
+
+    #[test]
+    fn viewport_tile_range_clamps_to_bounds() {
+        // 接近赤道 z0 应只有 1 个瓦片
+        let (z, x_min, x_max, y_min, y_max) = viewport_tile_range(0.0, 0.0, 0.0, 240, 400);
+        assert_eq!(z, 0);
+        assert_eq!(x_min, 0);
+        assert_eq!(x_max, 0);
+        assert_eq!(y_min, 0);
+        assert_eq!(y_max, 0);
+    }
+
+    #[test]
+    fn collect_with_no_source_returns_empty() {
+        let settings = Settings::load();
+        let fragments = collect_from_global(&settings, 31.23, 121.47, 15.0, 240, 400);
+        // 默认无瓦片源设置 → 空数组
+        assert!(fragments.is_empty());
+    }
+}
