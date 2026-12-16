@@ -34,6 +34,10 @@ pub struct MobileEngine {
     pub destination: Option<(f64, f64)>,
     /// P1 #3：连续偏航计数（对齐 needRecalc：连续 8 tick）
     pub off_route_ticks: u32,
+    /// P1 #7：OSRM 在线兜底（本地 A* 失败时使用）
+    pub osrm: Option<crate::route::osrm::OsrmPlanner>,
+    /// P1 #7：是否正在等待在线规划结果
+    pub osrm_pending: bool,
 }
 
 impl Default for MobileEngine {
@@ -47,6 +51,7 @@ impl MobileEngine {
             graph: None, route: None, nav: NavState::default(),
             voice_stage: 0, voice_queue: VecDeque::new(),
             destination: None, off_route_ticks: 0,
+            osrm: None, osrm_pending: false,
         }
     }
 
@@ -77,20 +82,63 @@ impl MobileEngine {
     }
 
     /// P1 #6：按 profile（car/bicycle/pedestrian）规划路线
+    /// P1 #7：本地 A* 失败时自动走 OSRM 在线兜底
     pub fn plan_with_profile(&mut self, from: (f64, f64), to: (f64, f64), vehicle: &str,
                              avoid: &[(f64, f64)]) -> bool {
-        let g = match self.graph.as_ref() { Some(g) => g, None => return false };
-        let r = match g.plan_with_profile(from, to, crate::route::astar::PlanProfile::Fastest, vehicle, avoid) {
-            Some(r) => r, None => return false,
-        };
-        self.voice_stage = 0;
-        self.voice_queue.clear();
-        self.nav = NavState::default();
-        self.route = Some(r);
-        // P1 #3：保存目的地，偏航后自动重规划
-        self.destination = Some(to);
-        self.off_route_ticks = 0;
-        true
+        // 先尝试本地 A*
+        let local_ok = if let Some(g) = self.graph.as_ref() {
+            g.plan_with_profile(from, to, crate::route::astar::PlanProfile::Fastest, vehicle, avoid)
+        } else { None };
+
+        if let Some(r) = local_ok {
+            self.voice_stage = 0;
+            self.voice_queue.clear();
+            self.nav = NavState::default();
+            self.route = Some(r);
+            self.destination = Some(to);
+            self.off_route_ticks = 0;
+            self.osrm_pending = false;
+            return true;
+        }
+
+        // P1 #7：本地失败 → OSRM 在线兜底
+        if self.osrm.is_none() {
+            self.osrm = Some(crate::route::osrm::OsrmPlanner::new());
+        }
+        if let Some(osrm) = &self.osrm {
+            osrm.request(from, to);
+            self.osrm_pending = true;
+            if self.voice_queue.len() < 8 {
+                self.voice_queue.push_back("本地路网不可用，正在在线规划".into());
+            }
+            // 注意：OSRM 是异步的，结果由 poll_osrm() 取出
+            // 这里返回 true 表示已发起请求
+            return true;
+        }
+
+        false
+    }
+
+    /// P1 #7：轮询 OSRM 在线规划结果
+    pub fn poll_osrm(&mut self) -> Option<Route> {
+        if !self.osrm_pending { return None; }
+        let result = self.osrm.as_ref()?.poll()?;
+        self.osrm_pending = false;
+        match result.route {
+            Ok(route) => {
+                self.route = Some(route.clone());
+                self.nav = NavState::default();
+                self.voice_stage = 0;
+                self.destination = Some(result.to);
+                Some(route)
+            }
+            Err(e) => {
+                if self.voice_queue.len() < 8 {
+                    self.voice_queue.push_back(format!("在线规划失败：{}", e));
+                }
+                None
+            }
+        }
     }
 
     /// P1 #6：三方案规划（推荐/避开高速/最短距离）
