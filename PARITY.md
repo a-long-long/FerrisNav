@@ -116,7 +116,7 @@
 
 | 功能 | OsmAnd 基线 | FerrisNav 当前 | 目标状态 | 验收标准 | 优先级 |
 |---|---|---|---|---|---|
-| 插件识别 | `OsmAnd/src/net/osmand/plus/plugins/OsmandPlugin.java` | 缺失 | 缺失 | 官方插件 ID/目录/启用状态可识别 | P1 |
+| 插件识别 | `OsmAnd/src/net/osmand/plus/plugins/OsmandPlugin.java` | `src/core/plugins.rs`：静态注册表 10 个官方插件（SRTM/滑雪/Parkinson/旅游/行程/Telegram/外部传感器/天气/AIS/开发），按类别查询 + 默认启用状态 | 已对齐 | 官方插件 ID/目录/启用状态可识别 | P1 |
 | 插件数据消费 | srtm/weather/aistracker/externalsensors 等插件目录 | 缺失 | 缺失 | 关键插件数据可读取并在 UI 使用 | P2 |
 | Android AIDL API | `OsmAnd-api/src`（101 个 AIDL） | 缺失 | 缺失 | 官方 AIDL 调用样例通过 | P0 |
 | Intent / ContentProvider | OsmAnd Android manifest 与 provider | 缺失 | 缺失 | `geo:`/导航/收藏等外部调用兼容 | P1 |
