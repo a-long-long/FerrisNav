@@ -7,7 +7,7 @@
 use ferrisnav::core::offscreen_map::{TerrainTileFragment, TileFragment};
 use ferrisnav::core::settings::Settings;
 use ferrisnav::map::terrain::Terrain;
-use ferrisnav::map::tiles::{lat_to_tile_y, lon_to_tile_x, TileCache};
+use ferrisnav::map::tiles::{Downloader, lat_to_tile_y, lon_to_tile_x, TileCache};
 
 /// 计算视野内的瓦片范围（z/x_start/x_end/y_start/y_end）
 ///
@@ -79,12 +79,61 @@ fn tile_cache() -> &'static std::sync::Mutex<TileCache> {
     TILE_CACHE.get_or_init(|| std::sync::Mutex::new(TileCache::new()))
 }
 
-/// 便捷入口：从全局缓存取瓦片片段
+/// 全局后台 Downloader（4 worker 并行下载）
+static DOWNLOADER: std::sync::OnceLock<std::sync::Mutex<Downloader>> =
+    std::sync::OnceLock::new();
+
+fn downloader() -> &'static std::sync::Mutex<Downloader> {
+    DOWNLOADER.get_or_init(|| std::sync::Mutex::new(Downloader::new()))
+}
+
+/// P2 #8：启动时自动注册设置里配置的 MBTiles 源。
+/// `K_MBTILES` = "mbtiles.sources"，分号分隔的本地 .mbtiles 路径列表。
+/// 重复调用安全（已注册的路径跳过）。
+pub fn register_mbtiles_from_settings(settings: &Settings) -> Vec<String> {
+    let raw = settings.get(ferrisnav::core::settings::K_MBTILES, "");
+    if raw.is_empty() {
+        return vec![];
+    }
+    let mut cache = tile_cache().lock().unwrap();
+    let mut registered = vec![];
+    for path in raw.split(';').map(|s| s.trim()).filter(|s| !s.is_empty()) {
+        // 已注册的源路径跳过（通过检查 sources 里是否有相同 mbtiles 路径）
+        let already = cache.sources.iter().any(|s| s.mbtiles.as_deref() == Some(path));
+        if already {
+            continue;
+        }
+        match cache.register_mbtiles(path) {
+            Ok(src) => registered.push(format!("{} ({})", src.name, path)),
+            Err(e) => registered.push(format!("失败 {}: {}", path, e)),
+        }
+    }
+    registered
+}
+
+/// 便捷入口：从全局缓存取瓦片片段；缺失的在线瓦片自动入队后台下载。
 pub fn collect_from_global(
     settings: &Settings, lat: f64, lon: f64, zoom: f64, width: u32, height: u32,
 ) -> Vec<TileFragment> {
+    // 确保 MBTiles 源已注册（幂等）
+    register_mbtiles_from_settings(settings);
+
     let mut cache = tile_cache().lock().unwrap();
-    collect_tile_fragments(settings, &mut cache, lat, lon, zoom, width, height)
+    let src_id = settings.get(ferrisnav::core::settings::K_TILE, "");
+    let fragments = collect_tile_fragments(settings, &mut cache, lat, lon, zoom, width, height);
+
+    // P2 #8：对在线瓦片源，把视野内缺失的瓦片入队后台下载
+    if !src_id.is_empty() && cache.source(&src_id).map(|s| s.mbtiles.is_none()).unwrap_or(false) {
+        let (z, x_min, x_max, y_min, y_max) = viewport_tile_range(lat, lon, zoom, width, height);
+        let mut dl = downloader().lock().unwrap();
+        for ty in y_min..=y_max {
+            for tx in x_min..=x_max {
+                cache.queue(&mut dl, &src_id, z, tx, ty);
+            }
+        }
+    }
+
+    fragments
 }
 
 /// 全局 Terrain 缓存（UI 线程复用）
@@ -168,5 +217,33 @@ mod tests {
         assert_eq!(Terrain::tile_zoom(15.0), 12); // 15-1=14, clamp(0,12)=12
         assert_eq!(Terrain::tile_zoom(8.0), 7);  // 8-1=7
         assert_eq!(Terrain::tile_zoom(0.0), 0);  // 0-1=-1, clamp=0
+    }
+
+    #[test]
+    fn register_mbtiles_empty_settings_returns_empty() {
+        let settings = Settings::load();
+        let result = register_mbtiles_from_settings(&settings);
+        // 默认无 MBTiles 设置 → 空数组
+        assert!(result.is_empty());
+    }
+
+    #[test]
+    fn register_mbtiles_invalid_path_reports_failure() {
+        // 构造一个含非法路径的设置文件
+        let mut settings = Settings::load();
+        settings.put(ferrisnav::core::settings::K_MBTILES, "/nonexistent/path/test.mbtiles");
+        let result = register_mbtiles_from_settings(&settings);
+        assert_eq!(result.len(), 1);
+        assert!(result[0].contains("失败"), "应报告失败: {}", result[0]);
+    }
+
+    #[test]
+    fn online_tile_queue_does_not_block_ui() {
+        // 在线瓦片入队不应 panic（无网络时 Downloader 失败但不阻塞）
+        let mut settings = Settings::load();
+        settings.put(ferrisnav::core::settings::K_TILE, "esri");
+        let fragments = collect_from_global(&settings, 31.23, 121.47, 15.0, 240, 400);
+        // 无缓存时返回空数组，但不应 panic
+        let _ = fragments;
     }
 }
