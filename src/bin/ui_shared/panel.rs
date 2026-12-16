@@ -553,7 +553,8 @@ fn build_tab(st: &mut PanelState, tab: &str) -> PanelView {
                 ),
                 mb_line,
             ];
-            let actions = vec![
+            // P2 #24：为每个已注册的离线 MBTiles 源生成切换按钮
+            let mut actions = vec![
                 format!("出行方式：{}（点击切换）", vehicle),
                 format!("昼夜模式：{}（点击切换）", daynight_label(&dn)),
                 format!("单位制：{}（点击切换）", units_label(units)),
@@ -562,6 +563,12 @@ fn build_tab(st: &mut PanelState, tab: &str) -> PanelView {
                 format!("瓦片源：{}（点击切换）", tile_label),
                 "自定义 XYZ 源：输入 URL 模板 {z}/{x}/{y}".into(),
                 "加载本地 MBTiles 文件（输入绝对路径）".into(),
+            ];
+            for (id, name, _path) in super::tiles_overlay::list_mbtiles_sources() {
+                let mark = if tile_src == id { "✓ " } else { "" };
+                actions.push(format!("切换离线地图：{}{}", mark, name));
+            }
+            actions.extend(vec![
                 format!("瓦片透明度：{}（点击切换）", tile_opacity_label(&s)),
                 format!("离线模式：{}（点击切换）", onoff(s.get_bool(ferrisnav::core::settings::K_OFFLINE_MODE, false))),
                 format!("3D 地形：{}（点击切换）", onoff(s.get_bool(ferrisnav::core::settings::K_TERRAIN_3D, false))),
@@ -574,7 +581,7 @@ fn build_tab(st: &mut PanelState, tab: &str) -> PanelView {
                 format!("收藏叠加：{}（点击切换）", onoff(s.get_bool(K_FAV_SHOW, true))),
                 format!("标记叠加：{}（点击切换）", onoff(s.get_bool(K_MARKERS_SHOW, true))),
                 format!("GPX 叠加：{}（点击切换）", onoff(s.get_bool(K_GPX_SHOW, true))),
-            ];
+            ]);
             let show_input = st.settings_input_mode == "tile_custom" || st.settings_input_mode == "mbtiles_path";
             let placeholder = if st.settings_input_mode == "tile_custom" {
                 "https://example.com/{z}/{x}/{y}.png"
@@ -1631,6 +1638,17 @@ fn dispatch_settings(st: &mut PanelState, act: &str) -> (String, bool, bool) {
         st.settings_input_mode = "mbtiles_path".into();
         st.input = String::new();
         return ("请输入离线 MBTiles 文件的绝对路径".into(), false, false);
+    }
+    if act.starts_with("切换离线地图：") {
+        // P2 #24：按按钮文案（去掉 "切换离线地图：" 和 "✓ " 前缀）反查源 id 并切换
+        let label = act.trim_start_matches("切换离线地图：").trim_start_matches('✓').trim_start_matches(' ').to_string();
+        for (id, name, _) in super::tiles_overlay::list_mbtiles_sources() {
+            if name == label {
+                let (hint, redraw) = super::tiles_overlay::switch_mbtiles_source(&id);
+                return (hint, redraw, false);
+            }
+        }
+        return (format!("离线地图未找到：{}", label), false, false);
     }
     if act.starts_with("瓦片透明度：") {
         // P2 #13：循环切换透明度 100% → 75% → 50% → 30% → 100%

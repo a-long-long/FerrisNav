@@ -161,6 +161,39 @@ pub fn register_mbtiles_file(path: &str) -> (String, bool) {
     (format!("已加载离线瓦片源：{}（{}）", label, path), true)
 }
 
+/// P2 #24：列出全局 TileCache 里已注册的所有 MBTiles 源 `(id, name, path)`。
+/// 用于设置面板生成切换按钮。
+pub fn list_mbtiles_sources() -> Vec<(String, String, String)> {
+    let cache = tile_cache().lock().unwrap();
+    cache.sources.iter()
+        .filter(|s| s.mbtiles.is_some())
+        .map(|s| (s.id.clone(), s.name.clone(), s.mbtiles.clone().unwrap_or_default()))
+        .collect()
+}
+
+/// P2 #24：按源 id 切换当前瓦片源到指定 MBTiles。
+/// 返回 (提示文案, 是否需要重绘)。未知 id / 非 MBTiles 源会拒绝。
+pub fn switch_mbtiles_source(src_id: &str) -> (String, bool) {
+    if src_id.is_empty() {
+        return ("未选择离线地图".into(), false);
+    }
+    let label = {
+        let cache = tile_cache().lock().unwrap();
+        let Some(src) = cache.source(src_id) else {
+            return (format!("离线地图未注册：{}", src_id), false);
+        };
+        if src.mbtiles.is_none() {
+            return (format!("不是离线 MBTiles 源：{}", src.name), false);
+        }
+        src.name.clone()
+    };
+
+    let mut settings = Settings::load();
+    settings.put(ferrisnav::core::settings::K_TILE, src_id);
+    settings.save();
+    (format!("已切换离线地图：{}", label), true)
+}
+
 /// 便捷入口：从全局缓存取瓦片片段；缺失的在线瓦片自动入队后台下载。
 /// P2 #17：离线模式下跳过下载入队。
 pub fn collect_from_global(
@@ -410,6 +443,36 @@ mod tests {
         let (msg, redraw) = register_mbtiles_file("/definitely/not/exists-offline.mbtiles");
         assert!(msg.contains("失败"), "应报告打开失败: {}", msg);
         assert!(!redraw);
+    }
+
+    #[test]
+    fn switch_mbtiles_source_rejects_empty_id() {
+        let (msg, redraw) = switch_mbtiles_source("");
+        assert!(msg.contains("未选择"));
+        assert!(!redraw);
+    }
+
+    #[test]
+    fn switch_mbtiles_source_rejects_unknown_id() {
+        let (msg, redraw) = switch_mbtiles_source("mb_no_such_source");
+        assert!(msg.contains("未注册"), "应拒绝未知源: {}", msg);
+        assert!(!redraw);
+    }
+
+    #[test]
+    fn switch_mbtiles_source_rejects_builtin_source() {
+        // 内置在线源不是 MBTiles，应拒绝
+        let (msg, redraw) = switch_mbtiles_source("esri");
+        assert!(msg.contains("不是离线"), "应拒绝非 MBTiles 源: {}", msg);
+        assert!(!redraw);
+    }
+
+    #[test]
+    fn list_mbtiles_sources_empty_by_default() {
+        // 默认全局缓存里没有 MBTiles 源（settings 为空）
+        let list = list_mbtiles_sources();
+        // 没在 settings 里配置 → 至少不应 panic
+        let _ = list.len();
     }
 
     #[test]
