@@ -327,6 +327,37 @@ pub fn mbtiles_zoom_status(zoom: f64) -> Option<Option<String>> {
     Some(None)
 }
 
+/// P2 #30：返回缓存统计一行可读文本，供设置面板 lines 显示。
+/// 形如：`缓存：内存 128 瓦片 · 失败 3 · 离线源 2 · 磁盘 5.2 MB（在线瓦片）`
+pub fn cache_stats_line() -> String {
+    let (mem, failed, mb) = {
+        let cache = tile_cache().lock().unwrap();
+        cache.cache_stats()
+    };
+    // 磁盘占用：遍历在线瓦片缓存目录求和文件大小
+    let disk_bytes = dir_disk_bytes(&ferrisnav::map::tiles::cache_root().join("tiles"));
+    let disk_mb = disk_bytes as f64 / 1_048_576.0;
+    format!(
+        "缓存：内存 {} 瓦片 · 失败 {} · 离线源 {} · 磁盘 {:.1} MB（在线瓦片）",
+        mem, failed, mb, disk_mb,
+    )
+}
+
+/// 递归计算目录下所有文件总字节数。目录不存在/不可读时返回 0。
+fn dir_disk_bytes(dir: &std::path::Path) -> u64 {
+    let mut total = 0u64;
+    let Ok(rd) = std::fs::read_dir(dir) else { return 0; };
+    for e in rd.flatten() {
+        let p = e.path();
+        if p.is_dir() {
+            total += dir_disk_bytes(&p);
+        } else if let Ok(meta) = e.metadata() {
+            total += meta.len();
+        }
+    }
+    total
+}
+
 /// P2 #28：根据 bounds 计算能看全整张离线地图的最佳 zoom。
 ///
 /// 公式：屏幕宽 W px 对应经度跨度 Δlon = e - w；屏幕高 H px 对应纬度跨度 Δlat = n - s。
@@ -796,6 +827,21 @@ mod tests {
         let mut settings = Settings::load();
         settings.put(ferrisnav::core::settings::K_TILE, &saved);
         settings.save();
+    }
+
+    #[test]
+    fn cache_stats_line_contains_expected_fields() {
+        // 统计行应包含「缓存：」「瓦片」「磁盘」关键字
+        let line = cache_stats_line();
+        assert!(line.contains("缓存："), "应包含「缓存：」: {}", line);
+        assert!(line.contains("瓦片"), "应包含「瓦片」: {}", line);
+        assert!(line.contains("磁盘"), "应包含「磁盘」: {}", line);
+    }
+
+    #[test]
+    fn dir_disk_bytes_missing_dir_returns_zero() {
+        // 不存在的目录返回 0
+        assert_eq!(dir_disk_bytes(std::path::Path::new("/definitely/not/exists-cache-dir")), 0);
     }
 
     #[test]

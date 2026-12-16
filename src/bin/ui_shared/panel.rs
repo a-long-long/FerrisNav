@@ -563,6 +563,7 @@ fn build_tab(st: &mut PanelState, tab: &str) -> PanelView {
                     onoff(online_route_on(&s))
                 ),
                 mb_line,
+                super::tiles_overlay::cache_stats_line(),
             ];
             lines.append(&mut mb_meta_lines);
             // P2 #24：为每个已注册的离线 MBTiles 源生成切换按钮

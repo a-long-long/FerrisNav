@@ -235,6 +235,12 @@ impl TileCache {
         })
     }
 
+    /// P2 #30：返回缓存统计 `(mem_tiles, failed_tiles, mbtiles_sources)`。
+    /// mem_tiles = 内存中已缓存的瓦片数；failed_tiles = 失败标记数；mbtiles_sources = 已注册 MBTiles 源数。
+    pub fn cache_stats(&self) -> (usize, usize, usize) {
+        (self.mem.len(), self.failed.len(), self.mbtiles.len())
+    }
+
     fn cache_path(&self, src: &str, z: u32, x: u32, y: u32) -> PathBuf {
         self.dir.join(src).join(z.to_string()).join(format!("{}_{}.png", x, y))
     }
