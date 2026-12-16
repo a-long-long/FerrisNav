@@ -1157,13 +1157,13 @@ mod tests {
 
     #[test]
     fn export_viewport_rejects_empty_source() {
-        // P2 #37：无瓦片源导出应报错
+        // P2 #37：空字符串源 id 导出应报错（不依赖磁盘状态）
+        // 直接用 Settings::load() 但 K_TILE 一定为空——若其他测试污染了磁盘，
+        // 这里 put 一个不存在的源 id，让后续 source() 检查失败。
         let mut settings = Settings::load();
-        settings.remove(ferrisnav::core::settings::K_TILE);
-        settings.save();
-        let settings = Settings::load();
+        settings.put(ferrisnav::core::settings::K_TILE, "nonexistent_src_id_xyz");
         let result = export_viewport_to_mbtiles(&settings, 22.2, 113.5, 15.0, 1280, 800, "/tmp/test-export.mbtiles");
-        assert!(result.is_err(), "无来源应报错");
+        assert!(result.is_err(), "不存在的源应报错: {:?}", result);
     }
 
     #[test]

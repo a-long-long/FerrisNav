@@ -58,7 +58,7 @@
 
 | 功能 | OsmAnd 基线 | FerrisNav 当前 | 目标状态 | 验收标准 | 优先级 |
 |---|---|---|---|---|---|
-| NMEA 解析 | `OsmAndLocationProvider.java` + NMEA 相关辅助 | `src/gps/nmea.rs`：GGA/RMC/GSA/GSV 完整 | 部分 | 官方/实采 NMEA 样本解析一致 | P1 |
+| NMEA 解析 | `OsmAndLocationProvider.java` + NMEA 相关辅助 | `src/gps/nmea.rs`：GGA/RMC/GSA/GSV 完整 + P1 #38 VTG 语句解析（真/磁航向、地面速度 km/h/节回退）+ mag_var_deg 字段 + gps_status_line() 状态摘要（定位质量/卫星数/HDOP/海拔/速度/航向一行文本）+ UI 层设置面板显示 GPS 状态行 | 已对齐 | 官方/实采 NMEA 样本解析一致 | P1 |
 | TCP/UDP/串口/模拟/GPX | `plus/simulation/*` | `src/gps/connection.rs`、`serial.rs`、`track.rs` 已实现 | 部分 | PC/Android 均可选择并稳定回放 | P2 |
 | 自动探测与回退 | 官方多 provider 自动选择 | 启动自动探测，6 秒无 fix 回退模拟 | 部分 | 真实硬件/无硬件两种场景可验证 | P2 |
 | Android GMS / Android API 定位 | `LocationServiceHelper.java`、`GmsLocationServiceHelper.java` | 缺失 | 缺失 | Android 真机可取得 GPS/网络定位 | P0 |

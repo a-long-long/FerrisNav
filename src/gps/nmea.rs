@@ -22,6 +22,7 @@ pub struct GpsInfo {
     pub hdop: f64,
     pub pdop: f64,
     pub vdop: f64,
+    pub mag_var_deg: f64,      // VTG/RMC: 磁偏角（真北 vs 磁北）
     /// 参与解算的卫星 svid 列表 (来自 GSA)
     pub used_sats: Vec<u32>,
     /// 视野内所有卫星详细信息 (来自 GSV)
@@ -89,7 +90,8 @@ pub fn parse_nmea(line: &str, gps: &mut GpsInfo) {
         "RMC" => parse_rmc(fields, gps),
         "GSA" => parse_gsa(fields, gps),
         "GSV" => parse_gsv(fields, gps),
-        _ => { /* 忽略 VTG/GSV 外的其它语句 */ }
+        "VTG" => parse_vtg(fields, gps),
+        _ => { /* 忽略其它语句 */ }
     }
 }
 
@@ -244,6 +246,69 @@ fn parse_gsv<'a>(mut it: impl Iterator<Item = &'a str>, gps: &mut GpsInfo) {
     }
 }
 
+// VTG: $..VTG,track_t,track_m,speed_knots,speed_kmh,mode*cs
+// 真北航向 / 磁北航向 / 地面速度（节）/ 地面速度（km/h）
+fn parse_vtg<'a>(mut it: impl Iterator<Item = &'a str>, gps: &mut GpsInfo) {
+    let track_t = next_f64(&mut it); // 真北航向
+    let _t_label = next_str(&mut it); // "T"
+    let track_m = next_f64(&mut it); // 磁北航向
+    let _m_label = next_str(&mut it); // "M"
+    let speed_knots = next_f64(&mut it); // 节
+    let _n_label = next_str(&mut it); // "N"
+    let speed_kmh_field = next_f64(&mut it); // km/h
+    let _k_label = next_str(&mut it); // "K"
+
+    if let Some(t) = track_t { gps.track_deg = t; }
+    if let Some(s) = speed_kmh_field {
+        gps.speed_kmh = s;
+    } else if let Some(knots) = speed_knots {
+        gps.speed_kmh = knots * 1.852;
+    }
+    // track_m 暂存到磁偏角字段（VTG 的磁航向 vs 真航向差值 ≈ 磁偏角）
+    if let (Some(t), Some(m)) = (track_t, track_m) {
+        gps.mag_var_deg = t - m;
+    }
+}
+
+/// P1 #38：GPS 状态摘要——一行文本，供设置/GPS 面板显示。
+/// 形如：`GPS：DGPS · 8 卫星 · HDOP 0.9 · 41.5m · 12.5 km/h · 45°`
+pub fn gps_status_line(gps: &GpsInfo) -> String {
+    let fix = match gps.fix_quality {
+        0 => "无定位",
+        1 => "GPS",
+        2 => "DGPS",
+        4 => "RTK Fix",
+        5 => "RTK Float",
+        _ => "未知",
+    };
+    let sat_used = if gps.satellites_used > 0 {
+        format!("{} 卫星", gps.satellites_used)
+    } else {
+        "无卫星".into()
+    };
+    let hdop = if gps.hdop > 0.0 {
+        format!("HDOP {:.1}", gps.hdop)
+    } else {
+        "HDOP —".into()
+    };
+    let alt = if gps.altitude != 0.0 {
+        format!("{:.0}m", gps.altitude)
+    } else {
+        "海拔 —".into()
+    };
+    let speed = if gps.speed_kmh > 0.1 {
+        format!("{:.1} km/h", gps.speed_kmh)
+    } else {
+        "静止".into()
+    };
+    let track = if gps.track_deg > 0.0 {
+        format!("{:.0}°", gps.track_deg)
+    } else {
+        "—".into()
+    };
+    format!("GPS：{} · {} · {} · {} · {} · {}", fix, sat_used, hdop, alt, speed, track)
+}
+
 // ---------------------------------------------------------------------------
 // 测试
 // ---------------------------------------------------------------------------
@@ -390,6 +455,56 @@ mod tests {
         assert_eq!(gps.sats[0].svid, 1);
         assert_eq!(gps.sats[0].snr, 0.0, "空 SNR 应为 0");
         assert_eq!(gps.sats[1].snr, 43.0);
+    }
+
+    /// P1 #38：VTG 语句解析——真航向/磁航向/地面速度
+    #[test]
+    fn test_vtg_basic() {
+        // 无校验位后缀，parse_nmea 跳过校验
+        let line = "$GNVTG,45.0,T,43.5,M,5.0,N,9.26,K,A\r\n";
+        let mut gps = GpsInfo::default();
+        parse_nmea(line, &mut gps);
+        assert!((gps.track_deg - 45.0).abs() < 1e-6, "真航向应为 45°");
+        assert!((gps.speed_kmh - 9.26).abs() < 1e-6, "km/h 字段优先");
+        assert!((gps.mag_var_deg - 1.5).abs() < 1e-6, "磁偏角 = 45.0 - 43.5 = 1.5°");
+    }
+
+    /// P1 #38：VTG 无 km/h 字段时，用节 * 1.852 换算
+    #[test]
+    fn test_vtg_knots_fallback() {
+        let line = "$GNVTG,90.0,T,88.0,M,10.0,N,,A\r\n";
+        let mut gps = GpsInfo::default();
+        parse_nmea(line, &mut gps);
+        assert!((gps.track_deg - 90.0).abs() < 1e-6);
+        assert!((gps.speed_kmh - 18.52).abs() < 1e-6, "10 节 * 1.852 = 18.52 km/h");
+    }
+
+    /// P1 #38：GPS 状态摘要行格式化
+    #[test]
+    fn test_gps_status_line() {
+        let mut gps = GpsInfo::default();
+        gps.fix_quality = 2; // DGPS
+        gps.satellites_used = 8;
+        gps.hdop = 0.9;
+        gps.altitude = 41.5;
+        gps.speed_kmh = 12.5;
+        gps.track_deg = 45.0;
+        let line = gps_status_line(&gps);
+        assert!(line.contains("DGPS"), "应含 DGPS: {}", line);
+        assert!(line.contains("8 卫星"), "应含卫星数: {}", line);
+        assert!(line.contains("HDOP 0.9"), "应含 HDOP: {}", line);
+        assert!(line.contains("42"), "应含海拔(41.5→42m): {}", line);
+        assert!(line.contains("12.5"), "应含速度: {}", line);
+        assert!(line.contains("45°"), "应含航向: {}", line);
+    }
+
+    /// P1 #38：无定位时状态摘要行应显示「无定位」
+    #[test]
+    fn test_gps_status_line_no_fix() {
+        let gps = GpsInfo::default();
+        let line = gps_status_line(&gps);
+        assert!(line.contains("无定位"), "应含无定位: {}", line);
+        assert!(line.contains("无卫星"), "应含无卫星: {}", line);
     }
 
     /// P1 #10：完整 NMEA 句子流（GGA+RMC+GSA+GSV 组合）应正确合并

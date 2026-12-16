@@ -581,6 +581,8 @@ fn build_tab(st: &mut PanelState, tab: &str) -> PanelView {
                     // 默认桌面屏幕 1280x800；实际尺寸由调用方后续传入
                     super::tiles_overlay::viewport_cache_line(vlat, vlon, vzoom, 1280, 800)
                 },
+                // P1 #38：GPS 状态摘要（定位质量/卫星数/HDOP/海拔/速度/航向）
+                super::gps_status_summary(),
             ];
             lines.append(&mut mb_meta_lines);
             // P2 #24：为每个已注册的离线 MBTiles 源生成切换按钮

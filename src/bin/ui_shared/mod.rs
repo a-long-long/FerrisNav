@@ -112,6 +112,13 @@ pub fn gps_snapshot() -> Option<(f64, f64, f64, f64)> {
     }
 }
 
+/// P1 #38：GPS 状态摘要行（供设置面板 lines 显示）。
+/// 调用 poll_gps() 拉取最新定位，格式化为一行文本。
+pub fn gps_status_summary() -> String {
+    let g = poll_gps();
+    ferrisnav::gps::nmea::gps_status_line(&g)
+}
+
 /// 定位按钮：把地图中心移到当前定位点并设置跟随。
 pub fn locate_action() -> ActionOutcome {
     let Some((lat, lon, speed, track)) = gps_snapshot() else {
