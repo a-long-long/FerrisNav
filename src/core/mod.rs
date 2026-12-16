@@ -10,5 +10,6 @@ pub mod i18n;
 pub mod magnetic;
 pub mod offscreen_map;
 pub mod plugins;
+pub mod render_regression;
 pub mod settings;
 pub mod units;

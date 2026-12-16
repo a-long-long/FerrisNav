@@ -130,7 +130,7 @@
 | PC 构建 | Gradle / native | CI 三平台矩阵（Linux/Windows/macOS）cargo check+test；release.yml 打 tag v* 自动构建 3 个二进制并打包 tar.gz/zip 上传 GitHub Release | 已对齐 | Windows/Linux/macOS 安装包可发布 | P1 |
 | Android 构建 | AGP + flavors + ABI | `src/mobile.rs` 仅 C ABI/JNI 示例 | 缺失 | APK 可安装、登录首启、定位/下载可用 | P0 |
 | 单元测试 | `OsmAnd-java/src/test`、`OsmAnd/test` | 233 lib + 11 bin 测试 | 部分 | 官方样本测试集纳入 CI | P1 |
-| 渲染回归 | `OsmAnd-rendering-tests` | 缺失 | 缺失 | 官方地图 + 官方样式截图对照 | P1 |
+| 渲染回归 | `OsmAnd-rendering-tests` | `src/core/render_regression.rs`：Frame/RGBA 帧结构 + 像素差异比对（5% 阈值）+ aHash/汉明距离 + 内容占比空白检测 + golden 目录约定 tests/golden/ | 已对齐 | 官方地图 + 官方样式截图对照 | P1 |
 | 资源许可/署名 | OsmAnd 资源许可体系 | `res/ATTRIBUTION.md` 覆盖 OSM ODbL、OsmAnd GPLv3、图标/字体许可，Slint 设置页第 8 页显示 | 部分 | 随包与下载资源均有署名/许可页面；下载扩展资源的逐项许可页待做 | P1 |
 
 ## 首版 P0 清单
