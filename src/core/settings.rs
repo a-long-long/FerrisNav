@@ -151,6 +151,7 @@ pub const K_TILE_CUSTOM: &str = "tile.custom.";
 pub const K_TILE_OPACITY: &str = "tile.opacity"; // 0.3-1.0，默认 1.0
 pub const K_OFFLINE_MODE: &str = "offline.mode"; // true=飞行模式，禁止所有网络请求
 pub const K_TERRAIN_3D: &str = "terrain.3d"; // true=3D 地形夸张（Hillshade 强度 ×2）
+pub const K_PITCH: &str = "view.pitch"; // 3D 倾斜角度（度），90=正射 2D，60=明显倾斜
 pub const K_MBTILES: &str = "mbtiles.sources"; // 分号分隔的本地 MBTiles 路径
 pub const K_HUD_LAYOUT: &str = "ui.hudLayout"; // "phone"（四角）或 "desktop"（右侧竖排）
 pub const K_GRID_MODE: &str = "map.gridMode"; // wgs84/utm/gk3/gk6

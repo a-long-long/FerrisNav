@@ -127,6 +127,18 @@ pub fn render_to_image(input: &OffscreenMapInput) -> Result<RgbaImage, String> {
         h as f32,
     );
 
+    // P2 #19：3D 透视相机（pitch=90° 退化为 2D 正射）
+    let pitch = crate::core::settings::Settings::load()
+        .get_f64(crate::core::settings::K_PITCH, 90.0);
+    let cam = if pitch < 89.9 {
+        Some(crate::map::perspective::Perspective::new(
+            w as f64 / 2.0, h as f64 / 2.0, h as f64,
+            pitch, 1.5, input.zoom, input.view_lat,
+        ))
+    } else {
+        None
+    };
+
     // P2 #4：图层开关 helper（None = 全部开启）
     let layer_on = |key: &str| -> bool {
         input.layers.map(|l| l.enabled(key)).unwrap_or(true)
@@ -134,12 +146,12 @@ pub fn render_to_image(input: &OffscreenMapInput) -> Result<RgbaImage, String> {
 
     // 2a. 瓦片底图（缓存片段按投影缩放叠加）
     if layer_on("tiles") {
-        draw_tiles(&mut img, input.tiles, &proj, input.night);
+        draw_tiles(&mut img, input.tiles, &proj, cam.as_ref(), input.night);
     }
 
     // 2a2. P2 #1：地形山体阴影 + 等高线（在瓦片之上、OBF 矢量之下）
     if layer_on("terrain") {
-        draw_terrain(&mut img, input.terrain_tiles, &proj, input.terrain_view_zoom, input.night);
+        draw_terrain(&mut img, input.terrain_tiles, &proj, cam.as_ref(), input.terrain_view_zoom, input.night);
     }
 
     // 2b. OBF 对象绘制（样式规则可命中 nightMode / roadStyle / appMode / <apply_if>）
@@ -207,7 +219,7 @@ pub fn render_to_image(input: &OffscreenMapInput) -> Result<RgbaImage, String> {
 
 /// 把缓存瓦片投影到当前视野。瓦片字节由 UI 线程从 TileCache 读取，
 /// 这里只做解码/缩放/叠加，绝不触发网络 IO。
-fn draw_tiles(img: &mut RgbaImage, tiles: &[TileFragment], proj: &Proj, night: bool) {
+fn draw_tiles(img: &mut RgbaImage, tiles: &[TileFragment], proj: &Proj, cam: Option<&crate::map::perspective::Perspective>, night: bool) {
     for t in tiles {
         let decoded = match image::load_from_memory(&t.data) {
             Ok(v) => v.to_rgba8(),
@@ -217,10 +229,22 @@ fn draw_tiles(img: &mut RgbaImage, tiles: &[TileFragment], proj: &Proj, night: b
         let lon_right = tile_x_to_lon((t.x + 1) as f64, t.z);
         let lat_top = tile_y_to_lat(t.y as f64, t.z);
         let lat_bottom = tile_y_to_lat((t.y + 1) as f64, t.z);
-        let tl = proj.from_latlon(lat_top, lon_left);
-        let br = proj.from_latlon(lat_bottom, lon_right);
-        let tw = (br.0 - tl.0).round().max(1.0) as u32;
-        let th = (br.1 - tl.1).round().max(1.0) as u32;
+
+        // P2 #19：3D 透视时四角用 Perspective 投影
+        let (tl, br, tw, th) = if let Some(cam) = cam {
+            let tl = cam.project_latlon_clamped(proj, lat_top, lon_left, 0.0);
+            let br = cam.project_latlon_clamped(proj, lat_bottom, lon_right, 0.0);
+            let tw = (br.0 - tl.0).abs().round().max(1.0) as u32;
+            let th = (br.1 - tl.1).abs().round().max(1.0) as u32;
+            ((tl.0 as i64, tl.1 as i64), (br.0 as i64, br.1 as i64), tw, th)
+        } else {
+            let tl = proj.from_latlon(lat_top, lon_left);
+            let br = proj.from_latlon(lat_bottom, lon_right);
+            let tw = (br.0 - tl.0).round().max(1.0) as u32;
+            let th = (br.1 - tl.1).round().max(1.0) as u32;
+            ((tl.0 as i64, tl.1 as i64), (br.0 as i64, br.1 as i64), tw, th)
+        };
+
         if tw > 4096 || th > 4096 { continue; }
         let mut tile = resize(&decoded, tw, th, FilterType::Triangle);
         if night { darken(&mut tile); }
@@ -228,7 +252,7 @@ fn draw_tiles(img: &mut RgbaImage, tiles: &[TileFragment], proj: &Proj, night: b
         if t.opacity < 0.999 {
             apply_opacity(&mut tile, t.opacity);
         }
-        overlay(img, &tile, tl.0 as i64, tl.1 as i64);
+        overlay(img, &tile, tl.0, tl.1);
     }
 }
 
@@ -260,6 +284,7 @@ fn draw_terrain(
     img: &mut RgbaImage,
     tiles: &[TerrainTileFragment],
     proj: &Proj,
+    cam: Option<&crate::map::perspective::Perspective>,
     view_zoom: f64,
     night: bool,
 ) {
@@ -294,13 +319,26 @@ fn draw_terrain(
 
         // 4. Hillshade：对每个网格像素算明暗，半透明叠加
         let shade = hillshade(&t.grid, cell_m, zf, 1.0);
+        let dlat = (lat_bottom - lat_top) / 255.0;
+        let dlon = (lon_right - lon_left) / 255.0;
         for gy in 0..256u32 {
             for gx in 0..256u32 {
                 let idx = (gy * 256 + gx) as usize;
                 let s = shade[idx];
                 if s.abs() < 0.02 { continue; } // 平坦，透明
-                let px = (sx0 + gx as f32 * sdx).round() as i32;
-                let py = (sy0 + gy as f32 * sdy).round() as i32;
+                // P2 #19：3D 透视时用 cam 投影（带高程），否则线性插值
+                let (px, py) = if let Some(cam) = cam {
+                    let lat = lat_top + gy as f64 * dlat;
+                    let lon = lon_left + gx as f64 * dlon;
+                    let h = t.grid[idx] as f64;
+                    let (sx, sy) = cam.project_latlon_clamped(proj, lat, lon, h);
+                    (sx.round() as i32, sy.round() as i32)
+                } else {
+                    (
+                        (sx0 + gx as f32 * sdx).round() as i32,
+                        (sy0 + gy as f32 * sdy).round() as i32,
+                    )
+                };
                 if px < 0 || py < 0 || px >= img.width() as i32 || py >= img.height() as i32 { continue; }
                 // 阳坡加白、阴坡加黑，alpha 随强度
                 let a = (s.abs() * 0.35).clamp(0.0, 0.45);

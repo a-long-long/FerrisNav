@@ -552,6 +552,7 @@ fn build_tab(st: &mut PanelState, tab: &str) -> PanelView {
                 format!("瓦片透明度：{}（点击切换）", tile_opacity_label(&s)),
                 format!("离线模式：{}（点击切换）", onoff(s.get_bool(ferrisnav::core::settings::K_OFFLINE_MODE, false))),
                 format!("3D 地形：{}（点击切换）", onoff(s.get_bool(ferrisnav::core::settings::K_TERRAIN_3D, false))),
+                format!("倾斜角度：{}°（点击切换）", s.get_f64(ferrisnav::core::settings::K_PITCH, 90.0)),
                 format!("自动缩放：{}（点击切换）", onoff(s.get_bool(K_AUTOSCALE, true))),
                 format!("在线搜索：{}（点击切换）", onoff(s.get_bool(K_ONLINESEARCH, false))),
                 format!("在线路由：{}（点击切换）", onoff(online_route_on(&s))),
@@ -1623,6 +1624,18 @@ fn dispatch_settings(st: &mut PanelState, act: &str) -> (String, bool, bool) {
         s.put_bool(ferrisnav::core::settings::K_TERRAIN_3D, next);
         s.save();
         return (format!("3D 地形：{}（hillshade z-factor {}）", onoff(next), if next { "2.5×" } else { "1.0×" }), true, false);
+    }
+    if act.starts_with("倾斜角度：") {
+        // P2 #19：循环切换 90°（正射）→ 75° → 60° → 45° → 90°
+        let angles = [90.0, 75.0, 60.0, 45.0];
+        let mut s = Settings::load();
+        let cur = s.get_f64(ferrisnav::core::settings::K_PITCH, 90.0);
+        let idx = angles.iter().position(|x| (x - cur).abs() < 0.5).unwrap_or(0);
+        let next = angles[(idx + 1) % angles.len()];
+        s.put_f64(ferrisnav::core::settings::K_PITCH, next);
+        s.save();
+        let mode = if next >= 89.9 { "正射 2D" } else { "3D 透视" };
+        return (format!("倾斜角度：{:.0}°（{}）", next, mode), true, false);
     }
     (format!("已触发：{}", act), false, false)
 }
