@@ -695,6 +695,7 @@ fn build_tab(st: &mut PanelState, tab: &str) -> PanelView {
                 "清除瓦片缓存".into(),
                 "清除地形缓存".into(),
                 "预下载当前视野（zoom 10-15）".into(),
+                "下载视野缺失瓦片（当前 zoom）".into(),
                 "清空搜索历史".into(),
                 format!("切换单位制（当前{}）", units_label(units)),
                 "正北朝上（旋转复位）".into(),
@@ -1900,6 +1901,13 @@ fn dispatch_tools(st: &mut PanelState, act: &str) -> (String, bool, bool) {
         let (lat, lon, zoom) = super::current_view();
         let queued = super::tiles_overlay::preload_area(&s, lat, lon, zoom, 480, 640, 10, 15);
         return (format!("已入队 {} 个瓦片预下载", queued), true, false);
+    }
+    if act.starts_with("下载视野缺失瓦片") {
+        // P2 #36：只补当前视野当前 zoom 缺失的瓦片
+        let s = Settings::load();
+        let (lat, lon, zoom) = super::current_view();
+        let queued = super::tiles_overlay::download_viewport_missing(&s, lat, lon, zoom, 1280, 800);
+        return (format!("已入队 {} 个缺失瓦片下载", queued), true, false);
     }
     if act.starts_with("清空搜索历史") {
         let mut hist = SearchHistory::load();

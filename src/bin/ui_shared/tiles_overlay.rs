@@ -402,6 +402,40 @@ pub fn viewport_cache_line(lat: f64, lon: f64, zoom: f64, width: u32, height: u3
     )
 }
 
+/// P2 #36：只下载当前视野在当前 zoom 下缺失的瓦片（不跨 zoom）。
+/// 与 `preload_area` 的区别：后者批量预下载 z10-15 多层瓦片；
+/// 本函数只补当前视野当前 zoom 的缺失瓦片，让离线就绪度立刻到 100%。
+/// 返回入队的瓦片数。
+pub fn download_viewport_missing(
+    settings: &Settings, lat: f64, lon: f64, zoom: f64,
+    width: u32, height: u32,
+) -> usize {
+    if settings.get_bool(ferrisnav::core::settings::K_OFFLINE_MODE, false) {
+        return 0;
+    }
+    let src_id = settings.get(ferrisnav::core::settings::K_TILE, "");
+    if src_id.is_empty() {
+        return 0;
+    }
+    let mut cache = tile_cache().lock().unwrap();
+    if cache.source(&src_id).is_none() {
+        return 0;
+    }
+    let mut dl = downloader().lock().unwrap();
+    let (z, x_min, x_max, y_min, y_max) = viewport_tile_range(lat, lon, zoom, width, height);
+    let mut queued = 0usize;
+    for ty in y_min..=y_max {
+        for tx in x_min..=x_max {
+            if cache.get_cached(&src_id, z, tx, ty).is_some() {
+                continue;
+            }
+            cache.queue(&mut dl, &src_id, z, tx, ty);
+            queued += 1;
+        }
+    }
+    queued
+}
+
 /// P2 #32：一键清除内存瓦片缓存（不清磁盘、不清 MBTiles）。
 /// 返回 (提示文案, 是否需要重绘)。返回清空前的内存瓦片数。
 pub fn clear_memory_cache() -> (String, bool) {
@@ -967,6 +1001,34 @@ mod tests {
         assert!(settings.get(ferrisnav::core::settings::K_TILE, "").is_empty());
         let line = viewport_cache_line(22.2, 113.5, 15.0, 1280, 800);
         assert!(line.contains("未选择瓦片源"), "应提示无来源: {}", line);
+    }
+
+    #[test]
+    fn download_viewport_missing_offline_mode_returns_zero() {
+        // 离线模式下返回 0。测试结束后 remove 键让它回到默认 false，避免影响其他测试。
+        let mut settings = Settings::load();
+        settings.put_bool(ferrisnav::core::settings::K_OFFLINE_MODE, true);
+        settings.save();
+        let settings = Settings::load();
+        assert!(settings.get_bool(ferrisnav::core::settings::K_OFFLINE_MODE, false));
+        let n = download_viewport_missing(&settings, 22.2, 113.5, 15.0, 1280, 800);
+        assert_eq!(n, 0, "离线模式不应入队下载");
+        // 还原：remove 键回到默认 false
+        let mut settings = Settings::load();
+        settings.remove(ferrisnav::core::settings::K_OFFLINE_MODE);
+        settings.save();
+    }
+
+    #[test]
+    fn download_viewport_missing_no_source_returns_zero() {
+        // 无瓦片源时返回 0
+        let mut settings = Settings::load();
+        settings.remove(ferrisnav::core::settings::K_TILE);
+        settings.save();
+        let settings = Settings::load();
+        assert!(settings.get(ferrisnav::core::settings::K_TILE, "").is_empty());
+        let n = download_viewport_missing(&settings, 22.2, 113.5, 15.0, 1280, 800);
+        assert_eq!(n, 0, "无来源不应入队下载");
     }
 
     #[test]
