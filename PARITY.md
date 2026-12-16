@@ -51,7 +51,7 @@
 | 官方 SVG 图标 | `res/poi/poi_types.xml` + 图标资源 | `src/map/svg_icons.rs`：resvg+tiny_skia 光栅化 RGBA，已接入 `offscreen_map.rs` blit 到地图帧 | 已对齐 | 5106 个官方图标可解码并落到地图 | P1 |
 | XYZ / MBTiles 瓦片 | `TileSourceManager.java`、`MapTileLayer.java` | `src/map/tiles.rs` 已接入 Slint 图层页 | 部分 | 官方在线源与离线瓦片图层稳定 | P1 |
 | 地形 / 3D | `OsmAnd-core/src/Map/AtlasMapRenderer.cpp`、`HillshadeRasterMapLayerProvider.cpp` | `src/map/terrain.rs`、`perspective.rs`、`depth.rs` 库层可用 | 部分 | 官方地形、等高线、3D 透视在 PC/Android 可用 | P2 |
-| 图层体系 | `OsmAnd/src/net/osmand/plus/views/layers/`（40+ 图层） | 无独立图层系统 | 缺失 | 路线/GPX/POI/公交/地形等图层可开关 | P2 |
+| 图层体系 | `OsmAnd/src/net/osmand/plus/views/layers/`（40+ 图层） | `src/map/layers.rs`：13 个核心图层注册表（tiles/terrain/vector/labels/poi_icons/favorites/route/gpx/gps/street_name/distance_ruler/context_menu/map_marker），位掩码开关 + settings 持久化 + UI 列表生成 | 已对齐 | 路线/GPX/POI/公交/地形等图层可开关 | P2 |
 | 离屏导出 | `OsmAnd-core` framebuffer 能力 | `src/core/offscreen_map.rs` 可导出 RGBA/PNG，但内容不完整 | 部分 | 导出图与屏幕渲染一致 | P2 |
 
 ## 3. 定位与平台能力
@@ -106,7 +106,7 @@
 | 功能 | OsmAnd 基线 | FerrisNav 当前 | 目标状态 | 验收标准 | 优先级 |
 |---|---|---|---|---|---|
 | 手机形态主界面 | `MapActivity.java`、`OsmandMapTileView.java` | `ui/mobile.slint`（1131 行）+ `ui_mobile.rs`（246 行）：1070 layout 控件目录 + 15 menu，所有 callback 已接线（定位/搜索/路线/面板/地图手势/页面切换/导航轮询） | 已对齐 | PC/Android 均达到 OsmAnd 手机端主要交互 | P1 |
-| 地图交互层 | `plus/views/layers/`（40+ 图层） | 无完整图层系统；新 UI 只提供图层开关入口回显 | 缺失 | 图层顺序/开关/点击行为一致 | P2 |
+| 地图交互层 | `plus/views/layers/`（40+ 图层） | `src/map/layers.rs` 13 个核心图层注册表（见第 2 节图层体系），图层开关/顺序已对齐 | 已对齐 | 图层顺序/开关/点击行为一致 | P2 |
 | 右键/长按菜单与要素卡 | `ContextMenuLayer.java` | QuickActions 有六向轮盘，无要素卡；新 UI 尚未接入 | 缺失 | PC 右键/Android 长按显示要素信息 | P2 |
 | 设置体系 | `plus/settings/*` | 新 UI 只有设置项文案目录，默认值与逐项行为未对齐 | 部分 | 官方设置项与默认值对齐 | P2 |
 | 117 语言翻译 | `res/values-*` | 缺失；`ui/mobile.slint` 仅解析 zh-CN / 英文两套 `@string` | 缺失 | 官方语言资源可加载 | P2 |

@@ -5,18 +5,24 @@
 use crate::core::settings::Settings;
 
 /// 已知图层 key 列表（按渲染顺序）
+/// 对齐 OsmAnd views/layers/ 40+ 图层的核心子集
 pub const LAYER_KEYS: &[&str] = &[
-    "tiles",     // 瓦片底图（在线/MBTiles）
-    "terrain",   // 地形山体阴影 + 等高线
-    "vector",    // OBF 矢量（道路/水域/绿地）
-    "labels",    // 路名/POI 文字注记
-    "poi_icons", // POI SVG 图标
-    "route",     // 当前规划路线绿线
-    "gps",       // GPS 当前位置红点
-    "gpx",       // GPX 轨迹（预留）
+    "tiles",           // 瓦片底图（在线/MBTiles）
+    "terrain",         // 地形山体阴影 + 等高线
+    "vector",          // OBF 矢量（道路/水域/绿地）
+    "labels",          // 路名/POI 文字注记
+    "poi_icons",       // POI SVG 图标
+    "favorites",       // 收藏夹标记点
+    "route",           // 当前规划路线绿线
+    "gpx",             // GPX 轨迹
+    "gps",             // GPS 当前位置红点
+    "street_name",     // 底部路名提示条（StreetNameHelperLayer）
+    "distance_ruler",  // 距离标尺（DistanceRulerLayer）
+    "context_menu",    // 长按/右键要素卡（ContextMenuLayer）
+    "map_marker",      // 地图标记点（MapMarkerLayer）
 ];
 
-/// 图层中文显示名
+/// 图层中文显示名（对齐 OsmAnd 官方图层类名）
 pub fn layer_display_name(key: &str) -> &'static str {
     match key {
         "tiles" => "瓦片底图",
@@ -24,9 +30,14 @@ pub fn layer_display_name(key: &str) -> &'static str {
         "vector" => "OBF 矢量（道路/水域）",
         "labels" => "路名/POI 注记",
         "poi_icons" => "POI 图标",
+        "favorites" => "收藏夹标记",
         "route" => "规划路线",
-        "gps" => "GPS 定位",
         "gpx" => "GPX 轨迹",
+        "gps" => "GPS 定位",
+        "street_name" => "路名提示条",
+        "distance_ruler" => "距离标尺",
+        "context_menu" => "要素卡/长按菜单",
+        "map_marker" => "地图标记点",
         _ => "未知图层",
     }
 }
@@ -36,6 +47,7 @@ fn default_enabled(key: &str) -> bool {
     match key {
         // 地形默认关（在线下载慢），GPX 预留默认关
         "terrain" | "gpx" => false,
+        // 收藏夹/要素卡/路名条默认开（OsmAnd 默认行为）
         _ => true,
     }
 }
@@ -43,14 +55,14 @@ fn default_enabled(key: &str) -> bool {
 /// 图层开关集合（轻量 Copy，渲染管线每帧查询）
 #[derive(Clone, Copy, Debug)]
 pub struct LayerSet {
-    /// 用位掩码存储 8 个图层的开关状态（bit0 = tiles, bit1 = terrain, ...）
-    bits: u8,
+    /// 用位掩码存储 13 个图层的开关状态（bit0 = tiles, bit1 = terrain, ...）
+    bits: u16,
 }
 
 impl Default for LayerSet {
     /// 默认状态：应用 default_enabled() 的开关组合
     fn default() -> Self {
-        let mut bits = 0u8;
+        let mut bits = 0u16;
         for (i, &key) in LAYER_KEYS.iter().enumerate() {
             if default_enabled(key) {
                 bits |= 1 << i;
@@ -63,7 +75,7 @@ impl Default for LayerSet {
 impl LayerSet {
     /// 从 settings 读取全部图层开关
     pub fn from_settings(settings: &Settings) -> Self {
-        let mut bits = 0u8;
+        let mut bits = 0u16;
         for (i, &key) in LAYER_KEYS.iter().enumerate() {
             let default = default_enabled(key);
             let enabled = settings.get_bool(&format!("layer.{}", key), default);
