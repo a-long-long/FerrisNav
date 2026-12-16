@@ -13,4 +13,5 @@ pub mod model;
 pub mod mobile;
 pub mod online;
 pub mod route;
+pub mod sensors;
 pub mod voice;
