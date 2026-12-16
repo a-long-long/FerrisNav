@@ -353,8 +353,8 @@ pub fn render_obf_rgba(width: u32, height: u32) -> Result<(u32, u32, Vec<u8>), S
         // P2 #7：从 Terrain 缓存取已缓存的高程网格（阴影/等高线）
         let terrain_fragments = tiles_overlay::collect_terrain_fragments(lat, lon, zoom, width, height);
 
-        // P2 #33：若当前瓦片源是 MBTiles，取其 bounds 用于画覆盖范围矩形
-        let mbtiles_bounds = {
+        // P2 #33：若当前瓦片源是 MBTiles 且 bounds 显示开关开启，取其 bounds 用于画覆盖范围矩形
+        let mbtiles_bounds = if settings.get_bool(ferrisnav::core::settings::K_SHOW_BOUNDS, true) {
             let src_id = settings.get(ferrisnav::core::settings::K_TILE, "");
             if src_id.is_empty() {
                 None
@@ -362,6 +362,8 @@ pub fn render_obf_rgba(width: u32, height: u32) -> Result<(u32, u32, Vec<u8>), S
                 let cache = tiles_overlay::tile_cache().lock().unwrap();
                 cache.mbtiles_info(&src_id).and_then(|i| i.bounds)
             }
+        } else {
+            None
         };
 
         let input = OffscreenMapInput {

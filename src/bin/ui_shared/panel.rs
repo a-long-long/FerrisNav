@@ -598,6 +598,7 @@ fn build_tab(st: &mut PanelState, tab: &str) -> PanelView {
                 format!("收藏叠加：{}（点击切换）", onoff(s.get_bool(K_FAV_SHOW, true))),
                 format!("标记叠加：{}（点击切换）", onoff(s.get_bool(K_MARKERS_SHOW, true))),
                 format!("GPX 叠加：{}（点击切换）", onoff(s.get_bool(K_GPX_SHOW, true))),
+                format!("MBTiles 覆盖范围：{}（点击切换）", onoff(s.get_bool(ferrisnav::core::settings::K_SHOW_BOUNDS, true))),
                 "清除在线瓦片缓存".into(),
                 "清除内存瓦片缓存".into(),
                 "清除地形高程缓存".into(),
@@ -1692,6 +1693,14 @@ fn dispatch_settings(st: &mut PanelState, act: &str) -> (String, bool, bool) {
             }
         }
         return (format!("离线地图未找到：{}", label), false, false);
+    }
+    if act.starts_with("MBTiles 覆盖范围：") {
+        // P2 #34：切换 bounds 矩形显示开关
+        let mut s = Settings::load();
+        let next = !s.get_bool(ferrisnav::core::settings::K_SHOW_BOUNDS, true);
+        s.put_bool(ferrisnav::core::settings::K_SHOW_BOUNDS, next);
+        s.save();
+        return (format!("MBTiles 覆盖范围：{}", onoff(next)), true, false);
     }
     if act == "清除在线瓦片缓存" {
         // P2 #31：一键清磁盘缓存（不清内存、不清 MBTiles）
