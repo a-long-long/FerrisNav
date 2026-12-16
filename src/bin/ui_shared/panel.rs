@@ -564,6 +564,11 @@ fn build_tab(st: &mut PanelState, tab: &str) -> PanelView {
                 ),
                 mb_line,
                 super::tiles_overlay::cache_stats_line(),
+                {
+                    let (vlat, vlon, vzoom) = super::current_view();
+                    // 默认桌面屏幕 1280x800；实际尺寸由调用方后续传入
+                    super::tiles_overlay::viewport_cache_line(vlat, vlon, vzoom, 1280, 800)
+                },
             ];
             lines.append(&mut mb_meta_lines);
             // P2 #24：为每个已注册的离线 MBTiles 源生成切换按钮

@@ -350,6 +350,58 @@ pub fn clear_disk_cache() -> (String, bool) {
     (format!("已清除在线瓦片缓存：删除 {} 个文件", n), true)
 }
 
+/// P2 #35：统计当前视野内瓦片缓存就绪度。
+///
+/// 返回 `(total_tiles, cached_tiles, missing_tiles)`：
+/// - total = 视野覆盖的瓦片总数（按 viewport_tile_range 计算）
+/// - cached = 在 TileCache 中已找到的瓦片数（含父瓦片兜底）
+/// - missing = total - cached
+///
+/// 若未选择瓦片源，返回 (0, 0, 0)。
+pub fn viewport_cache_status(
+    lat: f64, lon: f64, zoom: f64, width: u32, height: u32,
+) -> (usize, usize, usize) {
+    let settings = Settings::load();
+    let src_id = settings.get(ferrisnav::core::settings::K_TILE, "");
+    if src_id.is_empty() {
+        return (0, 0, 0);
+    }
+    let (z, x_min, x_max, y_min, y_max) = viewport_tile_range(lat, lon, zoom, width, height);
+    let total = ((x_max - x_min + 1) * (y_max - y_min + 1)) as usize;
+    if total == 0 {
+        return (0, 0, 0);
+    }
+    let mut cache = tile_cache().lock().unwrap();
+    if cache.source(&src_id).is_none() {
+        return (0, 0, 0);
+    }
+    let mut cached = 0usize;
+    for ty in y_min..=y_max {
+        for tx in x_min..=x_max {
+            if cache.get_cached(&src_id, z, tx, ty).is_some() {
+                cached += 1;
+            } else if cache.parent_cached(&src_id, z, tx, ty).is_some() {
+                cached += 1; // 父瓦片兜底也算「有图」
+            }
+        }
+    }
+    (total, cached, total - cached)
+}
+
+/// P2 #35：格式化视野离线就绪度一行文本，供设置面板 lines 显示。
+/// 形如：`视野瓦片：12/16 已缓存（75%）· 缺失 4`
+pub fn viewport_cache_line(lat: f64, lon: f64, zoom: f64, width: u32, height: u32) -> String {
+    let (total, cached, missing) = viewport_cache_status(lat, lon, zoom, width, height);
+    if total == 0 {
+        return "视野瓦片：（未选择瓦片源）".into();
+    }
+    let pct = cached as f64 / total as f64 * 100.0;
+    format!(
+        "视野瓦片：{}/{} 已缓存（{:.0}%）· 缺失 {}",
+        cached, total, pct, missing,
+    )
+}
+
 /// P2 #32：一键清除内存瓦片缓存（不清磁盘、不清 MBTiles）。
 /// 返回 (提示文案, 是否需要重绘)。返回清空前的内存瓦片数。
 pub fn clear_memory_cache() -> (String, bool) {
@@ -891,6 +943,30 @@ mod tests {
         let (msg, redraw) = clear_terrain_disk_cache();
         assert!(msg.contains("已清除"), "文案应含「已清除」: {}", msg);
         assert!(redraw, "应要求重绘");
+    }
+
+    #[test]
+    fn viewport_cache_status_no_source_returns_zero() {
+        // 移除 K_TILE，viewport_cache_status 应返回 (0,0,0)
+        let mut settings = Settings::load();
+        settings.remove(ferrisnav::core::settings::K_TILE);
+        settings.save();
+        let settings = Settings::load();
+        assert!(settings.get(ferrisnav::core::settings::K_TILE, "").is_empty());
+        let (total, cached, missing) = viewport_cache_status(22.2, 113.5, 15.0, 1280, 800);
+        assert_eq!((total, cached, missing), (0, 0, 0));
+    }
+
+    #[test]
+    fn viewport_cache_line_no_source_returns_hint() {
+        // 空源时行文案应含「未选择瓦片源」
+        let mut settings = Settings::load();
+        settings.remove(ferrisnav::core::settings::K_TILE);
+        settings.save();
+        let settings = Settings::load();
+        assert!(settings.get(ferrisnav::core::settings::K_TILE, "").is_empty());
+        let line = viewport_cache_line(22.2, 113.5, 15.0, 1280, 800);
+        assert!(line.contains("未选择瓦片源"), "应提示无来源: {}", line);
     }
 
     #[test]
