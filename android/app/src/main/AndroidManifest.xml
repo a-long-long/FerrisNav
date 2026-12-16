@@ -20,6 +20,11 @@
     <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE"
         android:maxSdkVersion="29" />
 
+    <!-- AIDL 外部 API 绑定权限（signature 级别保护） -->
+    <permission
+        android:name="com.ferrisapi.permission.BIND_FERRISNAV"
+        android:protectionLevel="signatureOrSystem" />
+
     <application
         android:label="FerrisNav"
         android:icon="@mipmap/ic_launcher"
@@ -39,7 +44,15 @@
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
-                <data android:scheme="geo" />
+                <data
+                    android:scheme="geo"
+                    android:host="*" />
+            </intent-filter>
+            <!-- google.navigation: scheme 兼容（OsmAnd 也支持） -->
+            <intent-filter android:label="FerrisNav 导航">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="google.navigation" />
             </intent-filter>
         </activity>
 
@@ -49,6 +62,17 @@
             android:enabled="true"
             android:exported="false"
             android:foregroundServiceType="location" />
+
+        <!-- AIDL 外部 API 服务（exported=true，供其他应用绑定） -->
+        <service
+            android:name=".api.FerrisNavAidlService"
+            android:enabled="true"
+            android:exported="true"
+            android:permission="com.ferrisapi.permission.BIND_FERRISNAV">
+            <intent-filter>
+                <action android:name="com.ferrisnav.api.IFerrisNavAidl" />
+            </intent-filter>
+        </service>
 
     </application>
 </manifest>

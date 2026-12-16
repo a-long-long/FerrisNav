@@ -3,24 +3,33 @@ package com.ferrisnav
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.util.Log
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.app.ActivityCompat
 import com.ferrisnav.service.RustNavigationService
 
 /**
- * 主 Activity：处理定位权限请求，发起导航服务。
+ * 主 Activity：处理定位权限请求 + geo: 外部唤起。
  *
  * 权限流程：
  * 1. ACCESS_FINE_LOCATION（前台精确位置）
  * 2. ACCESS_BACKGROUND_LOCATION（后台位置，Android 10+）
  * 3. POST_NOTIFICATIONS（通知，Android 13+）
+ *
+ * geo: 外部唤起：
+ * - geo:39.9087,116.3975          → 定位到坐标
+ * - geo:39.9087,116.3975?q=天安门  → 定位到坐标并搜索
+ * - geo:0,0?q=上海外滩             → 纯搜索
+ * - google.navigation:q=天安门    → 直接导航
  */
 class MainActivity : AppCompatActivity() {
 
     companion object {
+        private const val TAG = "FerrisNavMain"
         private const val REQUEST_LOCATION = 1001
         private const val REQUEST_BACKGROUND_LOCATION = 1002
         private const val REQUEST_NOTIFICATIONS = 1003
@@ -30,7 +39,63 @@ class MainActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
 
+        handleIntent(intent)
         ensureLocationPermissions()
+    }
+
+    override fun onNewIntent(intent: Intent?) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleIntent(intent)
+    }
+
+    /** 处理外部唤起 Intent（geo: / google.navigation:） */
+    private fun handleIntent(intent: Intent?) {
+        val data: Uri = intent?.data ?: return
+        val scheme = data.scheme ?: return
+
+        when (scheme) {
+            "geo" -> handleGeoUri(data)
+            "google.navigation" -> handleGoogleNavigation(data)
+            else -> Log.w(TAG, "Unknown scheme: $scheme")
+        }
+    }
+
+    /** geo: URI 处理 */
+    private fun handleGeoUri(uri: Uri) {
+        // 交给 Rust 解析（复用 fnav_parse_geo）
+        // 这里先在 Kotlin 侧做基础解析，后续通过 AIDL 传给 Rust 引擎
+        val query = uri.getQueryParameter("q")
+        val parts = uri.schemeSpecificPart.split('?').firstOrNull() ?: ""
+        val coords = parts.split(',')
+
+        when {
+            // geo:lat,lon
+            coords.size == 2 && coords[0].toDoubleOrNull() != null -> {
+                val lat = coords[0].toDouble()
+                val lon = coords[1].toDouble()
+                Log.i(TAG, "geo: coords=($lat, $lon) q=$query")
+                Toast.makeText(this, "坐标: $lat, $lon", Toast.LENGTH_SHORT).show()
+                // TODO: 加载地图并定位到该坐标
+            }
+            // geo:0,0?q=... 纯搜索
+            !query.isNullOrEmpty() && coords.firstOrNull() == "0" -> {
+                Log.i(TAG, "geo: query=$query")
+                Toast.makeText(this, "搜索: $query", Toast.LENGTH_SHORT).show()
+                // TODO: 调用 search AIDL
+            }
+            else -> Log.w(TAG, "Unrecognized geo URI: $uri")
+        }
+    }
+
+    /** google.navigation: URI 处理（直接导航） */
+    private fun handleGoogleNavigation(uri: Uri) {
+        val query = uri.getQueryParameter("q")
+        Log.i(TAG, "google.navigation: q=$query")
+        // google.navigation:q=lat,lon 或 q=地址文本
+        // 解析经纬度或搜索
+        Toast.makeText(this, "导航到: $query", Toast.LENGTH_SHORT).show()
+        // TODO: 解析目的地并启动导航
     }
 
     private fun ensureLocationPermissions() {

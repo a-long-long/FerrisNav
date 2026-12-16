@@ -5,6 +5,8 @@
 #[cfg(target_os = "android")]
 pub mod gms;
 
+pub mod geo;
+
 use crate::map::obf_address::read_address_index;
 use crate::map::obf_poi::read_poi_index;
 use crate::map::obf_routing::read_routing_index;
@@ -245,6 +247,26 @@ pub extern "C" fn fnav_poll_voice() -> *mut c_char {
 #[no_mangle]
 pub unsafe extern "C" fn fnav_free(ptr: *mut c_char) {
     if !ptr.is_null() { drop(CString::from_raw(ptr)); }
+}
+
+/// 解析 geo: URI，返回 JSON 字符串
+/// 格式: {"lat":39.9,"lon":116.4,"query":"故宫","zoom":15.0}
+/// 各字段为 null 表示不存在；解析失败返回 null
+#[no_mangle]
+pub extern "C" fn fnav_parse_geo(uri: *const c_char) -> *mut c_char {
+    let u = match cstr(uri) { Some(u) => u, None => return std::ptr::null_mut() };
+    let g = match geo::parse(u) { Some(g) => g, None => return std::ptr::null_mut() };
+
+    let lat = g.lat.map(|v| format!("{}", v)).unwrap_or("null".into());
+    let lon = g.lon.map(|v| format!("{}", v)).unwrap_or("null".into());
+    let query = g.query.map(|q| format!("\"{}\"", json_escape(&q))).unwrap_or("null".into());
+    let zoom = g.zoom.map(|v| format!("{}", v)).unwrap_or("null".into());
+
+    let json = format!(
+        "{{\"lat\":{},\"lon\":{},\"query\":{},\"zoom\":{}}}",
+        lat, lon, query, zoom
+    );
+    ret_string(json)
 }
 
 #[cfg(test)]
