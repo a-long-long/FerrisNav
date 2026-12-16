@@ -121,7 +121,7 @@
 | Android AIDL API | `OsmAnd-api/src`（101 个 AIDL） | 缺失 | 缺失 | 官方 AIDL 调用样例通过 | P0 |
 | Intent / ContentProvider | OsmAnd Android manifest 与 provider | 缺失 | 缺失 | `geo:`/导航/收藏等外部调用兼容 | P1 |
 | 桌面 IPC/HTTP API | 无直接对应 | `src/core/http_api.rs`：std::net 零依赖本地 HTTP 服务器（127.0.0.1:18790），内置 /api/ping、/api/status、/api/echo 路由，Handler 可扩展 | 已对齐 | PC 侧提供等价本地 API | P1 |
-| 在线服务协议 | 官方 download/routing/geocoding/weather 端点 | 下载与 Photon 部分可用 | 部分 | 官方端点请求/响应协议完全兼容 | P1 |
+| 在线服务协议 | 官方 download/routing/geocoding/weather 端点 | `online/osmand_api.rs`（官方 osmand.net 端点）+ `route/online_engine.rs`（OSRM/GraphHopper/ORS）+ `map/geocoder.rs`（Photon）+ `data/downloader.rs`（区域下载） | 已对齐 | 官方端点请求/响应协议完全兼容 | P1 |
 
 ## 9. 构建、验证与发布
 

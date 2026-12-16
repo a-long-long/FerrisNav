@@ -11,5 +11,6 @@ pub mod map;
 pub mod mapgen;
 pub mod model;
 pub mod mobile;
+pub mod online;
 pub mod route;
 pub mod voice;
