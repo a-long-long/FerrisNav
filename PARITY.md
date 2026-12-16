@@ -48,7 +48,7 @@
 | OBF 矢量进入地图帧 | `OsmAnd/src/net/osmand/plus/render/OsmandRenderer.java` | `src/main.rs` 按需加载/选层/裁剪；`probe-frame` 对官方 `Macao_asia.obf` 输出 PNG 与统计，zoom 15 可见 22,829 对象 / 352,221 绘制像素，zoom 13 切换 root 1 | 已对齐 | 当前视野 OBF 道路/多边形真实绘制；注记与 POI 图标见 P0 #4；证据：`tools/check.py` + `FERRISNAV_OBF` | P0 |
 | 线宽 / 描边 / 抗锯齿 | `OsmandRenderer.java`、`TextRenderer.java` | `src/core/offscreen_map.rs::draw_thick_line_aa`：distance-field 抗锯齿 + casing 描边，已用于道路/多边形/路线 | 部分 | 与官方基准截图可接受差异内一致 | P0 |
 | 文字注记与避让 | `OsmandRenderer.java`、`TextRenderer.java` | `src/map/text.rs`：MapLibre 式 CollisionIndex（像素占据位图 + GridIndex + 优先级 + 可变锚点）+ CrossTileIndex（跨瓦片/跨分块去重 + 锚点 TTL 老化复用）；单进程单视口内避让与跨瓦片/跨帧一致 | 部分 | 中文/英文路名、POI 名、重叠避让可用 | P0 |
-| 官方 SVG 图标 | `res/poi/poi_types.xml` + 图标资源 | `src/map/svg_icons.rs` 仅解析/定位路径，无光栅化依赖 | 部分 | 5106 个官方图标可解码并落到地图 | P1 |
+| 官方 SVG 图标 | `res/poi/poi_types.xml` + 图标资源 | `src/map/svg_icons.rs`：resvg+tiny_skia 光栅化 RGBA，已接入 `offscreen_map.rs` blit 到地图帧 | 已对齐 | 5106 个官方图标可解码并落到地图 | P1 |
 | XYZ / MBTiles 瓦片 | `TileSourceManager.java`、`MapTileLayer.java` | `src/map/tiles.rs` 已接入 Slint 图层页 | 部分 | 官方在线源与离线瓦片图层稳定 | P1 |
 | 地形 / 3D | `OsmAnd-core/src/Map/AtlasMapRenderer.cpp`、`HillshadeRasterMapLayerProvider.cpp` | `src/map/terrain.rs`、`perspective.rs`、`depth.rs` 库层可用 | 部分 | 官方地形、等高线、3D 透视在 PC/Android 可用 | P2 |
 | 图层体系 | `OsmAnd/src/net/osmand/plus/views/layers/`（40+ 图层） | 无独立图层系统 | 缺失 | 路线/GPX/POI/公交/地形等图层可开关 | P2 |
