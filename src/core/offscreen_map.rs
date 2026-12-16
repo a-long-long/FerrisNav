@@ -956,4 +956,102 @@ mod tests {
         }
         assert!(shaded > 10, "应存在地形阴影像素，shaded={}", shaded);
     }
+
+    /// P2 #19：3D 透视投影——pitch=90° 退化为 2D 正射
+    #[test]
+    fn perspective_pitch_90_degradates_to_orthographic() {
+        use crate::map::perspective::Perspective;
+        use crate::model::proj::Proj;
+
+        let proj = Proj::new(31.23, 121.47, 14.0, 0.0, 100.0, 100.0);
+        // pitch=90° → 正射投影
+        let cam = Perspective::new(50.0, 50.0, 100.0, 90.0, 1.0, 14.0, 31.23);
+        // 任意 lat/lon 投影结果应与 2D Proj 一致（h=0 时）
+        let lat = 31.24;
+        let lon = 121.48;
+        let p2d = proj.from_latlon(lat, lon);
+        let (sx, sy) = cam.project_latlon_clamped(&proj, lat, lon, 0.0);
+        assert!((sx - p2d.0 as f64).abs() < 0.5, "pitch=90 x: {} vs {}", sx, p2d.0);
+        assert!((sy - p2d.1 as f64).abs() < 0.5, "pitch=90 y: {} vs {}", sy, p2d.1);
+    }
+
+    /// P2 #19：3D 透视投影——pitch=60° 时高程 h 使山峰向上抬起
+    #[test]
+    fn perspective_pitch_60_lifts_elevation() {
+        use crate::map::perspective::Perspective;
+        use crate::model::proj::Proj;
+
+        let proj = Proj::new(31.23, 121.47, 14.0, 0.0, 100.0, 100.0);
+        let cam = Perspective::new(50.0, 50.0, 100.0, 60.0, 1.5, 14.0, 31.23);
+
+        // 同一点：h=0 vs h=1000（1000 米高山）
+        let lat = 31.23;
+        let lon = 121.47;
+        let (sx0, sy0) = cam.project_latlon_clamped(&proj, lat, lon, 0.0);
+        let (sx1, sy1) = cam.project_latlon_clamped(&proj, lat, lon, 1000.0);
+
+        // 3D 模式下，高程应使 y 坐标向上（屏幕上方 = y 减小）
+        assert!(sy1 < sy0, "1000m 高山应向上抬起: sy0={}, sy1={}", sy0, sy1);
+        // x 应基本不变（同一点）
+        assert!((sx0 - sx1).abs() < 1.0, "x 应基本不变: {} vs {}", sx0, sx1);
+    }
+
+    /// P2 #19：3D 透视渲染——pitch=60° 时地形渲染成功且有非背景像素
+    #[test]
+    fn perspective_renders_with_3d_pitch() {
+        use crate::core::settings::{Settings, K_PITCH};
+        use crate::map::style_engine::RenderContext;
+        use crate::map::terrain::Terrain;
+        use crate::map::tiles::{lat_to_tile_y, lon_to_tile_x};
+
+        // 构造地形网格
+        let (lat, lon) = (31.23, 121.47);
+        let tz = Terrain::tile_zoom(14.0);
+        let tx = lon_to_tile_x(lon, tz).floor() as u32;
+        let ty = lat_to_tile_y(lat, tz).floor() as u32;
+        let mut grid = vec![0.0f32; 256 * 256];
+        for y in 0..256 {
+            for x in 0..256 {
+                grid[y * 256 + x] = if x < 128 { 0.0 } else { 300.0 };
+            }
+        }
+        let terrain_tiles = vec![TerrainTileFragment { grid, z: tz, x: tx, y: ty }];
+
+        // 设置 pitch=60°（3D 模式）
+        let mut s = Settings::load();
+        s.put_f64(K_PITCH, 60.0);
+        s.save();
+
+        let input = OffscreenMapInput {
+            width: 100, height: 100,
+            view_lat: lat, view_lon: lon, zoom: 14.0,
+            night: false,
+            obf_objects: &[], obf_file: None,
+            gps_lat: None, gps_lon: None,
+            route_points: &[], tiles: &[],
+            terrain_tiles: &terrain_tiles,
+            terrain_view_zoom: 14.0,
+            layers: None, style: None,
+            style_ctx: RenderContext::default(),
+        };
+        let img = render_to_image(&input).expect("3D 透视渲染应成功");
+        // 恢复 pitch=90°
+        s.put_f64(K_PITCH, 90.0);
+        s.save();
+
+        // 验证有地形阴影像素
+        let bg = (242, 239, 232);
+        let mut shaded = 0;
+        for y in 0..100 {
+            for x in 0..100 {
+                let px = img.get_pixel(x, y);
+                if (px[0] as i32 - bg.0 as i32).abs() > 5
+                    || (px[1] as i32 - bg.1 as i32).abs() > 5
+                    || (px[2] as i32 - bg.2 as i32).abs() > 5 {
+                    shaded += 1;
+                }
+            }
+        }
+        assert!(shaded > 0, "3D 透视模式下应存在地形像素");
+    }
 }
