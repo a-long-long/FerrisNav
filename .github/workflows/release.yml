@@ -1,0 +1,85 @@
+# FerrisNav Release：跨平台 release 构建并上传产物
+#
+# 触发：打 tag `v*` 或手动触发
+# 每平台构建 3 个二进制（ferrisnav / ferrisnav-ui-desktop / ferrisnav-ui-mobile）
+# 打包为 tar.gz（Linux/macOS）/ zip（Windows），上传到 GitHub Release
+
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: 1
+
+jobs:
+  release:
+    name: ${{ matrix.os }} / release
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-22.04
+            archive: tar.gz
+            bin_ext: ""
+          - os: windows-2022
+            archive: zip
+            bin_ext: ".exe"
+          - os: macos-14
+            archive: tar.gz
+            bin_ext: ""
+
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+
+      - name: Linux 系统依赖
+        if: matrix.os == 'ubuntu-22.04'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libbluetooth-dev pkg-config libssl-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev
+
+      - name: 安装 Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: stable
+
+      - name: 缓存 Cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.os }}-release
+
+      - name: 构建 release（3 个二进制）
+        run: cargo build --release --bin ferrisnav --bin ferrisnav-ui-desktop --bin ferrisnav-ui-mobile
+
+      - name: 打包 Linux/macOS tar.gz
+        if: matrix.archive == 'tar.gz'
+        run: |
+          mkdir -p dist
+          tar -czf dist/ferrisnav-${{ matrix.os }}.tar.gz \
+            -C target/release \
+            ferrisnav ferrisnav-ui-desktop ferrisnav-ui-mobile
+          ls -lh dist/
+
+      - name: 打包 Windows zip
+        if: matrix.archive == 'zip'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force dist
+          Compress-Archive `
+            target/release/ferrisnav.exe,`
+            target/release/ferrisnav-ui-desktop.exe,`
+            target/release/ferrisnav-ui-mobile.exe `
+            -DestinationPath dist/ferrisnav-windows.zip
+          Get-ChildItem dist/
+
+      - name: 上传 Release 产物
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

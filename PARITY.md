@@ -127,7 +127,7 @@
 
 | 功能 | OsmAnd 基线 | FerrisNav 当前 | 目标状态 | 验收标准 | 优先级 |
 |---|---|---|---|---|---|
-| PC 构建 | Gradle / native | `cargo build` + Slint；三个二进制：`ferrisnav`(CLI) / `ferrisnav-ui-desktop` / `ferrisnav-ui-mobile` | 部分 | Windows/Linux/macOS 安装包可发布 | P1 |
+| PC 构建 | Gradle / native | CI 三平台矩阵（Linux/Windows/macOS）cargo check+test；release.yml 打 tag v* 自动构建 3 个二进制并打包 tar.gz/zip 上传 GitHub Release | 已对齐 | Windows/Linux/macOS 安装包可发布 | P1 |
 | Android 构建 | AGP + flavors + ABI | `src/mobile.rs` 仅 C ABI/JNI 示例 | 缺失 | APK 可安装、登录首启、定位/下载可用 | P0 |
 | 单元测试 | `OsmAnd-java/src/test`、`OsmAnd/test` | 233 lib + 11 bin 测试 | 部分 | 官方样本测试集纳入 CI | P1 |
 | 渲染回归 | `OsmAnd-rendering-tests` | 缺失 | 缺失 | 官方地图 + 官方样式截图对照 | P1 |
