@@ -73,7 +73,7 @@
 | 本地 POI/地址/公交搜索 | `OsmAnd-java/.../search/SearchUICore.java` | `run_search()` 合并三类本地结果 | 部分 | 同类查询结果与 OsmAnd 对照 | P1 |
 | SearchCoreAPI 优先级/半径扩展 | `search/core/SearchCoreAPI.java` | 缺失 | 缺失 | 多源排序、渐进半径、更多结果机制可用 | P1 |
 | 在线地理编码 | `NominatimPoiFilter.java`、`GeocodingLookupService.java` | `src/map/geocoder.rs` Photon 正向，反向未接 | 部分 | Photon/Nominatim 正反查都可用 | P2 |
-| 搜索历史 | `plus/search/history/*` | 缺失 | 缺失 | 历史权重、收藏加权与 OsmAnd 行为一致 | P2 |
+| 搜索历史 | `plus/search/history/*` | `src/data/search_history.rs`：20 条环形缓冲 + 权重（高频 +1/收藏 +5）+ sorted_by_weight() 排序 + JSON 持久化 | 已对齐 | 历史权重、收藏加权与 OsmAnd 行为一致 | P2 |
 | 快搜按钮 / 要素卡 | `plus/search/dialogs/QuickSearch*` | Slint 仅有通用搜索框与结果行 | 缺失 | 分类快搜、结果要素卡可用 | P2 |
 | 沿路线 POI | `src/map/along.rs` | 库层完整，无 UI | 部分 | UI 可按类别搜索路线周边 POI | P2 |
 

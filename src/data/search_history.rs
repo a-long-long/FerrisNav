@@ -1,5 +1,6 @@
-// P2 #9 搜索历史：最近 20 条关键词环形缓冲，JSON 持久化到 ~/.navdesktop/search_history.json
-// 对齐 OsmAnd SearchHistoryHelper。打开搜索页（query 为空）时展示历史，点击重新搜索。
+// P2 #3 搜索历史：最近 20 条关键词环形缓冲 + 高频/收藏加权
+// JSON 持久化到 ~/.navdesktop/search_history.json
+// 对齐 OsmAnd SearchHistoryHelper（含权重排序）
 
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
@@ -13,6 +14,10 @@ pub const MAX_HISTORY: usize = 20;
 pub struct SearchHistory {
     /// 最新在前
     entries: VecDeque<String>,
+    /// 每个关键词的权重（收藏/高频加权，对齐 OsmAnd SearchHistoryHelper）
+    /// 旧 JSON 无此字段时用 default（空 VecDeque）
+    #[serde(default)]
+    weights: VecDeque<f64>,
 }
 
 impl SearchHistory {
@@ -30,7 +35,7 @@ impl SearchHistory {
         if let Some(p) = Self::path().parent() {
             let _ = fs::create_dir_all(p);
         }
-        if let Ok(text) = serde_json::to_string_pretty(&self.entries) {
+        if let Ok(text) = serde_json::to_string_pretty(&self) {
             let _ = fs::write(Self::path(), text);
         }
     }
@@ -42,24 +47,51 @@ impl SearchHistory {
         PathBuf::from(home).join(".navdesktop").join("search_history.json")
     }
 
-    /// 记录一次搜索。同一关键词去重（移到最前）。
+    /// 记录一次搜索。同一关键词去重（移到最前），权重 +1（高频加权）。
     pub fn record(&mut self, query: &str) {
         let q = query.trim();
         if q.is_empty() { return; }
-        self.entries.retain(|e| e != q);
+        // 去重：找到旧权重 + 1
+        let mut weight = 1.0;
+        if let Some(pos) = self.entries.iter().position(|e| e == q) {
+            let old = self.weights.remove(pos).unwrap_or(1.0);
+            self.entries.remove(pos);
+            weight = old + 1.0;
+        }
         self.entries.push_front(q.to_string());
+        self.weights.push_front(weight);
         while self.entries.len() > MAX_HISTORY {
             self.entries.pop_back();
+            self.weights.pop_back();
         }
         self.save();
+    }
+
+    /// 收藏加权：手动提升某关键词权重（用户标记为常用）
+    pub fn boost(&mut self, query: &str) {
+        if let Some(pos) = self.entries.iter().position(|e| e == query) {
+            if let Some(w) = self.weights.get_mut(pos) {
+                *w += 5.0; // 收藏加权比普通高频更高
+            }
+        }
     }
 
     /// 取全部历史（最新在前）
     pub fn entries(&self) -> &VecDeque<String> { &self.entries }
 
+    /// 按权重排序（高频/收藏优先，对齐 OsmAnd 搜索历史排序）
+    pub fn sorted_by_weight(&self) -> Vec<(String, f64)> {
+        let mut pairs: Vec<(String, f64)> = self.entries.iter().cloned()
+            .zip(self.weights.iter().copied())
+            .collect();
+        pairs.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
+        pairs
+    }
+
     /// 清空历史
     pub fn clear(&mut self) {
         self.entries.clear();
+        self.weights.clear();
         self.save();
     }
 
@@ -78,7 +110,7 @@ mod tests {
         let mut h = SearchHistory::default();
         h.record("外滩");
         h.record("上海站");
-        h.record("外滩"); // 重复，应移到最前
+        h.record("外滩"); // 重复，应移到最前 + 权重+1
         assert_eq!(h.entries.front().unwrap(), "外滩");
         assert_eq!(h.entries.len(), 2);
 
@@ -88,6 +120,41 @@ mod tests {
         }
         assert_eq!(h.entries.len(), MAX_HISTORY);
         assert_eq!(h.entries.front().unwrap(), "kw24");
+    }
+
+    #[test]
+    fn weight_increments_on_repeat() {
+        let mut h = SearchHistory::default();
+        h.record("外滩");
+        h.record("外滩");
+        h.record("外滩");
+        let sorted = h.sorted_by_weight();
+        assert_eq!(sorted.len(), 1);
+        assert_eq!(sorted[0].0, "外滩");
+        assert_eq!(sorted[0].1, 3.0); // 记录 3 次 = 权重 3
+    }
+
+    #[test]
+    fn boost_adds_extra_weight() {
+        let mut h = SearchHistory::default();
+        h.record("外滩");
+        h.boost("外滩");
+        let sorted = h.sorted_by_weight();
+        // 基础 1.0 + boost 5.0 = 6.0
+        assert_eq!(sorted[0].1, 6.0);
+    }
+
+    #[test]
+    fn sorted_by_weight_prioritizes_high_freq() {
+        let mut h = SearchHistory::default();
+        h.record("低频");
+        h.record("高频");
+        h.record("高频");
+        h.record("高频");
+        let sorted = h.sorted_by_weight();
+        // 高频（权重 3）应排在低频（权重 1）之前
+        assert_eq!(sorted[0].0, "高频");
+        assert_eq!(sorted[1].0, "低频");
     }
 
     #[test]
@@ -113,5 +180,6 @@ mod tests {
         h.record("外滩");
         h.clear();
         assert!(h.entries.is_empty());
+        assert!(h.weights.is_empty());
     }
 }
