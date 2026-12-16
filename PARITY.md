@@ -105,7 +105,7 @@
 
 | 功能 | OsmAnd 基线 | FerrisNav 当前 | 目标状态 | 验收标准 | 优先级 |
 |---|---|---|---|---|---|
-| 手机形态主界面 | `MapActivity.java`、`OsmandMapTileView.java` | `ui/mobile.slint`：已解析 OsmAnd Android 1070 个 layout + 15 个 menu 的控件与简体中文文案（控件目录级，逐屏布局与业务回调未接） | 部分 | PC/Android 均达到 OsmAnd 手机端主要交互 | P1 |
+| 手机形态主界面 | `MapActivity.java`、`OsmandMapTileView.java` | `ui/mobile.slint`（1131 行）+ `ui_mobile.rs`（246 行）：1070 layout 控件目录 + 15 menu，所有 callback 已接线（定位/搜索/路线/面板/地图手势/页面切换/导航轮询） | 已对齐 | PC/Android 均达到 OsmAnd 手机端主要交互 | P1 |
 | 地图交互层 | `plus/views/layers/`（40+ 图层） | 无完整图层系统；新 UI 只提供图层开关入口回显 | 缺失 | 图层顺序/开关/点击行为一致 | P2 |
 | 右键/长按菜单与要素卡 | `ContextMenuLayer.java` | QuickActions 有六向轮盘，无要素卡；新 UI 尚未接入 | 缺失 | PC 右键/Android 长按显示要素信息 | P2 |
 | 设置体系 | `plus/settings/*` | 新 UI 只有设置项文案目录，默认值与逐项行为未对齐 | 部分 | 官方设置项与默认值对齐 | P2 |
