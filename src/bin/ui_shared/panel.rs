@@ -578,6 +578,8 @@ fn build_tab(st: &mut PanelState, tab: &str) -> PanelView {
                 actions.push(format!("切换离线地图：{}{}", mark, name));
                 // P2 #25：每个离线地图同时提供「移除」按钮
                 actions.push(format!("移除离线地图：{}", name));
+                // P2 #28：每个离线地图提供「视野适配」按钮
+                actions.push(format!("视野适配：{}", name));
             }
             actions.extend(vec![
                 format!("瓦片透明度：{}（点击切换）", tile_opacity_label(&s)),
@@ -1667,6 +1669,18 @@ fn dispatch_settings(st: &mut PanelState, act: &str) -> (String, bool, bool) {
         for (id, name, _) in super::tiles_overlay::list_mbtiles_sources() {
             if name == label {
                 let (hint, redraw) = super::tiles_overlay::unregister_mbtiles_source(&id);
+                return (hint, redraw, false);
+            }
+        }
+        return (format!("离线地图未找到：{}", label), false, false);
+    }
+    if act.starts_with("视野适配：") {
+        // P2 #28：按按钮文案反查源 id，按 bounds 计算最佳 zoom 并写 K_LAT/K_LON/K_ZOOM
+        let label = act.trim_start_matches("视野适配：").to_string();
+        for (id, name, _) in super::tiles_overlay::list_mbtiles_sources() {
+            if name == label {
+                // 默认桌面屏幕 1280x800；实际窗口尺寸由调用方在后续迭代传入
+                let (hint, redraw) = super::tiles_overlay::fit_mbtiles_to_view(&id, 1280, 800);
                 return (hint, redraw, false);
             }
         }

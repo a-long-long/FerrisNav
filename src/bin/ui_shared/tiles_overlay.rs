@@ -295,6 +295,69 @@ fn point_in_bounds(lat: f64, lon: f64, w: f64, s: f64, e: f64, n: f64) -> bool {
     lon >= w && lon <= e && lat >= s && lat <= n
 }
 
+/// P2 #28：根据 bounds 计算能看全整张离线地图的最佳 zoom。
+///
+/// 公式：屏幕宽 W px 对应经度跨度 Δlon = e - w；屏幕高 H px 对应纬度跨度 Δlat = n - s。
+/// Web Mercator 投影下，zoom z 时每度约 `256 * 2^z / 360` px（经度近似）。
+/// 取两个约束（宽/高）的较小 z，clamp 到 MBTiles min_z..max_z。
+///
+/// 返回 (best_zoom, center_lat, center_lon)。bounds 为 None 时返回 None。
+pub fn fit_zoom_for_bounds(
+    bounds: Option<(f64, f64, f64, f64)>,
+    src_min_z: u8,
+    src_max_z: u8,
+    screen_w: u32,
+    screen_h: u32,
+) -> Option<(f64, f64, f64)> {
+    let (w, s, e, n) = bounds?;
+    let center_lat = (s + n) / 2.0;
+    let center_lon = (w + e) / 2.0;
+    let d_lon = (e - w).abs();
+    let d_lat = (n - s).abs();
+    if d_lon < 1e-9 || d_lat < 1e-9 {
+        return None;
+    }
+    // 每度像素 = 256 * 2^z / 360（Web Mercator 经度近似）
+    // 需要：d_lon * 256 * 2^z / 360 <= screen_w
+    //   → 2^z <= screen_w * 360 / (d_lon * 256)
+    //   → z <= log2(screen_w * 360 / (d_lon * 256))
+    let px_per_deg = 256.0 / 360.0; // z=0 时
+    let z_for_width = (screen_w as f64 / (d_lon * px_per_deg)).log2();
+    let z_for_height = (screen_h as f64 / (d_lat * px_per_deg)).log2();
+    let best = z_for_width.min(z_for_height);
+    // clamp 到 MBTiles 可用范围
+    let best = best.clamp(src_min_z as f64, src_max_z as f64);
+    Some((best, center_lat, center_lon))
+}
+
+/// P2 #28：把当前视野适配到指定 MBTiles 源的 bounds。
+/// 写入 K_LAT/K_LON/K_ZOOM。返回 (提示文案, 是否需要重绘)。
+/// 未知 id / 非 MBTiles / 无 bounds 会拒绝。
+pub fn fit_mbtiles_to_view(src_id: &str, screen_w: u32, screen_h: u32) -> (String, bool) {
+    if src_id.is_empty() {
+        return ("未选择离线地图".into(), false);
+    }
+    let info = {
+        let cache = tile_cache().lock().unwrap();
+        match cache.mbtiles_info(src_id) {
+            Some(i) => i,
+            None => return (format!("离线地图未注册：{}", src_id), false),
+        }
+    };
+    let Some((zoom, lat, lon)) = fit_zoom_for_bounds(info.bounds, info.min_z, info.max_z, screen_w, screen_h) else {
+        return (format!("离线地图「{}」未声明 bounds，无法适配", info.name), false);
+    };
+    let mut settings = Settings::load();
+    settings.put_f64(ferrisnav::core::settings::K_LAT, lat);
+    settings.put_f64(ferrisnav::core::settings::K_LON, lon);
+    settings.put_f64(ferrisnav::core::settings::K_ZOOM, zoom);
+    settings.save();
+    (
+        format!("已适配视野：{} · zoom {:.1} · ({:.4}, {:.4})", info.name, zoom, lat, lon),
+        true,
+    )
+}
+
 /// 便捷入口：从全局缓存取瓦片片段；缺失的在线瓦片自动入队后台下载。
 /// P2 #17：离线模式下跳过下载入队。
 pub fn collect_from_global(
@@ -629,6 +692,53 @@ mod tests {
     fn point_in_bounds_outside() {
         // 澳门 (22.2, 113.5) 不在北京 bounds 内
         assert!(!point_in_bounds(22.2, 113.5, 116.0, 39.5, 117.5, 40.5));
+    }
+
+    #[test]
+    fn fit_zoom_rejects_none_bounds() {
+        // 无 bounds 返回 None
+        assert!(fit_zoom_for_bounds(None, 0, 14, 1280, 800).is_none());
+    }
+
+    #[test]
+    fn fit_zoom_rejects_degenerate_bounds() {
+        // 零跨度 bounds 返回 None
+        assert!(fit_zoom_for_bounds(Some((116.0, 39.5, 116.0, 39.5)), 0, 14, 1280, 800).is_none());
+    }
+
+    #[test]
+    fn fit_zoom_clamps_to_src_range() {
+        // 极小 bounds（<0.001 度）→ 计算出的 zoom 会远超 max_z，应 clamp 到 max_z
+        let (z, _, _) = fit_zoom_for_bounds(
+            Some((116.0, 39.5, 116.0001, 39.5001)),
+            0, 14, 1280, 800,
+        ).unwrap();
+        assert_eq!(z, 14.0, "应 clamp 到 max_z=14");
+    }
+
+    #[test]
+    fn fit_zoom_computes_reasonable_center() {
+        // 北京 bounds：中心应在 (40.0, 116.75)
+        let (_, lat, lon) = fit_zoom_for_bounds(
+            Some((116.0, 39.5, 117.5, 40.5)),
+            0, 14, 1280, 800,
+        ).unwrap();
+        assert!((lat - 40.0).abs() < 1e-6, "center_lat 应是 40.0，实际 {}", lat);
+        assert!((lon - 116.75).abs() < 1e-6, "center_lon 应是 116.75，实际 {}", lon);
+    }
+
+    #[test]
+    fn fit_mbtiles_rejects_empty_id() {
+        let (msg, redraw) = fit_mbtiles_to_view("", 1280, 800);
+        assert!(msg.contains("未选择"));
+        assert!(!redraw);
+    }
+
+    #[test]
+    fn fit_mbtiles_rejects_unknown_id() {
+        let (msg, redraw) = fit_mbtiles_to_view("mb_no_such_fit", 1280, 800);
+        assert!(msg.contains("未注册"), "应拒绝未知源: {}", msg);
+        assert!(!redraw);
     }
 
     #[test]
