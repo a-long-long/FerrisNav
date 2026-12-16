@@ -349,6 +349,8 @@ pub fn render_obf_rgba(width: u32, height: u32) -> Result<(u32, u32, Vec<u8>), S
 
         // P2 #6：从 TileCache 取已缓存的瓦片叠加到地图帧
         let tile_fragments = tiles_overlay::collect_from_global(&settings, lat, lon, zoom, width, height);
+        // P2 #7：从 Terrain 缓存取已缓存的高程网格（阴影/等高线）
+        let terrain_fragments = tiles_overlay::collect_terrain_fragments(lat, lon, zoom, width, height);
 
         let input = OffscreenMapInput {
             view_lat: lat,
@@ -362,7 +364,7 @@ pub fn render_obf_rgba(width: u32, height: u32) -> Result<(u32, u32, Vec<u8>), S
             gps_lon: gps.map(|g| g.1),
             route_points: &route_points,
             tiles: &tile_fragments,
-            terrain_tiles: &[],
+            terrain_tiles: &terrain_fragments,
             terrain_view_zoom: zoom,
             layers: Some(&layers),
             style: Some(&style),

@@ -32,7 +32,7 @@
 | 路由索引 | `.../binary/BinaryMapRouteReaderAdapter.java` | `src/map/obf_routing.rs`：路网可读，names 占位 | 部分 | 路网名称、限制、速度、层级完整 | P0 |
 | HH 路由数据 | `.../binary/BinaryHHRouteReaderAdapter.java`、`.../router/HHRoutePlanner.java` | 缺失 | 缺失 | 官方 HH 文件可加载并用于规划 | P1 |
 | nameIndex | `.../binary/NameIndexReader.java` | `src/map/obf_nameindex.rs`：当前主要接地址索引 | 部分 | POI/地址/路线名称全部还原，含后缀词典 | P0 |
-| 高度 / 等高线 / 山体阴影 | `.../binary/HeightDataLoader.java`、渲染层 provider | `src/map/terrain.rs` 有库实现，运行时未消费 | 部分 | 官方 `.srtm.obf` 可下载、解码、渲染 | P2 |
+| 高度 / 等高线 / 山体阴影 | `.../binary/HeightDataLoader.java`、渲染层 provider | `src/map/terrain.rs` 库层完整 + `src/bin/ui_shared/tiles_overlay.rs::collect_terrain_fragments()` 已接入渲染管线（Hillshade + 等高线叠加） | 已对齐 | 官方 `.srtm.obf` 可下载、解码、渲染 | P2 |
 | wiki / travel / depth 索引 | `IndexConstants.java` 定义的文件族 | 缺失 | 缺失 | 官方扩展包可安装与读取 | P2 |
 | 区域树 | `OsmAnd-java/src/main/java/net/osmand/map/OsmandRegions.java` | `src/map/region_tree.rs` + `res/regions.ocbf` | 部分 | 下载页按官方区域树搜索、下载、更新 | P1 |
 | MBTiles | `OsmAnd/src/net/osmand/map/TileSourceManager.java` | `src/map/mbtiles.rs` 库层完整 + MobileEngine `load_mbtiles()` / `mbtiles_tile()` / C ABI `fnav_load_mbtiles` | 已对齐 | PC/Android 可加载官方/自建 MBTiles | P2 |
@@ -50,7 +50,7 @@
 | 文字注记与避让 | `OsmandRenderer.java`、`TextRenderer.java` | `src/map/text.rs`：MapLibre 式 CollisionIndex（像素占据位图 + GridIndex + 优先级 + 可变锚点）+ CrossTileIndex（跨瓦片/跨分块去重 + 锚点 TTL 老化复用）；单进程单视口内避让与跨瓦片/跨帧一致 | 部分 | 中文/英文路名、POI 名、重叠避让可用 | P0 |
 | 官方 SVG 图标 | `res/poi/poi_types.xml` + 图标资源 | `src/map/svg_icons.rs`：resvg+tiny_skia 光栅化 RGBA，已接入 `offscreen_map.rs` blit 到地图帧 | 已对齐 | 5106 个官方图标可解码并落到地图 | P1 |
 | XYZ / MBTiles 瓦片 | `TileSourceManager.java`、`MapTileLayer.java` | `src/map/tiles.rs`（6 内置源 + 磁盘缓存 + Downloader 后台下载 + 父瓦片兜底）+ `src/bin/ui_shared/tiles_overlay.rs`（视野瓦片范围计算 + 已缓存瓦片叠加到地图帧）；MBTiles 源注册与渲染已接线 | 已对齐 | 官方在线源与离线瓦片图层稳定 | P1 |
-| 地形 / 3D | `OsmAnd-core/src/Map/AtlasMapRenderer.cpp`、`HillshadeRasterMapLayerProvider.cpp` | `src/map/terrain.rs`、`perspective.rs`、`depth.rs` 库层可用 | 部分 | 官方地形、等高线、3D 透视在 PC/Android 可用 | P2 |
+| 地形 / 3D | `OsmAnd-core/src/Map/AtlasMapRenderer.cpp`、`HillshadeRasterMapLayerProvider.cpp` | `src/map/terrain.rs`、`perspective.rs`、`depth.rs` 库层可用 + Hillshade/等高线已接入渲染管线（tiles_overlay）；3D 透视待接 | 部分 | 官方地形、等高线、3D 透视在 PC/Android 可用 | P2 |
 | 图层体系 | `OsmAnd/src/net/osmand/plus/views/layers/`（40+ 图层） | `src/map/layers.rs`：13 个核心图层注册表（tiles/terrain/vector/labels/poi_icons/favorites/route/gpx/gps/street_name/distance_ruler/context_menu/map_marker），位掩码开关 + settings 持久化 + UI 列表生成 | 已对齐 | 路线/GPX/POI/公交/地形等图层可开关 | P2 |
 | 离屏导出 | `OsmAnd-core` framebuffer 能力 | `src/core/offscreen_map.rs` 可导出 RGBA/PNG，但内容不完整 | 部分 | 导出图与屏幕渲染一致 | P2 |
 

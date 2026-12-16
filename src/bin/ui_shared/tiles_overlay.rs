@@ -1,11 +1,12 @@
-// P2 #6：离线瓦片叠加——根据当前视野计算需要的 XYZ 瓦片范围，
-// 从 TileCache 取已缓存的瓦片（只读，不触发网络），构造 TileFragment 数组。
+// P2 #6/#7：离线瓦片 + 地形叠加——根据当前视野计算需要的 XYZ 瓦片范围，
+// 从 TileCache / Terrain 取已缓存的数据（只读，不触发网络），构造渲染片段数组。
 //
-// 数据流：view_lat/view_lon/zoom/width/height → 瓦片范围 → TileCache.get_cached() → TileFragment
+// 数据流：view_lat/view_lon/zoom/width/height → 瓦片范围 → TileCache/Terrain 缓存 → TileFragment/TerrainTileFragment
 // 网络下载由 Downloader 在后台线程执行，UI 渲染循环只取已缓存数据。
 
-use ferrisnav::core::offscreen_map::TileFragment;
+use ferrisnav::core::offscreen_map::{TerrainTileFragment, TileFragment};
 use ferrisnav::core::settings::Settings;
+use ferrisnav::map::terrain::Terrain;
 use ferrisnav::map::tiles::{lat_to_tile_y, lon_to_tile_x, TileCache};
 
 /// 计算视野内的瓦片范围（z/x_start/x_end/y_start/y_end）
@@ -86,6 +87,38 @@ pub fn collect_from_global(
     collect_tile_fragments(settings, &mut cache, lat, lon, zoom, width, height)
 }
 
+/// 全局 Terrain 缓存（UI 线程复用）
+static TERRAIN_CACHE: std::sync::OnceLock<std::sync::Mutex<Terrain>> =
+    std::sync::OnceLock::new();
+
+fn terrain_cache() -> &'static std::sync::Mutex<Terrain> {
+    TERRAIN_CACHE.get_or_init(|| std::sync::Mutex::new(Terrain::new()))
+}
+
+/// P2 #7：从 Terrain 缓存取视野内已缓存的高程瓦片，构造 TerrainTileFragment 数组。
+/// 不触发网络下载——只取已缓存的高程数据。
+///
+/// 地形瓦片 zoom = clamp(round(viewZoom) - 1, 0, 12)（对齐 Terrain.tileZoom）。
+/// 返回空数组表示地形图层未启用或无缓存数据。
+pub fn collect_terrain_fragments(
+    lat: f64, lon: f64, zoom: f64, width: u32, height: u32,
+) -> Vec<TerrainTileFragment> {
+    let z = Terrain::tile_zoom(zoom);
+    let (_, x_min, x_max, y_min, y_max) = viewport_tile_range(lat, lon, z as f64, width, height);
+    let mut terrain = terrain_cache().lock().unwrap();
+    let mut fragments = Vec::new();
+
+    for ty in y_min..=y_max {
+        for tx in x_min..=x_max {
+            if let Some(grid) = terrain.tile_cached(z, tx, ty) {
+                fragments.push(TerrainTileFragment { grid, z, x: tx, y: ty });
+            }
+        }
+    }
+
+    fragments
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -120,5 +153,20 @@ mod tests {
         let fragments = collect_from_global(&settings, 31.23, 121.47, 15.0, 240, 400);
         // 默认无瓦片源设置 → 空数组
         assert!(fragments.is_empty());
+    }
+
+    #[test]
+    fn collect_terrain_no_cache_returns_empty() {
+        // 无缓存时返回空数组（不触发网络）
+        let fragments = collect_terrain_fragments(31.23, 121.47, 15.0, 240, 400);
+        assert!(fragments.is_empty());
+    }
+
+    #[test]
+    fn terrain_tile_zoom_scales() {
+        // 地形瓦片 zoom 比视图 zoom 低 1 级
+        assert_eq!(Terrain::tile_zoom(15.0), 12); // 15-1=14, clamp(0,12)=12
+        assert_eq!(Terrain::tile_zoom(8.0), 7);  // 8-1=7
+        assert_eq!(Terrain::tile_zoom(0.0), 0);  // 0-1=-1, clamp=0
     }
 }
