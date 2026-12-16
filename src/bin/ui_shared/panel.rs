@@ -599,6 +599,8 @@ fn build_tab(st: &mut PanelState, tab: &str) -> PanelView {
                 format!("标记叠加：{}（点击切换）", onoff(s.get_bool(K_MARKERS_SHOW, true))),
                 format!("GPX 叠加：{}（点击切换）", onoff(s.get_bool(K_GPX_SHOW, true))),
                 "清除在线瓦片缓存".into(),
+                "清除内存瓦片缓存".into(),
+                "清除地形高程缓存".into(),
             ]);
             let show_input = st.settings_input_mode == "tile_custom" || st.settings_input_mode == "mbtiles_path";
             let placeholder = if st.settings_input_mode == "tile_custom" {
@@ -1694,6 +1696,16 @@ fn dispatch_settings(st: &mut PanelState, act: &str) -> (String, bool, bool) {
     if act == "清除在线瓦片缓存" {
         // P2 #31：一键清磁盘缓存（不清内存、不清 MBTiles）
         let (hint, redraw) = super::tiles_overlay::clear_disk_cache();
+        return (hint, redraw, false);
+    }
+    if act == "清除内存瓦片缓存" {
+        // P2 #32：一键清内存缓存（不清磁盘、不清 MBTiles）
+        let (hint, redraw) = super::tiles_overlay::clear_memory_cache();
+        return (hint, redraw, false);
+    }
+    if act == "清除地形高程缓存" {
+        // P2 #32：一键清地形高程磁盘缓存（不清瓦片、不清 MBTiles）
+        let (hint, redraw) = super::tiles_overlay::clear_terrain_disk_cache();
         return (hint, redraw, false);
     }
     if act.starts_with("瓦片透明度：") {

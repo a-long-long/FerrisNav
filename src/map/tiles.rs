@@ -241,6 +241,15 @@ impl TileCache {
         (self.mem.len(), self.failed.len(), self.mbtiles.len())
     }
 
+    /// P2 #32：清空内存瓦片缓存（不清磁盘、不清 MBTiles 源）。
+    /// 返回清空前的内存瓦片数。
+    pub fn clear_mem(&mut self) -> usize {
+        let n = self.mem.len();
+        self.mem.clear();
+        self.failed.clear();
+        n
+    }
+
     fn cache_path(&self, src: &str, z: u32, x: u32, y: u32) -> PathBuf {
         self.dir.join(src).join(z.to_string()).join(format!("{}_{}.png", x, y))
     }

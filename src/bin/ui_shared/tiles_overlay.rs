@@ -350,6 +350,23 @@ pub fn clear_disk_cache() -> (String, bool) {
     (format!("已清除在线瓦片缓存：删除 {} 个文件", n), true)
 }
 
+/// P2 #32：一键清除内存瓦片缓存（不清磁盘、不清 MBTiles）。
+/// 返回 (提示文案, 是否需要重绘)。返回清空前的内存瓦片数。
+pub fn clear_memory_cache() -> (String, bool) {
+    let n = {
+        let mut cache = tile_cache().lock().unwrap();
+        cache.clear_mem()
+    };
+    (format!("已清除内存瓦片缓存：{} 个瓦片", n), true)
+}
+
+/// P2 #32：一键清除地形高程磁盘缓存（不清瓦片、不清 MBTiles）。
+/// 返回 (提示文案, 是否需要重绘)。返回删除的文件数。
+pub fn clear_terrain_disk_cache() -> (String, bool) {
+    let n = ferrisnav::map::tiles::clear_terrain_cache();
+    (format!("已清除地形高程缓存：删除 {} 个文件", n), true)
+}
+
 /// 递归计算目录下所有文件总字节数。目录不存在/不可读时返回 0。
 fn dir_disk_bytes(dir: &std::path::Path) -> u64 {
     let mut total = 0u64;
@@ -856,6 +873,22 @@ mod tests {
         // 清缓存应返回 (含「已清除」的文案, true)。
         // 注意：这会真实清空在线瓦片磁盘缓存目录，但这是测试环境可接受的副作用。
         let (msg, redraw) = clear_disk_cache();
+        assert!(msg.contains("已清除"), "文案应含「已清除」: {}", msg);
+        assert!(redraw, "应要求重绘");
+    }
+
+    #[test]
+    fn clear_memory_cache_returns_redraw_hint() {
+        // 清内存缓存应返回 (含「已清除」的文案, true)
+        let (msg, redraw) = clear_memory_cache();
+        assert!(msg.contains("已清除"), "文案应含「已清除」: {}", msg);
+        assert!(redraw, "应要求重绘");
+    }
+
+    #[test]
+    fn clear_terrain_disk_cache_returns_redraw_hint() {
+        // 清地形缓存应返回 (含「已清除」的文案, true)
+        let (msg, redraw) = clear_terrain_disk_cache();
         assert!(msg.contains("已清除"), "文案应含「已清除」: {}", msg);
         assert!(redraw, "应要求重绘");
     }
