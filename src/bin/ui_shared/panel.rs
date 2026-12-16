@@ -113,6 +113,8 @@ struct PanelState {
     export_res_idx: usize,
     /// P2 #27：是否已在越界提示中（避免每帧重复提示）
     mbtiles_out_of_coverage: bool,
+    /// P2 #29：是否已在 zoom 越界提示中
+    mbtiles_zoom_out_of_range: bool,
 }
 
 impl Default for PanelState {
@@ -129,6 +131,7 @@ impl Default for PanelState {
             settings_input_mode: String::new(),
             export_res_idx: 0,
             mbtiles_out_of_coverage: false,
+            mbtiles_zoom_out_of_range: false,
         }
     }
 }
@@ -2233,7 +2236,7 @@ pub fn panel_poll() -> Option<PanelView> {
     let _ = remote.2;
 
     // P2 #27：检查当前 MBTiles 视野是否越界（仅状态切换时提示，避免每帧刷屏）
-    let (cur_lat, cur_lon, _) = super::current_view();
+    let (cur_lat, cur_lon, cur_zoom) = super::current_view();
     let coverage_msg = super::tiles_overlay::mbtiles_coverage_status(cur_lat, cur_lon);
     let now_out = matches!(coverage_msg, Some(Some(_)));
     if now_out && !st.mbtiles_out_of_coverage {
@@ -2247,6 +2250,27 @@ pub fn panel_poll() -> Option<PanelView> {
         changed = true;
     }
     st.mbtiles_out_of_coverage = now_out;
+
+    // P2 #29：检查当前 zoom 是否在 MBTiles 支持范围内（仅状态切换时提示）
+    let zoom_msg = super::tiles_overlay::mbtiles_zoom_status(cur_zoom);
+    let now_zoom_out = matches!(zoom_msg, Some(Some(_)));
+    if now_zoom_out && !st.mbtiles_zoom_out_of_range {
+        if let Some(Some(msg)) = zoom_msg {
+            // 不覆盖已有的 coverage hint，追加拼接
+            hint = Some(match hint.take() {
+                Some(h) => format!("{} · {}", h, msg),
+                None => msg,
+            });
+            changed = true;
+        }
+    } else if !now_zoom_out && st.mbtiles_zoom_out_of_range {
+        hint = Some(match hint.take() {
+            Some(h) => format!("{} · zoom 已回到离线地图支持范围", h),
+            None => "zoom 已回到离线地图支持范围".into(),
+        });
+        changed = true;
+    }
+    st.mbtiles_zoom_out_of_range = now_zoom_out;
 
     if !changed {
         return None;
