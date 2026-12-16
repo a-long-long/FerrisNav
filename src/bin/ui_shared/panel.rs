@@ -1603,12 +1603,17 @@ fn dispatch_settings(st: &mut PanelState, act: &str) -> (String, bool, bool) {
         return (format!("瓦片透明度：{:.0}%", next * 100.0), true, false);
     }
     if act.starts_with("离线模式：") {
-        // P2 #17：切换飞行模式
+        // P2 #17/#18：切换飞行模式；开启时自动关闭在线搜索和在线路由
         let mut s = Settings::load();
         let next = !s.get_bool(ferrisnav::core::settings::K_OFFLINE_MODE, false);
         s.put_bool(ferrisnav::core::settings::K_OFFLINE_MODE, next);
+        if next {
+            // P2 #18：离线模式开启 → 自动关闭在线服务
+            s.put_bool(K_ONLINESEARCH, false);
+            s.put(K_ONLINE_ENGINE, "off");
+        }
         s.save();
-        return (format!("离线模式：{}（{}）", onoff(next), if next { "禁止网络请求" } else { "允许网络请求" }), true, false);
+        return (format!("离线模式：{}（{}）", onoff(next), if next { "禁止网络请求，在线服务已关闭" } else { "允许网络请求" }), true, false);
     }
     (format!("已触发：{}", act), false, false)
 }

@@ -156,9 +156,10 @@ fn terrain_cache() -> &'static std::sync::Mutex<Terrain> {
     TERRAIN_CACHE.get_or_init(|| std::sync::Mutex::new(Terrain::new()))
 }
 
-/// P2 #7/#9：从 Terrain 缓存取视野内已缓存的高程瓦片，构造 TerrainTileFragment 数组。
+/// P2 #7/#9/#18：从 Terrain 缓存取视野内已缓存的高程瓦片，构造 TerrainTileFragment 数组。
 /// 不触发网络下载——只取已缓存的高程数据。
 /// 缺失的高程瓦片自动入队后台 Downloader 下载（P2 #9）。
+/// P2 #18：离线模式下跳过地形下载入队。
 ///
 /// 地形瓦片 zoom = clamp(round(viewZoom) - 1, 0, 12)（对齐 Terrain.tileZoom）。
 /// 返回空数组表示地形图层未启用或无缓存数据。
@@ -170,13 +171,28 @@ pub fn collect_terrain_fragments(
     let mut terrain = terrain_cache().lock().unwrap();
     let mut fragments = Vec::new();
 
-    // P2 #9：对缺失的地形瓦片入队后台下载
-    let mut dl = downloader().lock().unwrap();
-    for ty in y_min..=y_max {
-        for tx in x_min..=x_max {
-            match terrain.tile_cached(tz, tx, ty) {
-                Some(grid) => fragments.push(TerrainTileFragment { grid, z: tz, x: tx, y: ty }),
-                None => terrain.queue(&mut dl, tz, tx, ty),
+    // P2 #18：离线模式下跳过地形下载
+    let offline = ferrisnav::core::settings::Settings::load()
+        .get_bool(ferrisnav::core::settings::K_OFFLINE_MODE, false);
+
+    if !offline {
+        // P2 #9：对缺失的地形瓦片入队后台下载
+        let mut dl = downloader().lock().unwrap();
+        for ty in y_min..=y_max {
+            for tx in x_min..=x_max {
+                match terrain.tile_cached(tz, tx, ty) {
+                    Some(grid) => fragments.push(TerrainTileFragment { grid, z: tz, x: tx, y: ty }),
+                    None => terrain.queue(&mut dl, tz, tx, ty),
+                }
+            }
+        }
+    } else {
+        // 离线模式：只取缓存，不入队下载
+        for ty in y_min..=y_max {
+            for tx in x_min..=x_max {
+                if let Some(grid) = terrain.tile_cached(tz, tx, ty) {
+                    fragments.push(TerrainTileFragment { grid, z: tz, x: tx, y: ty });
+                }
             }
         }
     }
