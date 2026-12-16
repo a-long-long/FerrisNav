@@ -111,6 +111,8 @@ struct PanelState {
     settings_input_mode: String,
     /// P2 #20：导出分辨率索引（0=1280, 1=1920, 2=2560）
     export_res_idx: usize,
+    /// P2 #27：是否已在越界提示中（避免每帧重复提示）
+    mbtiles_out_of_coverage: bool,
 }
 
 impl Default for PanelState {
@@ -126,6 +128,7 @@ impl Default for PanelState {
             last_export: String::new(),
             settings_input_mode: String::new(),
             export_res_idx: 0,
+            mbtiles_out_of_coverage: false,
         }
     }
 }
@@ -2214,6 +2217,23 @@ pub fn panel_poll() -> Option<PanelView> {
         changed = true;
     }
     let _ = remote.2;
+
+    // P2 #27：检查当前 MBTiles 视野是否越界（仅状态切换时提示，避免每帧刷屏）
+    let (cur_lat, cur_lon, _) = super::current_view();
+    let coverage_msg = super::tiles_overlay::mbtiles_coverage_status(cur_lat, cur_lon);
+    let now_out = matches!(coverage_msg, Some(Some(_)));
+    if now_out && !st.mbtiles_out_of_coverage {
+        if let Some(Some(msg)) = coverage_msg {
+            hint = Some(msg);
+            changed = true;
+        }
+    } else if !now_out && st.mbtiles_out_of_coverage {
+        // 重新进入覆盖范围，提示一次
+        hint = Some("已进入离线地图覆盖范围".into());
+        changed = true;
+    }
+    st.mbtiles_out_of_coverage = now_out;
+
     if !changed {
         return None;
     }

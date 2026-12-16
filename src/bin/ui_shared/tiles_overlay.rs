@@ -261,6 +261,40 @@ pub fn unregister_mbtiles_source(src_id: &str) -> (String, bool) {
     (format!("已卸载离线地图：{}", name), redraw)
 }
 
+/// P2 #27：检查视野中心是否在当前 MBTiles 源的覆盖范围内。
+///
+/// 返回：
+/// - `None`：当前瓦片源不是 MBTiles（在线源 / 空源），无需提示
+/// - `Some(None)`：是 MBTiles 源但未声明 bounds，无法判断，不提示
+/// - `Some(Some(msg))`：是 MBTiles 源且视野中心越界，返回警告文案
+pub fn mbtiles_coverage_status(lat: f64, lon: f64) -> Option<Option<String>> {
+    let settings = Settings::load();
+    let src_id = settings.get(ferrisnav::core::settings::K_TILE, "");
+    if src_id.is_empty() {
+        return None;
+    }
+    let info = {
+        let cache = tile_cache().lock().unwrap();
+        cache.mbtiles_info(&src_id)?
+    };
+    let Some((w, s, e, n)) = info.bounds else {
+        return Some(None);
+    };
+    if !point_in_bounds(lat, lon, w, s, e, n) {
+        let name = if info.name.is_empty() { src_id.clone() } else { info.name.clone() };
+        return Some(Some(format!(
+            "⚠ 视野中心 ({:.4}, {:.4}) 不在离线地图「{}」覆盖范围 ({:.2}..{:.2}, {:.2}..{:.2}) 内",
+            lat, lon, name, w, e, s, n,
+        )));
+    }
+    Some(None)
+}
+
+/// P2 #27：纯函数——判断点 (lat, lon) 是否在 bounds (w, s, e, n) 内（含端点）。
+fn point_in_bounds(lat: f64, lon: f64, w: f64, s: f64, e: f64, n: f64) -> bool {
+    lon >= w && lon <= e && lat >= s && lat <= n
+}
+
 /// 便捷入口：从全局缓存取瓦片片段；缺失的在线瓦片自动入队后台下载。
 /// P2 #17：离线模式下跳过下载入队。
 pub fn collect_from_global(
@@ -576,6 +610,25 @@ mod tests {
         // 内置在线源不是 MBTiles，mbtiles_info 返回 None
         let line = mbtiles_info_line("esri", "Esri");
         assert!(line.is_none(), "内置源应返回 None");
+    }
+
+    #[test]
+    fn point_in_bounds_inside() {
+        // 北京 bounds: 116.0..117.5, 39.5..40.5
+        assert!(point_in_bounds(40.0, 116.5, 116.0, 39.5, 117.5, 40.5));
+    }
+
+    #[test]
+    fn point_in_bounds_boundary_inclusive() {
+        // 端点应包含
+        assert!(point_in_bounds(39.5, 116.0, 116.0, 39.5, 117.5, 40.5));
+        assert!(point_in_bounds(40.5, 117.5, 116.0, 39.5, 117.5, 40.5));
+    }
+
+    #[test]
+    fn point_in_bounds_outside() {
+        // 澳门 (22.2, 113.5) 不在北京 bounds 内
+        assert!(!point_in_bounds(22.2, 113.5, 116.0, 39.5, 117.5, 40.5));
     }
 
     #[test]
