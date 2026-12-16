@@ -73,8 +73,16 @@ impl MobileEngine {
 
     /// 规划路线（经纬度）
     pub fn plan(&mut self, from: (f64, f64), to: (f64, f64)) -> bool {
+        self.plan_with_profile(from, to, "car", &[])
+    }
+
+    /// P1 #6：按 profile（car/bicycle/pedestrian）规划路线
+    pub fn plan_with_profile(&mut self, from: (f64, f64), to: (f64, f64), vehicle: &str,
+                             avoid: &[(f64, f64)]) -> bool {
         let g = match self.graph.as_ref() { Some(g) => g, None => return false };
-        let r = match g.plan(from, to) { Some(r) => r, None => return false };
+        let r = match g.plan_with_profile(from, to, crate::route::astar::PlanProfile::Fastest, vehicle, avoid) {
+            Some(r) => r, None => return false,
+        };
         self.voice_stage = 0;
         self.voice_queue.clear();
         self.nav = NavState::default();
@@ -83,6 +91,19 @@ impl MobileEngine {
         self.destination = Some(to);
         self.off_route_ticks = 0;
         true
+    }
+
+    /// P1 #6：三方案规划（推荐/避开高速/最短距离）
+    pub fn plan_alternatives(&mut self, from: (f64, f64), to: (f64, f64)) -> Vec<(String, f64, f64)> {
+        let g = match self.graph.as_ref() { Some(g) => g, None => return vec![] };
+        g.plan_alternatives(from, to).into_iter()
+            .map(|(p, r)| (p.label().to_string(), r.total_distance, r.total_time))
+            .collect()
+    }
+
+    /// P1 #6：带避让点的路线规划
+    pub fn plan_with_avoid(&mut self, from: (f64, f64), to: (f64, f64), avoid: &[(f64, f64)]) -> bool {
+        self.plan_with_profile(from, to, "car", avoid)
     }
 
     /// 定位推进：投影到路线、更新 NavState、按分级生成播报文案

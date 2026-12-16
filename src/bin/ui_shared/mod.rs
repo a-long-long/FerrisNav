@@ -849,6 +849,8 @@ fn plan_route_action() -> ActionOutcome {
     if !eng.plan(from, (dest.lat, dest.lon)) {
         return ActionOutcome::hint_only("路线：未找到可达路径".into());
     }
+    // P1 #6：列出三方案摘要（推荐/避开高速/最短距离）
+    let alternatives = eng.plan_alternatives(from, (dest.lat, dest.lon));
     let (total_distance, total_time) = {
         let r = eng.route.as_ref().unwrap();
         (r.total_distance, r.total_time)
@@ -857,11 +859,16 @@ fn plan_route_action() -> ActionOutcome {
     eng.nav.dist_remaining = total_distance;
     eng.nav.eta_sec = total_time;
     NAV_ACTIVE.store(false, Ordering::SeqCst);
+    // P1 #6：三方案摘要
+    let alt_summary: Vec<String> = alternatives.iter()
+        .map(|(label, dist, time)| format!("{}：{:.1} km / {:.0} min", label, dist / 1000.0, time / 60.0))
+        .collect();
     ActionOutcome::redraw(format!(
-        "路线：{:.1} km / {:.0} min → {}",
+        "路线：{:.1} km / {:.0} min → {}\n{}",
         total_distance / 1000.0,
         total_time / 60.0,
-        dest.name
+        dest.name,
+        alt_summary.join("\n")
     ))
 }
 
