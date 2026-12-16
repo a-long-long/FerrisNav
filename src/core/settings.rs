@@ -149,6 +149,7 @@ pub const K_ALARM: &str = "alarm.";
 pub const K_TILE: &str = "tile.source";
 pub const K_TILE_CUSTOM: &str = "tile.custom.";
 pub const K_TILE_OPACITY: &str = "tile.opacity"; // 0.3-1.0，默认 1.0
+pub const K_OFFLINE_MODE: &str = "offline.mode"; // true=飞行模式，禁止所有网络请求
 pub const K_MBTILES: &str = "mbtiles.sources"; // 分号分隔的本地 MBTiles 路径
 pub const K_HUD_LAYOUT: &str = "ui.hudLayout"; // "phone"（四角）或 "desktop"（右侧竖排）
 pub const K_GRID_MODE: &str = "map.gridMode"; // wgs84/utm/gk3/gk6

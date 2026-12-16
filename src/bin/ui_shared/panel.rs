@@ -550,6 +550,7 @@ fn build_tab(st: &mut PanelState, tab: &str) -> PanelView {
                 format!("瓦片源：{}（点击切换）", tile_label),
                 "自定义 XYZ 源：输入 URL 模板 {z}/{x}/{y}".into(),
                 format!("瓦片透明度：{}（点击切换）", tile_opacity_label(&s)),
+                format!("离线模式：{}（点击切换）", onoff(s.get_bool(ferrisnav::core::settings::K_OFFLINE_MODE, false))),
                 format!("自动缩放：{}（点击切换）", onoff(s.get_bool(K_AUTOSCALE, true))),
                 format!("在线搜索：{}（点击切换）", onoff(s.get_bool(K_ONLINESEARCH, false))),
                 format!("在线路由：{}（点击切换）", onoff(online_route_on(&s))),
@@ -1600,6 +1601,14 @@ fn dispatch_settings(st: &mut PanelState, act: &str) -> (String, bool, bool) {
         s.put_f64(ferrisnav::core::settings::K_TILE_OPACITY, next);
         s.save();
         return (format!("瓦片透明度：{:.0}%", next * 100.0), true, false);
+    }
+    if act.starts_with("离线模式：") {
+        // P2 #17：切换飞行模式
+        let mut s = Settings::load();
+        let next = !s.get_bool(ferrisnav::core::settings::K_OFFLINE_MODE, false);
+        s.put_bool(ferrisnav::core::settings::K_OFFLINE_MODE, next);
+        s.save();
+        return (format!("离线模式：{}（{}）", onoff(next), if next { "禁止网络请求" } else { "允许网络请求" }), true, false);
     }
     (format!("已触发：{}", act), false, false)
 }

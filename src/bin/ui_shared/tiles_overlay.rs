@@ -114,6 +114,7 @@ pub fn register_mbtiles_from_settings(settings: &Settings) -> Vec<String> {
 }
 
 /// 便捷入口：从全局缓存取瓦片片段；缺失的在线瓦片自动入队后台下载。
+/// P2 #17：离线模式下跳过下载入队。
 pub fn collect_from_global(
     settings: &Settings, lat: f64, lon: f64, zoom: f64, width: u32, height: u32,
 ) -> Vec<TileFragment> {
@@ -132,7 +133,9 @@ pub fn collect_from_global(
     let fragments = collect_tile_fragments(settings, &mut cache, lat, lon, zoom, width, height);
 
     // P2 #8：对在线瓦片源，把视野内缺失的瓦片入队后台下载
-    if !src_id.is_empty() && cache.source(&src_id).map(|s| s.mbtiles.is_none()).unwrap_or(false) {
+    // P2 #17：离线模式下跳过下载
+    let offline = settings.get_bool(ferrisnav::core::settings::K_OFFLINE_MODE, false);
+    if !offline && !src_id.is_empty() && cache.source(&src_id).map(|s| s.mbtiles.is_none()).unwrap_or(false) {
         let (z, x_min, x_max, y_min, y_max) = viewport_tile_range(lat, lon, zoom, width, height);
         let mut dl = downloader().lock().unwrap();
         for ty in y_min..=y_max {
@@ -230,6 +233,10 @@ pub fn preload_area(
     settings: &Settings, lat: f64, lon: f64, zoom: f64,
     width: u32, height: u32, zoom_start: u32, zoom_end: u32,
 ) -> usize {
+    // P2 #17：离线模式下禁止预下载
+    if settings.get_bool(ferrisnav::core::settings::K_OFFLINE_MODE, false) {
+        return 0;
+    }
     let src_id = settings.get(ferrisnav::core::settings::K_TILE, "");
     if src_id.is_empty() {
         return 0;
