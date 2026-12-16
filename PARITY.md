@@ -35,7 +35,7 @@
 | 高度 / 等高线 / 山体阴影 | `.../binary/HeightDataLoader.java`、渲染层 provider | `src/map/terrain.rs` 有库实现，运行时未消费 | 部分 | 官方 `.srtm.obf` 可下载、解码、渲染 | P2 |
 | wiki / travel / depth 索引 | `IndexConstants.java` 定义的文件族 | 缺失 | 缺失 | 官方扩展包可安装与读取 | P2 |
 | 区域树 | `OsmAnd-java/src/main/java/net/osmand/map/OsmandRegions.java` | `src/map/region_tree.rs` + `res/regions.ocbf` | 部分 | 下载页按官方区域树搜索、下载、更新 | P1 |
-| MBTiles | `OsmAnd/src/net/osmand/map/TileSourceManager.java` | `src/map/mbtiles.rs` 库层完整，Slint 无入口 | 部分 | PC/Android 可加载官方/自建 MBTiles | P2 |
+| MBTiles | `OsmAnd/src/net/osmand/map/TileSourceManager.java` | `src/map/mbtiles.rs` 库层完整 + MobileEngine `load_mbtiles()` / `mbtiles_tile()` / C ABI `fnav_load_mbtiles` | 已对齐 | PC/Android 可加载官方/自建 MBTiles | P2 |
 | 官方资源集 | `render.xml`、`rendering_types.xml`、`routing.xml`、`poi_types.xml`、字体、SVG、语音包 | `resources.rs` 最小随包清单覆盖 regions/render/routing/poi/字体/5107 SVG/34 UI 图标；世界底图由 `tools/stage_world_basemap.py` 暂存（gitignored）；`res/ATTRIBUTION.md` 已随包 | 部分 | 官方资源原样可用，版本可追踪、署名合规 | P1 |
 | 资源管理器 | `OsmAnd/src/net/osmand/plus/resources/ResourceManager.java` | `resources.rs` 支持来源区分/CRC32/原子安装/卸载/扫描；`src/main.rs` 已接索引/入队/完成/失败事件、最小随包清单与署名页；10 项单测 | 部分 | 随包 + 下载统一 registry，安装/卸载/更新/校验；增量更新待做 | P0 |
 | 官方下载器 | `OsmAnd/src/net/osmand/plus/download/DownloadService.java` | `src/data/downloader.rs`：索引解析、断点续传（.part Range）、后台 worker、Done/Failed 事件接入 ResourceManager、增量更新（plan_incremental_updates + download_incremental diff/full 回退） | 已对齐 | 官方索引 XML、Range 续传、后台服务、校验和、增量更新 | P1 |

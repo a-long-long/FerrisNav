@@ -38,6 +38,8 @@ pub struct MobileEngine {
     pub osrm: Option<crate::route::osrm::OsrmPlanner>,
     /// P1 #7：是否正在等待在线规划结果
     pub osrm_pending: bool,
+    /// P2 #5：MBTiles 离线瓦片源（可选）
+    pub mbtiles: Option<crate::map::mbtiles::Mbtiles>,
 }
 
 impl Default for MobileEngine {
@@ -52,6 +54,7 @@ impl MobileEngine {
             voice_stage: 0, voice_queue: VecDeque::new(),
             destination: None, off_route_ticks: 0,
             osrm: None, osrm_pending: false,
+            mbtiles: None,
         }
     }
 
@@ -162,6 +165,23 @@ impl MobileEngine {
         Some(format!("公交方案：{}段行程，换乘{}次，步行{:.0}m+{:.0}m，总时间{:.0}分钟",
             plan.legs.len(), transfers, plan.walk_from_m, plan.walk_to_m,
             plan.total_time_sec / 60.0))
+    }
+
+    /// P2 #5：加载 MBTiles 离线瓦片源
+    pub fn load_mbtiles(&mut self, path: &str) -> Result<String, String> {
+        let mb = crate::map::mbtiles::Mbtiles::open(path)?;
+        let info = format!(
+            "MBTiles: {} format={} z={}-{} tiles={}{}",
+            mb.name, mb.format, mb.min_z, mb.max_z, mb.tile_count,
+            if mb.raster_supported() { "" } else { " (格式不支持)" }
+        );
+        self.mbtiles = Some(mb);
+        Ok(info)
+    }
+
+    /// P2 #5：按 XYZ 坐标取离线瓦片字节（未加载时返回 None）
+    pub fn mbtiles_tile(&self, z: u32, x: u32, y: u32) -> Option<Vec<u8>> {
+        self.mbtiles.as_ref()?.tile(z, x, y)
     }
 
     /// 定位推进：投影到路线、更新 NavState、按分级生成播报文案
@@ -317,6 +337,13 @@ pub extern "C" fn fnav_shutdown() -> c_int {
 pub extern "C" fn fnav_load_obf(path: *const c_char) -> c_int {
     let p = match cstr(path) { Some(p) if !p.is_empty() => p, _ => return 1 };
     match engine().lock().unwrap().load_obf(p) { Ok(_) => 0, Err(_) => 2 }
+}
+
+/// 加载 MBTiles 离线瓦片源：0=成功 1=路径为空/非法 2=打开失败
+#[no_mangle]
+pub extern "C" fn fnav_load_mbtiles(path: *const c_char) -> c_int {
+    let p = match cstr(path) { Some(p) if !p.is_empty() => p, _ => return 1 };
+    match engine().lock().unwrap().load_mbtiles(p) { Ok(_) => 0, Err(_) => 2 }
 }
 
 /// POI/地址/公交综合搜索，返回 JSON 数组字符串
