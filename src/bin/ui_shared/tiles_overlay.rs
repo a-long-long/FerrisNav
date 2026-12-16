@@ -207,6 +207,44 @@ pub fn download_status() -> (usize, usize) {
     (dl.done_count(), dl.queued_count())
 }
 
+/// P2 #15：区域预下载——把当前视野矩形在指定 zoom 范围内的所有瓦片批量入队 Downloader。
+/// 返回入队的瓦片数（已缓存/已排队的不重复入队）。
+///
+/// # 参数
+/// - `lat`, `lon`: 视野中心
+/// - `width`, `height`: 屏幕尺寸（像素）
+/// - `zoom_start`, `zoom_end`: 预下载的 zoom 范围（含两端）
+pub fn preload_area(
+    settings: &Settings, lat: f64, lon: f64, zoom: f64,
+    width: u32, height: u32, zoom_start: u32, zoom_end: u32,
+) -> usize {
+    let src_id = settings.get(ferrisnav::core::settings::K_TILE, "");
+    if src_id.is_empty() {
+        return 0;
+    }
+    let mut cache = tile_cache().lock().unwrap();
+    if cache.source(&src_id).is_none() {
+        return 0;
+    }
+    let mut dl = downloader().lock().unwrap();
+    let mut queued = 0;
+
+    for z in zoom_start..=zoom_end.min(zoom as u32 + 3) {
+        let (_, x_min, x_max, y_min, y_max) = viewport_tile_range(lat, lon, z as f64, width, height);
+        for ty in y_min..=y_max {
+            for tx in x_min..=x_max {
+                // 已缓存的跳过
+                if cache.get_cached(&src_id, z, tx, ty).is_some() {
+                    continue;
+                }
+                cache.queue(&mut dl, &src_id, z, tx, ty);
+                queued += 1;
+            }
+        }
+    }
+    queued
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
