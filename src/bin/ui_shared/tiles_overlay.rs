@@ -144,28 +144,47 @@ fn terrain_cache() -> &'static std::sync::Mutex<Terrain> {
     TERRAIN_CACHE.get_or_init(|| std::sync::Mutex::new(Terrain::new()))
 }
 
-/// P2 #7：从 Terrain 缓存取视野内已缓存的高程瓦片，构造 TerrainTileFragment 数组。
+/// P2 #7/#9：从 Terrain 缓存取视野内已缓存的高程瓦片，构造 TerrainTileFragment 数组。
 /// 不触发网络下载——只取已缓存的高程数据。
+/// 缺失的高程瓦片自动入队后台 Downloader 下载（P2 #9）。
 ///
 /// 地形瓦片 zoom = clamp(round(viewZoom) - 1, 0, 12)（对齐 Terrain.tileZoom）。
 /// 返回空数组表示地形图层未启用或无缓存数据。
 pub fn collect_terrain_fragments(
     lat: f64, lon: f64, zoom: f64, width: u32, height: u32,
 ) -> Vec<TerrainTileFragment> {
-    let z = Terrain::tile_zoom(zoom);
-    let (_, x_min, x_max, y_min, y_max) = viewport_tile_range(lat, lon, z as f64, width, height);
+    let tz = Terrain::tile_zoom(zoom);
+    let (_, x_min, x_max, y_min, y_max) = viewport_tile_range(lat, lon, tz as f64, width, height);
     let mut terrain = terrain_cache().lock().unwrap();
     let mut fragments = Vec::new();
 
+    // P2 #9：对缺失的地形瓦片入队后台下载
+    let mut dl = downloader().lock().unwrap();
     for ty in y_min..=y_max {
         for tx in x_min..=x_max {
-            if let Some(grid) = terrain.tile_cached(z, tx, ty) {
-                fragments.push(TerrainTileFragment { grid, z, x: tx, y: ty });
+            match terrain.tile_cached(tz, tx, ty) {
+                Some(grid) => fragments.push(TerrainTileFragment { grid, z: tz, x: tx, y: ty }),
+                None => terrain.queue(&mut dl, tz, tx, ty),
             }
         }
     }
 
     fragments
+}
+
+/// P2 #9：检查是否有新下载完成（返回自上次调用以来的完成数增量）。
+/// UI 据此判断是否需要触发重绘。
+pub fn poll_download_progress() -> usize {
+    let dl = downloader().lock().unwrap();
+    let total = dl.done_count();
+    static LAST: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let prev = LAST.load(std::sync::atomic::Ordering::Relaxed);
+    if total > prev {
+        LAST.store(total, std::sync::atomic::Ordering::Relaxed);
+        total - prev
+    } else {
+        0
+    }
 }
 
 #[cfg(test)]
@@ -245,5 +264,19 @@ mod tests {
         let fragments = collect_from_global(&settings, 31.23, 121.47, 15.0, 240, 400);
         // 无缓存时返回空数组，但不应 panic
         let _ = fragments;
+    }
+
+    #[test]
+    fn terrain_queue_missing_tiles_does_not_block() {
+        // 地形瓦片缺失入队不应 panic
+        let fragments = collect_terrain_fragments(31.23, 121.47, 15.0, 240, 400);
+        let _ = fragments;
+    }
+
+    #[test]
+    fn poll_download_progress_starts_at_zero() {
+        // 首次调用应为 0（无下载完成）
+        let delta = poll_download_progress();
+        assert_eq!(delta, 0);
     }
 }

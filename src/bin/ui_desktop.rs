@@ -148,6 +148,10 @@ fn main() -> Result<(), slint::PlatformError> {
             if let Some(view) = ui_shared::panel_poll() {
                 apply_panel(&ui, view);
             }
+            // P2 #9：检查瓦片/地形后台下载完成，有新数据时触发重绘
+            if ui_shared::tiles_overlay::poll_download_progress() > 0 {
+                redraw_map(&ui);
+            }
         }
     });
 

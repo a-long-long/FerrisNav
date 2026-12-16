@@ -18,7 +18,7 @@ use std::thread;
 use std::time::Duration;
 
 mod panel;
-mod tiles_overlay;
+pub mod tiles_overlay;
 pub use panel::{
     panel_action, panel_close, panel_input, panel_open, panel_poll, panel_row_activated,
     panel_row_deleted, panel_tab, panel_tab_for_control, PanelView,
