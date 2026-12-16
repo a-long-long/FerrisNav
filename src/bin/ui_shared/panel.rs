@@ -616,6 +616,18 @@ fn build_tab(st: &mut PanelState, tab: &str) -> PanelView {
                     let (done, queued) = ui_shared::tiles_overlay::download_status();
                     format!("瓦片下载：{} 完成 · {} 排队", done, queued)
                 },
+                {
+                    let size = ui_shared::tiles_overlay::disk_cache_size();
+                    format!("磁盘缓存总大小：{}", human_size(size))
+                },
+                {
+                    let names = ui_shared::tiles_overlay::source_names();
+                    if names.is_empty() {
+                        "瓦片源：（无）".into()
+                    } else {
+                        format!("瓦片源：{}", names.join("、"))
+                    }
+                },
                 format!("导出目录：{}", png_dir().display()),
                 format!("上次导出：{}", export),
                 format!("单位制：{} · 当前缩放：{:.0}", units_label(units), zoom),

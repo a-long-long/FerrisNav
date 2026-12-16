@@ -310,6 +310,32 @@ impl TileCache {
         }
         deleted
     }
+
+    /// P2 #16：递归计算磁盘缓存总大小（字节）
+    pub fn disk_cache_size(&self) -> u64 {
+        dir_size_recursive(&self.dir)
+    }
+
+    /// P2 #16：列出所有已注册的瓦片源名称
+    pub fn source_names(&self) -> Vec<String> {
+        self.sources.iter().map(|s| s.name.clone()).collect()
+    }
+}
+
+/// P2 #16：递归计算目录大小（字节）
+fn dir_size_recursive(dir: &std::path::Path) -> u64 {
+    let mut total = 0u64;
+    if let Ok(rd) = fs::read_dir(dir) {
+        for e in rd.flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                total += dir_size_recursive(&p);
+            } else if let Ok(meta) = p.metadata() {
+                total += meta.len();
+            }
+        }
+    }
+    total
 }
 
 impl Default for TileCache { fn default() -> Self { Self::new() } }

@@ -207,6 +207,18 @@ pub fn download_status() -> (usize, usize) {
     (dl.done_count(), dl.queued_count())
 }
 
+/// P2 #16：磁盘缓存总大小（字节）
+pub fn disk_cache_size() -> u64 {
+    let cache = tile_cache().lock().unwrap();
+    cache.disk_cache_size()
+}
+
+/// P2 #16：已注册的瓦片源名称列表
+pub fn source_names() -> Vec<String> {
+    let cache = tile_cache().lock().unwrap();
+    cache.source_names()
+}
+
 /// P2 #15：区域预下载——把当前视野矩形在指定 zoom 范围内的所有瓦片批量入队 Downloader。
 /// 返回入队的瓦片数（已缓存/已排队的不重复入队）。
 ///
