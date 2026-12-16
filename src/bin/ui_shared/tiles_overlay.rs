@@ -343,6 +343,13 @@ pub fn cache_stats_line() -> String {
     )
 }
 
+/// P2 #31：一键清除在线瓦片磁盘缓存（不清内存缓存、不清 MBTiles）。
+/// 返回 (提示文案, 是否需要重绘)。返回删除的文件数。
+pub fn clear_disk_cache() -> (String, bool) {
+    let n = ferrisnav::map::tiles::clear_tile_cache();
+    (format!("已清除在线瓦片缓存：删除 {} 个文件", n), true)
+}
+
 /// 递归计算目录下所有文件总字节数。目录不存在/不可读时返回 0。
 fn dir_disk_bytes(dir: &std::path::Path) -> u64 {
     let mut total = 0u64;
@@ -842,6 +849,15 @@ mod tests {
     fn dir_disk_bytes_missing_dir_returns_zero() {
         // 不存在的目录返回 0
         assert_eq!(dir_disk_bytes(std::path::Path::new("/definitely/not/exists-cache-dir")), 0);
+    }
+
+    #[test]
+    fn clear_disk_cache_returns_redraw_hint() {
+        // 清缓存应返回 (含「已清除」的文案, true)。
+        // 注意：这会真实清空在线瓦片磁盘缓存目录，但这是测试环境可接受的副作用。
+        let (msg, redraw) = clear_disk_cache();
+        assert!(msg.contains("已清除"), "文案应含「已清除」: {}", msg);
+        assert!(redraw, "应要求重绘");
     }
 
     #[test]

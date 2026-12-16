@@ -598,6 +598,7 @@ fn build_tab(st: &mut PanelState, tab: &str) -> PanelView {
                 format!("收藏叠加：{}（点击切换）", onoff(s.get_bool(K_FAV_SHOW, true))),
                 format!("标记叠加：{}（点击切换）", onoff(s.get_bool(K_MARKERS_SHOW, true))),
                 format!("GPX 叠加：{}（点击切换）", onoff(s.get_bool(K_GPX_SHOW, true))),
+                "清除在线瓦片缓存".into(),
             ]);
             let show_input = st.settings_input_mode == "tile_custom" || st.settings_input_mode == "mbtiles_path";
             let placeholder = if st.settings_input_mode == "tile_custom" {
@@ -1689,6 +1690,11 @@ fn dispatch_settings(st: &mut PanelState, act: &str) -> (String, bool, bool) {
             }
         }
         return (format!("离线地图未找到：{}", label), false, false);
+    }
+    if act == "清除在线瓦片缓存" {
+        // P2 #31：一键清磁盘缓存（不清内存、不清 MBTiles）
+        let (hint, redraw) = super::tiles_overlay::clear_disk_cache();
+        return (hint, redraw, false);
     }
     if act.starts_with("瓦片透明度：") {
         // P2 #13：循环切换透明度 100% → 75% → 50% → 30% → 100%
