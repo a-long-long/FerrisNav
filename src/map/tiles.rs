@@ -363,6 +363,9 @@ impl Downloader {
     /// 已完成下载数（UI 据此触发 repaint）
     pub fn done_count(&self) -> usize { self.done.load(Ordering::Relaxed) }
 
+    /// P2 #14：已排队（等待下载）的任务数
+    pub fn queued_count(&self) -> usize { self.queued.len() }
+
     /// 清空去重表，允许重试失败瓦片
     pub fn reset(&mut self) { self.queued.clear(); }
 }

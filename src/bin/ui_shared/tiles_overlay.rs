@@ -201,6 +201,12 @@ pub fn poll_download_progress() -> usize {
     }
 }
 
+/// P2 #14：瓦片下载状态（完成数 + 排队数）
+pub fn download_status() -> (usize, usize) {
+    let dl = downloader().lock().unwrap();
+    (dl.done_count(), dl.queued_count())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -612,6 +612,10 @@ fn build_tab(st: &mut PanelState, tab: &str) -> PanelView {
             let lines = vec![
                 format!("瓦片缓存：{} 个文件", tile_count),
                 format!("地形缓存：{} 个文件", terrain_count),
+                {
+                    let (done, queued) = ui_shared::tiles_overlay::download_status();
+                    format!("瓦片下载：{} 完成 · {} 排队", done, queued)
+                },
                 format!("导出目录：{}", png_dir().display()),
                 format!("上次导出：{}", export),
                 format!("单位制：{} · 当前缩放：{:.0}", units_label(units), zoom),
