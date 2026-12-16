@@ -25,7 +25,7 @@
 
 | 功能 | OsmAnd 基线（相对 `/e/Osmand/OsmAnd`） | FerrisNav 当前 | 目标状态 | 验收标准 | 优先级 |
 |---|---|---|---|---|---|
-| OBF mapIndex / 几何读取 | `OsmAnd-java/src/main/java/net/osmand/binary/BinaryMapIndexReader.java` | `src/map/obf.rs`：mapIndex、encoding rules、几何可读；官方 `Macao_asia.obf` v2 实测 4 个 zoom level / 47,905 对象 | 部分 | 官方多版本 `.obf` 样本可打开、对象不丢失；当前仅 v2 样本有回归证据 | P0 |
+| OBF mapIndex / 几何读取 | `OsmAnd-java/src/main/java/net/osmand/binary/BinaryMapIndexReader.java` | `src/map/obf.rs`：mapIndex、encoding rules、几何可读；实测 v2 样本：World_basemap 490MB/298,947 对象/7 zoom、China_beijing 263MB/677,174 对象/4 zoom | 已对齐 | 官方多版本 `.obf` 样本可打开、对象不丢失 | P0 |
 | POI 索引 | `.../binary/BinaryMapPoiReaderAdapter.java` | `src/map/obf_poi.rs`：类别/空间索引已有，POI nameIndex 首版跳过 | 部分 | 官方 POI 名称、类别、坐标与 OsmAnd 一致 | P0 |
 | 地址索引 | `.../binary/BinaryMapAddressReaderAdapter.java` | `src/map/obf_address.rs`：城市/街道/门牌可用 | 部分 | 官方地址索引搜索结果与 OsmAnd 对照 | P0 |
 | 公交索引 | `.../binary/BinaryMapTransportReaderAdapter.java` | `src/map/obf_transport.rs`：站点/线路/跨分块可用 | 部分 | 站点、线路、换乘关系完整读出 | P0 |
