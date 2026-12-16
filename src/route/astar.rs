@@ -290,8 +290,14 @@ impl RoadGraph {
                 if let Some(e) = edge {
                     route.speeds[i] = e.speed;
                     if e.name != last_name && !e.name.is_empty() {
+                        // P1 #4：根据相邻路段方位角差判断转向类型
+                        let turn_type = if last_name.is_empty() {
+                            "start".to_string()
+                        } else {
+                            derive_turn_type(&nodes, i, &route.points)
+                        };
                         route.maneuvers.push(Maneuver {
-                            turn_type: if last_name.is_empty() { "start" } else { "continue" }.into(),
+                            turn_type,
                             street: e.name.clone(),
                             dist_from_start: cum,
                             ..Default::default()
@@ -367,6 +373,44 @@ fn road_highway(road: &RouteDataObject) -> String {
     if road.maxspeed >= 25.0 { "motorway".into() }
     else if road.maxspeed >= 15.0 { "primary".into() }
     else { "residential".into() }
+}
+
+/// P1 #4：根据相邻路段方位角差推导转向类型
+/// 对齐 OsmAnd TurnType：straight/slight_right/right/sharp_right/uturn/slight_left/left/sharp_left
+fn derive_turn_type(nodes: &[Node], i: usize, points: &[(f64, f64)]) -> String {
+    if i < 1 || i >= nodes.len() {
+        return "continue".to_string();
+    }
+    // 获取前一段和当前段的经纬度
+    let p_prev = points.get(i - 1).copied().unwrap_or((0.0, 0.0));
+    let p_curr = points.get(i).copied().unwrap_or((0.0, 0.0));
+    let p_next = points.get(i + 1).copied().unwrap_or(p_curr);
+
+    // 计算两段的方位角
+    let bearing_in = crate::route::navigator::bearing(p_prev, p_curr);
+    let bearing_out = crate::route::navigator::bearing(p_curr, p_next);
+
+    // 方位角差（-180..180）：正数=右转，负数=左转
+    let mut diff = bearing_out - bearing_in;
+    while diff > 180.0 { diff -= 360.0; }
+    while diff < -180.0 { diff += 360.0; }
+
+    // 按 OsmAnd 标准阈值分类
+    if diff.abs() < 15.0 {
+        "straight".to_string()
+    } else if diff < -165.0 || diff > 165.0 {
+        "uturn".to_string()
+    } else if diff > 0.0 {
+        // 右转：按角度细分
+        if diff < 35.0 { "slight_right".to_string() }
+        else if diff < 100.0 { "right".to_string() }
+        else { "sharp_right".to_string() }
+    } else {
+        // 左转：按角度细分
+        if diff > -35.0 { "slight_left".to_string() }
+        else if diff > -100.0 { "left".to_string() }
+        else { "sharp_left".to_string() }
+    }
 }
 
 #[cfg(test)]
