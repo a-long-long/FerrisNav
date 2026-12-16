@@ -523,6 +523,14 @@ fn build_tab(st: &mut PanelState, tab: &str) -> PanelView {
             } else {
                 tile_source_label(&tile_src)
             };
+            // P2 #23：列出已注册的 MBTiles 离线源
+            let mb_raw = s.get(ferrisnav::core::settings::K_MBTILES, "");
+            let mb_list: Vec<&str> = mb_raw.split(';').map(|x| x.trim()).filter(|x| !x.is_empty()).collect();
+            let mb_line = if mb_list.is_empty() {
+                "离线 MBTiles：（未加载）".into()
+            } else {
+                format!("离线 MBTiles：{} 个 · {}", mb_list.len(), mb_list.join("；"))
+            };
             let lines = vec![
                 format!("视图：{} · {}", coord, info),
                 format!("样式：{} · 出行：{}", style, vehicle),
@@ -543,6 +551,7 @@ fn build_tab(st: &mut PanelState, tab: &str) -> PanelView {
                     onoff(s.get_bool(K_ONLINESEARCH, false)),
                     onoff(online_route_on(&s))
                 ),
+                mb_line,
             ];
             let actions = vec![
                 format!("出行方式：{}（点击切换）", vehicle),
@@ -552,6 +561,7 @@ fn build_tab(st: &mut PanelState, tab: &str) -> PanelView {
                 format!("地图样式：{}（点击切换）", style),
                 format!("瓦片源：{}（点击切换）", tile_label),
                 "自定义 XYZ 源：输入 URL 模板 {z}/{x}/{y}".into(),
+                "加载本地 MBTiles 文件（输入绝对路径）".into(),
                 format!("瓦片透明度：{}（点击切换）", tile_opacity_label(&s)),
                 format!("离线模式：{}（点击切换）", onoff(s.get_bool(ferrisnav::core::settings::K_OFFLINE_MODE, false))),
                 format!("3D 地形：{}（点击切换）", onoff(s.get_bool(ferrisnav::core::settings::K_TERRAIN_3D, false))),
@@ -565,8 +575,14 @@ fn build_tab(st: &mut PanelState, tab: &str) -> PanelView {
                 format!("标记叠加：{}（点击切换）", onoff(s.get_bool(K_MARKERS_SHOW, true))),
                 format!("GPX 叠加：{}（点击切换）", onoff(s.get_bool(K_GPX_SHOW, true))),
             ];
-            let show_input = st.settings_input_mode == "tile_custom";
-            let placeholder = if show_input { "https://example.com/{z}/{x}/{y}.png" } else { "" };
+            let show_input = st.settings_input_mode == "tile_custom" || st.settings_input_mode == "mbtiles_path";
+            let placeholder = if st.settings_input_mode == "tile_custom" {
+                "https://example.com/{z}/{x}/{y}.png"
+            } else if st.settings_input_mode == "mbtiles_path" {
+                "/path/to/offline-map.mbtiles"
+            } else {
+                ""
+            };
             PanelView::open_view(title, lines, actions, false, show_input, placeholder, &st.input)
         }
         "downloads" => build_downloads(st, title),
@@ -619,15 +635,15 @@ fn build_tab(st: &mut PanelState, tab: &str) -> PanelView {
                 format!("瓦片缓存：{} 个文件", tile_count),
                 format!("地形缓存：{} 个文件", terrain_count),
                 {
-                    let (done, queued) = ui_shared::tiles_overlay::download_status();
+                    let (done, queued) = super::tiles_overlay::download_status();
                     format!("瓦片下载：{} 完成 · {} 排队", done, queued)
                 },
                 {
-                    let size = ui_shared::tiles_overlay::disk_cache_size();
+                    let size = super::tiles_overlay::disk_cache_size();
                     format!("磁盘缓存总大小：{}", human_size(size))
                 },
                 {
-                    let names = ui_shared::tiles_overlay::source_names();
+                    let names = super::tiles_overlay::source_names();
                     if names.is_empty() {
                         "瓦片源：（无）".into()
                     } else {
@@ -936,6 +952,17 @@ pub fn panel_input(text: &str) -> PanelView {
                 v.open = true;
                 v.hint = Some(hint);
                 v.redraw = !input.is_empty();
+                return v;
+            }
+            // P2 #23：MBTiles 文件路径输入提交
+            if st.settings_input_mode == "mbtiles_path" {
+                st.settings_input_mode.clear();
+                st.input = input.clone();
+                let (hint, redraw) = super::tiles_overlay::register_mbtiles_file(&input);
+                let mut v = build_tab(&mut st, "settings");
+                v.open = true;
+                v.hint = Some(hint);
+                v.redraw = redraw;
                 return v;
             }
             let mut v = build_tab(&mut st, "settings");
@@ -1599,6 +1626,12 @@ fn dispatch_settings(st: &mut PanelState, act: &str) -> (String, bool, bool) {
         st.input = String::new();
         return ("请输入瓦片 URL 模板（含 {z}/{x}/{y}）".into(), false, false);
     }
+    if act.starts_with("加载本地 MBTiles 文件") {
+        // P2 #23：进入输入模式，等用户输入 .mbtiles 绝对路径
+        st.settings_input_mode = "mbtiles_path".into();
+        st.input = String::new();
+        return ("请输入离线 MBTiles 文件的绝对路径".into(), false, false);
+    }
     if act.starts_with("瓦片透明度：") {
         // P2 #13：循环切换透明度 100% → 75% → 50% → 30% → 100%
         let levels = [1.0, 0.75, 0.5, 0.3];
@@ -1744,7 +1777,7 @@ fn dispatch_tools(st: &mut PanelState, act: &str) -> (String, bool, bool) {
     if act.starts_with("反查当前中心地址") {
         // P2 #21：反向地理编码——查询当前视野中心的地址
         let (lat, lon, _) = super::current_view();
-        geocoder_slot().reverse(lat, lon);
+        geocoder_slot().lock().unwrap().reverse(lat, lon);
         return (format!("正在反查 {:.4}, {:.4} 的地址…", lat, lon), false, false);
     }
     if act.starts_with("沿路线搜索加油站") {
@@ -1775,7 +1808,7 @@ fn dispatch_tools(st: &mut PanelState, act: &str) -> (String, bool, bool) {
         // P2 #15：批量入队当前视野在 zoom 10-15 的所有瓦片
         let s = Settings::load();
         let (lat, lon, zoom) = super::current_view();
-        let queued = ui_shared::tiles_overlay::preload_area(&s, lat, lon, zoom, 480, 640, 10, 15);
+        let queued = super::tiles_overlay::preload_area(&s, lat, lon, zoom, 480, 640, 10, 15);
         return (format!("已入队 {} 个瓦片预下载", queued), true, false);
     }
     if act.starts_with("清空搜索历史") {
@@ -1964,11 +1997,11 @@ fn spawn_remote_index() {
 }
 
 /// P2 #21：Geocoder 全局实例（后台线程 Photon 查询）
-fn geocoder_slot() -> &'static ferrisnav::map::geocoder::Geocoder {
+/// 包在 Mutex 里：mpsc::Receiver 不是 Sync，但 Mutex<Geocoder> 是 Sync，可放 static。
+fn geocoder_slot() -> &'static Mutex<ferrisnav::map::geocoder::Geocoder> {
     use ferrisnav::map::geocoder::Geocoder;
-    use std::sync::OnceLock;
-    static G: OnceLock<Geocoder> = OnceLock::new();
-    G.get_or_init(Geocoder::new)
+    static G: OnceLock<Mutex<Geocoder>> = OnceLock::new();
+    G.get_or_init(|| Mutex::new(Geocoder::new()))
 }
 
 /// P2 #22：沿路线 POI 搜索——从 OBF 提取 POI，筛选加油站/餐饮，按沿路里程排序
@@ -1976,15 +2009,14 @@ fn search_along_route() -> Result<String, String> {
     use ferrisnav::map::along::search_along;
     use ferrisnav::map::obf::ObfFile;
     use ferrisnav::map::obf_poi::Poi;
-    use ferrisnav::model::route::Route;
 
     let route = super::engine().lock().unwrap().route.clone()
         .ok_or_else(|| "无当前路线，请先规划路线".to_string())?;
 
     // 从候选 OBF 提取 POI（简化：用 MapObject 点构造 Poi）
     let settings = Settings::load();
-    let zoom = settings.get_f64(K_ZOOM, 15.0);
-    let (lat, lon, _) = super::current_view();
+    let zoom = settings.get_f64(ferrisnav::core::settings::K_ZOOM, 15.0);
+    let (_lat, _lon, _) = super::current_view();
     let mut pois: Vec<Poi> = Vec::new();
     for (path, _, _) in super::candidate_obfs() {
         if let Ok(file) = ObfFile::open(&path) {
@@ -2069,7 +2101,7 @@ pub fn panel_poll() -> Option<PanelView> {
     let mut dl_msg: Option<String> = None;
 
     // P2 #21：轮询反向地理编码结果
-    if let Some(res) = geocoder_slot().poll() {
+    if let Some(res) = geocoder_slot().lock().unwrap().poll() {
         if res.reverse {
             match &res.error {
                 Some(e) => hint = Some(format!("反查失败：{}", e)),

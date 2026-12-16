@@ -113,6 +113,54 @@ pub fn register_mbtiles_from_settings(settings: &Settings) -> Vec<String> {
     registered
 }
 
+/// P2 #23：从 UI 加载本地 MBTiles 文件——打开校验、注册到全局 TileCache、
+/// 追加路径到 `K_MBTILES` 分号列表、自动把 `K_TILE` 切换为新注册的源 id。
+///
+/// 返回 (提示文案, 是否需要重绘)。重复路径会跳过注册并直接切到已有源。
+pub fn register_mbtiles_file(path: &str) -> (String, bool) {
+    let path = path.trim();
+    if path.is_empty() {
+        return ("MBTiles 路径为空".into(), false);
+    }
+
+    // 1. 先查全局缓存里是否已注册过同一路径
+    let existing_id = {
+        let cache = tile_cache().lock().unwrap();
+        cache.sources.iter()
+            .find(|s| s.mbtiles.as_deref() == Some(path))
+            .map(|s| s.id.clone())
+    };
+    let src_id = if let Some(id) = existing_id {
+        id
+    } else {
+        // 2. 注册新源（Mbtiles::open + raster_supported 校验在内部完成）
+        let src = match tile_cache().lock().unwrap().register_mbtiles(path) {
+            Ok(s) => s,
+            Err(e) => return (format!("MBTiles 加载失败：{}", e), false),
+        };
+        // 3. 追加到 K_MBTILES 分号列表（去重）
+        let mut settings = Settings::load();
+        let raw = settings.get(ferrisnav::core::settings::K_MBTILES, "");
+        let mut list: Vec<&str> = raw.split(';').map(|s| s.trim()).filter(|s| !s.is_empty()).collect();
+        if !list.contains(&path) {
+            list.push(path);
+        }
+        settings.put(ferrisnav::core::settings::K_MBTILES, &list.join(";"));
+        settings.save();
+        src.id.clone()
+    };
+
+    // 4. 切换当前瓦片源到该 MBTiles
+    let mut settings = Settings::load();
+    settings.put(ferrisnav::core::settings::K_TILE, &src_id);
+    settings.save();
+
+    let cache = tile_cache().lock().unwrap();
+    let label = cache.source(&src_id).map(|s| s.name.clone())
+        .unwrap_or_else(|| format!("MBTiles · {}", src_id));
+    (format!("已加载离线瓦片源：{}（{}）", label, path), true)
+}
+
 /// 便捷入口：从全局缓存取瓦片片段；缺失的在线瓦片自动入队后台下载。
 /// P2 #17：离线模式下跳过下载入队。
 pub fn collect_from_global(
@@ -347,6 +395,21 @@ mod tests {
         let result = register_mbtiles_from_settings(&settings);
         assert_eq!(result.len(), 1);
         assert!(result[0].contains("失败"), "应报告失败: {}", result[0]);
+    }
+
+    #[test]
+    fn register_mbtiles_file_rejects_empty_path() {
+        let (msg, redraw) = register_mbtiles_file("");
+        assert!(msg.contains("为空"));
+        assert!(!redraw);
+    }
+
+    #[test]
+    fn register_mbtiles_file_reports_open_error() {
+        // 不存在的路径应返回错误提示，不切源
+        let (msg, redraw) = register_mbtiles_file("/definitely/not/exists-offline.mbtiles");
+        assert!(msg.contains("失败"), "应报告打开失败: {}", msg);
+        assert!(!redraw);
     }
 
     #[test]
