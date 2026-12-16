@@ -30,6 +30,10 @@ pub struct MobileEngine {
     pub nav: NavState,
     pub voice_stage: usize,
     pub voice_queue: VecDeque<String>,
+    /// P1 #3：保存目的地，偏航后自动重规划
+    pub destination: Option<(f64, f64)>,
+    /// P1 #3：连续偏航计数（对齐 needRecalc：连续 8 tick）
+    pub off_route_ticks: u32,
 }
 
 impl Default for MobileEngine {
@@ -42,6 +46,7 @@ impl MobileEngine {
             obf_path: String::new(), poi: None, address: None, transit: None,
             graph: None, route: None, nav: NavState::default(),
             voice_stage: 0, voice_queue: VecDeque::new(),
+            destination: None, off_route_ticks: 0,
         }
     }
 
@@ -74,6 +79,9 @@ impl MobileEngine {
         self.voice_queue.clear();
         self.nav = NavState::default();
         self.route = Some(r);
+        // P1 #3：保存目的地，偏航后自动重规划
+        self.destination = Some(to);
+        self.off_route_ticks = 0;
         true
     }
 
@@ -82,6 +90,32 @@ impl MobileEngine {
         let route = match self.route.as_mut() { Some(r) => r, None => return false };
         crate::route::navigator::apply_nearest(route, lat, lon);
         self.nav = crate::route::navigator::update(route, lat, lon, speed_mps);
+
+        // P1 #3：偏航检测 → 连续 8 tick 偏航后自动重规划（对齐 OsmAnd needRecalc）
+        if self.nav.off_route {
+            self.off_route_ticks += 1;
+            if self.off_route_ticks == 8 {
+                // 连续偏航 8 tick → 自动重规划
+                if let Some(dest) = self.destination {
+                    let g = self.graph.as_ref();
+                    if let Some(g) = g {
+                        if let Some(new_route) = g.plan((lat, lon), dest) {
+                            self.route = Some(new_route);
+                            self.nav = NavState::default();
+                            self.voice_stage = 0;
+                            self.off_route_ticks = 0;
+                            if self.voice_queue.len() < 8 {
+                                self.voice_queue.push_back("已重新规划路线".into());
+                            }
+                            return true;
+                        }
+                    }
+                }
+            }
+        } else {
+            self.off_route_ticks = 0;
+        }
+
         const STAGES: [f64; 4] = [800.0, 350.0, 120.0, 70.0];
         if let Some(m) = route.maneuvers.first() {
             let d = self.nav.dist_to_next;
@@ -326,5 +360,51 @@ mod tests {
         // 无路线时 tick 返回 false，voice_queue 为空
         assert!(!e.tick(22.1987, 113.5439, 5.0));
         assert_eq!(e.voice_queue.len(), 0);
+    }
+
+    /// P1 #3：偏航自动重规划 —— 连续偏航 8 tick 后重新规划
+    #[test]
+    fn off_route_auto_replan() {
+        use crate::map::obf_routing::RouteDataObject;
+        use crate::model::proj::{lat_to_y31, lon_to_x31};
+        use crate::route::astar::RoadGraph;
+
+        // 建一条从 (39.0,117.0) 到 (39.01,117.0) 的直线路网
+        // points_x = 经度 x31, points_y = 纬度 y31
+        let roads = vec![RouteDataObject {
+            id: 1,
+            points_x: vec![
+                lon_to_x31(117.0) as i32,
+                lon_to_x31(117.0) as i32,
+            ],
+            points_y: vec![
+                lat_to_y31(39.0) as i32,
+                lat_to_y31(39.01) as i32,
+            ],
+            types: vec![],
+            names: vec![(0, "测试路".into())],
+            oneway: 0,
+            maxspeed: 13.9,
+        }];
+        let graph = RoadGraph::build(&roads);
+        let mut e = MobileEngine::new();
+        e.graph = Some(graph);
+
+        // 规划路线：从 (39.0, 117.0) 到 (39.01, 117.0)
+        assert!(e.plan((39.0, 117.0), (39.01, 117.0)));
+        assert!(e.destination.is_some());
+
+        // 在路线上正常行驶 → off_route_ticks 应为 0
+        e.tick(39.005, 117.0, 10.0);
+        assert_eq!(e.off_route_ticks, 0, "正常行驶不应累计偏航");
+
+        // 连续偏航（偏离路线 >45m）→ 累计到 8 tick 时自动重规划
+        for _ in 0..8 {
+            e.tick(39.005, 117.01, 10.0); // 偏东 0.01° ≈ 850m
+        }
+        // 重规划后 off_route_ticks 应重置，且 voice_queue 有"已重新规划路线"
+        assert_eq!(e.off_route_ticks, 0, "重规划后应重置偏航计数");
+        assert!(e.voice_queue.iter().any(|s| s.contains("重新规划")),
+            "voice_queue 应有重规划播报: {:?}", e.voice_queue);
     }
 }
