@@ -13,4 +13,5 @@ pub mod offscreen_map;
 pub mod plugins;
 pub mod render_regression;
 pub mod settings;
+pub mod settings_registry;
 pub mod units;
