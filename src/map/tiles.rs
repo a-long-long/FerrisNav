@@ -190,6 +190,25 @@ impl TileCache {
         true
     }
 
+    /// P2 #25：按源 id 卸载已注册的 MBTiles 源。
+    /// 从 sources Vec + mbtiles HashMap + mem 缓存里同时清除该源；
+    /// 返回被卸载源的 `(id, name, path)` 以便调用方同步 K_MBTILES。
+    /// 非 MBTiles 源 / 未知 id 会返回 None。
+    pub fn unregister_mbtiles(&mut self, src_id: &str) -> Option<(String, String, String)> {
+        let idx = self.sources.iter().position(|s| s.id == src_id)?;
+        let src = self.sources.remove(idx);
+        if src.mbtiles.is_none() {
+            // 不是 MBTiles 源，回滚：把源插回原处（保持顺序）
+            self.sources.insert(idx, src);
+            return None;
+        }
+        self.mbtiles.remove(src_id);
+        // 同时清掉该源在 mem / failed 里的缓存键
+        self.mem.retain(|(k, _, _, _), _| k != src_id);
+        self.failed.retain(|(k, _, _, _)| k != src_id);
+        Some((src.id, src.name, src.mbtiles.unwrap_or_default()))
+    }
+
     fn cache_path(&self, src: &str, z: u32, x: u32, y: u32) -> PathBuf {
         self.dir.join(src).join(z.to_string()).join(format!("{}_{}.png", x, y))
     }

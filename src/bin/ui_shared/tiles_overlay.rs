@@ -194,6 +194,41 @@ pub fn switch_mbtiles_source(src_id: &str) -> (String, bool) {
     (format!("已切换离线地图：{}", label), true)
 }
 
+/// P2 #25：按源 id 卸载已注册的 MBTiles。
+/// 流程：TileCache.unregister_mbtiles() → 从 K_MBTILES 分号列表移除对应路径 →
+/// 若当前 K_TILE 正是被卸载的源，则切回空（关闭瓦片，仅显示 OBF 矢量）。
+/// 返回 (提示文案, 是否需要重绘)。未知 id / 非 MBTiles 源会拒绝。
+pub fn unregister_mbtiles_source(src_id: &str) -> (String, bool) {
+    if src_id.is_empty() {
+        return ("未选择离线地图".into(), false);
+    }
+    let removed = {
+        let mut cache = tile_cache().lock().unwrap();
+        cache.unregister_mbtiles(src_id)
+    };
+    let Some((_, name, path)) = removed else {
+        return (format!("离线地图未找到：{}", src_id), false);
+    };
+
+    // 从 K_MBTILES 分号列表移除对应路径
+    let mut settings = Settings::load();
+    let raw = settings.get(ferrisnav::core::settings::K_MBTILES, "");
+    let list: Vec<&str> = raw.split(';')
+        .map(|s| s.trim())
+        .filter(|s| !s.is_empty() && *s != path)
+        .collect();
+    settings.put(ferrisnav::core::settings::K_MBTILES, &list.join(";"));
+
+    // 若当前瓦片源正是被卸载的源，切回空（关闭瓦片）
+    let mut redraw = false;
+    if settings.get(ferrisnav::core::settings::K_TILE, "") == src_id {
+        settings.put(ferrisnav::core::settings::K_TILE, "");
+        redraw = true;
+    }
+    settings.save();
+    (format!("已卸载离线地图：{}", name), redraw)
+}
+
 /// 便捷入口：从全局缓存取瓦片片段；缺失的在线瓦片自动入队后台下载。
 /// P2 #17：离线模式下跳过下载入队。
 pub fn collect_from_global(
@@ -473,6 +508,28 @@ mod tests {
         let list = list_mbtiles_sources();
         // 没在 settings 里配置 → 至少不应 panic
         let _ = list.len();
+    }
+
+    #[test]
+    fn unregister_mbtiles_source_rejects_empty_id() {
+        let (msg, redraw) = unregister_mbtiles_source("");
+        assert!(msg.contains("未选择"));
+        assert!(!redraw);
+    }
+
+    #[test]
+    fn unregister_mbtiles_source_rejects_unknown_id() {
+        let (msg, redraw) = unregister_mbtiles_source("mb_no_such_offline_map");
+        assert!(msg.contains("未找到"), "应拒绝未知源: {}", msg);
+        assert!(!redraw);
+    }
+
+    #[test]
+    fn unregister_mbtiles_source_rejects_builtin_source() {
+        // 内置在线源不是 MBTiles，应拒绝卸载
+        let (msg, redraw) = unregister_mbtiles_source("esri");
+        assert!(msg.contains("未找到"), "应拒绝非 MBTiles 源: {}", msg);
+        assert!(!redraw);
     }
 
     #[test]

@@ -567,6 +567,8 @@ fn build_tab(st: &mut PanelState, tab: &str) -> PanelView {
             for (id, name, _path) in super::tiles_overlay::list_mbtiles_sources() {
                 let mark = if tile_src == id { "✓ " } else { "" };
                 actions.push(format!("切换离线地图：{}{}", mark, name));
+                // P2 #25：每个离线地图同时提供「移除」按钮
+                actions.push(format!("移除离线地图：{}", name));
             }
             actions.extend(vec![
                 format!("瓦片透明度：{}（点击切换）", tile_opacity_label(&s)),
@@ -1645,6 +1647,17 @@ fn dispatch_settings(st: &mut PanelState, act: &str) -> (String, bool, bool) {
         for (id, name, _) in super::tiles_overlay::list_mbtiles_sources() {
             if name == label {
                 let (hint, redraw) = super::tiles_overlay::switch_mbtiles_source(&id);
+                return (hint, redraw, false);
+            }
+        }
+        return (format!("离线地图未找到：{}", label), false, false);
+    }
+    if act.starts_with("移除离线地图：") {
+        // P2 #25：按按钮文案（去掉 "移除离线地图：" 前缀）反查源 id 并卸载
+        let label = act.trim_start_matches("移除离线地图：").to_string();
+        for (id, name, _) in super::tiles_overlay::list_mbtiles_sources() {
+            if name == label {
+                let (hint, redraw) = super::tiles_overlay::unregister_mbtiles_source(&id);
                 return (hint, redraw, false);
             }
         }
