@@ -327,6 +327,18 @@ fn tile_opacity_label(s: &Settings) -> String {
     else { format!("{:.0}%", v * 100.0) }
 }
 
+/// P2 #37：叠加瓦片源标签——空=无叠加；否则显示源 id
+fn overlay_label(s: &Settings) -> String {
+    let v = s.get(ferrisnav::core::settings::K_TILE_OVERLAY, "");
+    if v.is_empty() { "（无叠加）".into() } else { v }
+}
+
+/// P2 #37：缓存上限标签
+fn cache_limit_label(s: &Settings) -> String {
+    let v = s.get_f64(ferrisnav::core::settings::K_TILE_CACHE_LIMIT, 5000.0);
+    format!("{}", v as usize)
+}
+
 fn online_route_on(s: &Settings) -> bool {
     let v = s.get(K_ONLINE_ENGINE, "");
     !(v.is_empty() || v == "off")
@@ -607,6 +619,10 @@ fn build_tab(st: &mut PanelState, tab: &str) -> PanelView {
                 "清除在线瓦片缓存".into(),
                 "清除内存瓦片缓存".into(),
                 "清除地形高程缓存".into(),
+                format!("叠加瓦片源：{}（点击循环）", overlay_label(&s)),
+                format!("叠加透明度：{:.0}%（点击切换）", s.get_f64(ferrisnav::core::settings::K_TILE_OVERLAY_OPACITY, 0.5) * 100.0),
+                format!("缓存上限：{} 文件（点击循环）", cache_limit_label(&s)),
+                "导出视野为 MBTiles".into(),
             ]);
             let show_input = st.settings_input_mode == "tile_custom" || st.settings_input_mode == "mbtiles_path";
             let placeholder = if st.settings_input_mode == "tile_custom" {
@@ -1722,6 +1738,56 @@ fn dispatch_settings(st: &mut PanelState, act: &str) -> (String, bool, bool) {
         // P2 #32：一键清地形高程磁盘缓存（不清瓦片、不清 MBTiles）
         let (hint, redraw) = super::tiles_overlay::clear_terrain_disk_cache();
         return (hint, redraw, false);
+    }
+    if act.starts_with("叠加瓦片源：") {
+        // P2 #37：循环切换叠加瓦片源（无叠加 → esri → osm → topo → 无叠加）
+        let mut s = Settings::load();
+        let cur = s.get(ferrisnav::core::settings::K_TILE_OVERLAY, "");
+        let next = match cur.as_str() {
+            "" => "esri",
+            "esri" => "osm",
+            "osm" => "topo",
+            "topo" => "carto_light",
+            "carto_light" => "",
+            _ => "",
+        };
+        s.put(ferrisnav::core::settings::K_TILE_OVERLAY, next);
+        s.save();
+        let label = if next.is_empty() { "（无叠加）".into() } else { next.to_string() };
+        return (format!("叠加瓦片源：{}", label), true, false);
+    }
+    if act.starts_with("叠加透明度：") {
+        // P2 #37：叠加透明度循环 25%/50%/75%
+        let mut s = Settings::load();
+        let cur = s.get_f64(ferrisnav::core::settings::K_TILE_OVERLAY_OPACITY, 0.5);
+        let next = if cur < 0.3 { 0.5 } else if cur < 0.6 { 0.75 } else { 0.25 };
+        s.put_f64(ferrisnav::core::settings::K_TILE_OVERLAY_OPACITY, next);
+        s.save();
+        return (format!("叠加透明度：{:.0}%", next * 100.0), true, false);
+    }
+    if act.starts_with("缓存上限：") {
+        // P2 #37：缓存上限循环 2000/5000/10000/20000
+        let mut s = Settings::load();
+        let cur = s.get_f64(ferrisnav::core::settings::K_TILE_CACHE_LIMIT, 5000.0);
+        let next = match cur as usize {
+            2000 => 5000.0,
+            5000 => 10000.0,
+            10000 => 20000.0,
+            _ => 2000.0,
+        };
+        s.put_f64(ferrisnav::core::settings::K_TILE_CACHE_LIMIT, next);
+        s.save();
+        return (format!("缓存上限：{} 文件", next as usize), false, false);
+    }
+    if act == "导出视野为 MBTiles" {
+        // P2 #37：把当前视野已缓存瓦片导出为 .mbtiles
+        let s = Settings::load();
+        let (lat, lon, zoom) = super::current_view();
+        let out = format!("/tmp/ferrisnav-export-z{}-{:.4}-{:.4}.mbtiles", zoom as u32, lat, lon);
+        match super::tiles_overlay::export_viewport_to_mbtiles(&s, lat, lon, zoom, 1280, 800, &out) {
+            Ok((n, path)) => return (format!("已导出 {} 个瓦片到 {}", n, path), false, false),
+            Err(e) => return (format!("导出失败: {}", e), false, false),
+        }
     }
     if act.starts_with("瓦片透明度：") {
         // P2 #13：循环切换透明度 100% → 75% → 50% → 30% → 100%

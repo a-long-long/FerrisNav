@@ -27,10 +27,14 @@ impl Source {
         let sy = if self.tms_y { (1u64 << z) - 1 - y as u64 } else { y as u64 };
         let sub = if self.subs.is_empty() { String::new() }
                   else { self.subs[((x + y) as usize) % self.subs.len()].clone() };
+        // P2 #37：{q} 四象限（quadkey，Bing Maps 风格）：z 级四象限编号
+        // x/y 每级取 2 位 → 每象限 0/1/2/3，从高到低拼成四进制字符串
+        let q = quadkey(z, x, y);
         self.url.replace("{z}", &z.to_string())
             .replace("{x}", &x.to_string())
             .replace("{y}", &sy.to_string())
             .replace("{s}", &sub)
+            .replace("{q}", &q)
     }
 
     /// 用户自定义 XYZ 源：URL 必须含 {z}/{x}/{y}，{s} 可选子域
@@ -69,6 +73,21 @@ pub fn builtin() -> Vec<Source> {
                  url: "https://{s}.tile.thunderforest.com/cycle/{z}/{x}/{y}.png".into(),
                  min_z: 0, max_z: 19, subs: vec!["a".into(), "b".into(), "c".into()], tms_y: false, mbtiles: None },
     ]
+}
+
+/// P2 #37：Bing Maps quadkey——把 z/x/y 编码为 z 位四进制字符串。
+/// 每级从最高位取 x/y 的一位拼成 0/1/2/3（0=左上, 1=右上, 2=左下, 3=右下），
+/// 从 zoom=z 到 zoom=1 逐级拼。z=0 时返回空串。
+pub fn quadkey(z: u32, x: u32, y: u32) -> String {
+    let mut q = String::with_capacity(z as usize);
+    for i in (0..z).rev() {
+        let mask = 1u32 << i;
+        let dx = if x & mask != 0 { 1 } else { 0 };
+        let dy = if y & mask != 0 { 1 } else { 0 };
+        let digit = dx + dy * 2; // 0=00左上, 1=10右上, 2=01左下, 3=11右下
+        q.push((b'0' + digit) as char);
+    }
+    q
 }
 
 /// P2 #26：MBTiles 源的元数据快照（用于 UI 显示与自动定位）。

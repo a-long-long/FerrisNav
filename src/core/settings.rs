@@ -149,6 +149,9 @@ pub const K_ALARM: &str = "alarm.";
 pub const K_TILE: &str = "tile.source";
 pub const K_TILE_CUSTOM: &str = "tile.custom.";
 pub const K_TILE_OPACITY: &str = "tile.opacity"; // 0.3-1.0，默认 1.0
+pub const K_TILE_CACHE_LIMIT: &str = "tile.cacheLimit"; // P2 #37：磁盘缓存最大文件数，默认 5000
+pub const K_TILE_OVERLAY: &str = "tile.overlay"; // P2 #37：叠加瓦片源 id（空=无叠加）
+pub const K_TILE_OVERLAY_OPACITY: &str = "tile.overlayOpacity"; // 叠加层透明度 0.0-1.0，默认 0.5
 pub const K_OFFLINE_MODE: &str = "offline.mode"; // true=飞行模式，禁止所有网络请求
 pub const K_TERRAIN_3D: &str = "terrain.3d"; // true=3D 地形夸张（Hillshade 强度 ×2）
 pub const K_PITCH: &str = "view.pitch"; // 3D 倾斜角度（度），90=正射 2D，60=明显倾斜

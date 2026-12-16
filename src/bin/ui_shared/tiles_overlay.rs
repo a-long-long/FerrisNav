@@ -70,6 +70,19 @@ pub fn collect_tile_fragments(
         }
     }
 
+    // P2 #37：多瓦片源叠加——若设置了 K_TILE_OVERLAY，以半透明叠加层画在底图之上
+    let overlay_id = settings.get(ferrisnav::core::settings::K_TILE_OVERLAY, "");
+    if !overlay_id.is_empty() && overlay_id != src_id && cache.source(&overlay_id).is_some() {
+        let overlay_opacity = settings.get_f64(ferrisnav::core::settings::K_TILE_OVERLAY_OPACITY, 0.5) as f32;
+        for ty in y_min..=y_max {
+            for tx in x_min..=x_max {
+                if let Some(data) = cache.get_cached(&overlay_id, z, tx, ty) {
+                    fragments.push(TileFragment { data, z, x: tx, y: ty, opacity: overlay_opacity });
+                }
+            }
+        }
+    }
+
     fragments
 }
 
@@ -406,6 +419,9 @@ pub fn viewport_cache_line(lat: f64, lon: f64, zoom: f64, width: u32, height: u3
 /// 与 `preload_area` 的区别：后者批量预下载 z10-15 多层瓦片；
 /// 本函数只补当前视野当前 zoom 的缺失瓦片，让离线就绪度立刻到 100%。
 /// 返回入队的瓦片数。
+///
+/// P2 #37：下载优先级——按瓦片到视野中心的曼哈顿距离升序入队，
+/// 中心瓦片先下载（视野中心内容优先显示）。
 pub fn download_viewport_missing(
     settings: &Settings, lat: f64, lon: f64, zoom: f64,
     width: u32, height: u32,
@@ -423,17 +439,95 @@ pub fn download_viewport_missing(
     }
     let mut dl = downloader().lock().unwrap();
     let (z, x_min, x_max, y_min, y_max) = viewport_tile_range(lat, lon, zoom, width, height);
-    let mut queued = 0usize;
+    // 视野中心对应的瓦片坐标（浮点中点）
+    let center_tx = (x_min + x_max) as f64 / 2.0;
+    let center_ty = (y_min + y_max) as f64 / 2.0;
+    // 收集缺失瓦片 + 按到中心距离排序
+    let mut missing: Vec<(i32, u32, u32)> = Vec::new(); // (dist_sq, tx, ty)
     for ty in y_min..=y_max {
         for tx in x_min..=x_max {
             if cache.get_cached(&src_id, z, tx, ty).is_some() {
                 continue;
             }
-            cache.queue(&mut dl, &src_id, z, tx, ty);
-            queued += 1;
+            let dx = tx as f64 - center_tx;
+            let dy = ty as f64 - center_ty;
+            let dist_sq = (dx * dx + dy * dy) as i32;
+            missing.push((dist_sq, tx, ty));
         }
     }
+    missing.sort_by_key(|(d, _, _)| *d);
+    let mut queued = 0usize;
+    for (_, tx, ty) in missing {
+        cache.queue(&mut dl, &src_id, z, tx, ty);
+        queued += 1;
+    }
     queued
+}
+
+/// P2 #37：把当前视野已缓存的瓦片导出为 MBTiles 文件（反向操作）。
+///
+/// 创建一个新的 .mbtiles SQLite 文件，写入 metadata（name/format/minzoom/maxzoom/bounds）
+/// 和 tiles 表（zoom_level/tile_column/tile_row/tile_data）。tile_row 使用 TMS 规范翻转。
+///
+/// 返回 `(写入的瓦片数, 输出路径)`。仅导出已缓存的瓦片（不触发网络下载）。
+pub fn export_viewport_to_mbtiles(
+    settings: &Settings, lat: f64, lon: f64, zoom: f64,
+    width: u32, height: u32, out_path: &str,
+) -> Result<(usize, String), String> {
+    let src_id = settings.get(ferrisnav::core::settings::K_TILE, "");
+    if src_id.is_empty() {
+        return Err("未选择瓦片源".into());
+    }
+    let mut cache = tile_cache().lock().unwrap();
+    if cache.source(&src_id).is_none() {
+        return Err(format!("瓦片源不存在: {}", src_id));
+    }
+    let (z, x_min, x_max, y_min, y_max) = viewport_tile_range(lat, lon, zoom, width, height);
+
+    let conn = rusqlite::Connection::open(out_path)
+        .map_err(|e| format!("打开 SQLite 失败: {}", e))?;
+    conn.execute_batch(
+        "CREATE TABLE metadata (name TEXT, value TEXT);
+         CREATE TABLE tiles (zoom_level INTEGER, tile_column INTEGER, tile_row INTEGER, tile_data BLOB,
+                             PRIMARY KEY (zoom_level, tile_column, tile_row));"
+    ).map_err(|e| format!("建表失败: {}", e))?;
+
+    // 计算 bounds（视野四角的经纬度范围）
+    let lon_left = ferrisnav::map::tiles::tile_x_to_lon(x_min as f64, z);
+    let lon_right = ferrisnav::map::tiles::tile_x_to_lon((x_max + 1) as f64, z);
+    let lat_top = ferrisnav::map::tiles::tile_y_to_lat(y_min as f64, z);
+    let lat_bottom = ferrisnav::map::tiles::tile_y_to_lat((y_max + 1) as f64, z);
+    let bounds = format!("{},{},{},{}", lon_left, lat_bottom, lon_right, lat_top);
+
+    let meta: [(&str, String); 5] = [
+        ("name", format!("FerrisNav 导出 z{}", z)),
+        ("format", "png".into()),
+        ("minzoom", z.to_string()),
+        ("maxzoom", z.to_string()),
+        ("bounds", bounds),
+    ];
+    for (k, v) in meta.iter() {
+        conn.execute("INSERT INTO metadata (name,value) VALUES (?1,?2)", rusqlite::params![k, v])
+            .map_err(|e| format!("写 metadata 失败: {}", e))?;
+    }
+
+    let mut written = 0usize;
+    for ty in y_min..=y_max {
+        for tx in x_min..=x_max {
+            let data = match cache.get_cached(&src_id, z, tx, ty) {
+                Some(d) => d,
+                None => continue,
+            };
+            // TMS 翻转 row = 2^z - 1 - y
+            let tms_row = ((1u64 << z) - 1 - ty as u64) as i64;
+            conn.execute(
+                "INSERT OR REPLACE INTO tiles (zoom_level,tile_column,tile_row,tile_data) VALUES (?1,?2,?3,?4)",
+                rusqlite::params![z as i64, tx as i64, tms_row, data],
+            ).map_err(|e| format!("写 tile 失败 z{} x{} y{}: {}", z, tx, ty, e))?;
+            written += 1;
+        }
+    }
+    Ok((written, out_path.to_string()))
 }
 
 /// P2 #32：一键清除内存瓦片缓存（不清磁盘、不清 MBTiles）。
@@ -630,8 +724,10 @@ pub fn poll_download_progress() -> usize {
     if total > prev {
         LAST.store(total, std::sync::atomic::Ordering::Relaxed);
         // P2 #12：下载完成时 LRU 淘汰磁盘缓存
+        // P2 #37：缓存上限可配置（K_TILE_CACHE_LIMIT，默认 5000）
+        let limit = (Settings::load().get_f64(ferrisnav::core::settings::K_TILE_CACHE_LIMIT, 5000.0) as usize).max(500);
         let cache = tile_cache().lock().unwrap();
-        cache.evict_disk_cache(5000);
+        cache.evict_disk_cache(limit);
         total - prev
     } else {
         0
@@ -1029,6 +1125,45 @@ mod tests {
         assert!(settings.get(ferrisnav::core::settings::K_TILE, "").is_empty());
         let n = download_viewport_missing(&settings, 22.2, 113.5, 15.0, 1280, 800);
         assert_eq!(n, 0, "无来源不应入队下载");
+    }
+
+    #[test]
+    fn quadkey_basic_cases() {
+        // P2 #37：quadkey 基础验证
+        use ferrisnav::map::tiles::quadkey;
+        assert_eq!(quadkey(0, 0, 0), "");
+        assert_eq!(quadkey(1, 0, 0), "0");
+        assert_eq!(quadkey(1, 1, 0), "1");
+        assert_eq!(quadkey(1, 0, 1), "2");
+        assert_eq!(quadkey(1, 1, 1), "3");
+        assert_eq!(quadkey(2, 0, 0), "00");
+        assert_eq!(quadkey(2, 3, 3), "33");
+    }
+
+    #[test]
+    fn source_url_supports_quadkey() {
+        // P2 #37：URL 模板含 {q} 应被替换
+        use ferrisnav::map::tiles::Source;
+        let s = Source {
+            id: "test_q".into(), name: "test".into(),
+            url: "https://example.com/{q}.png".into(),
+            min_z: 0, max_z: 19, subs: vec![], tms_y: false, mbtiles: None,
+        };
+        let url = s.tile_url(1, 0, 0);
+        assert_eq!(url, "https://example.com/0.png");
+        let url2 = s.tile_url(2, 3, 3);
+        assert_eq!(url2, "https://example.com/33.png");
+    }
+
+    #[test]
+    fn export_viewport_rejects_empty_source() {
+        // P2 #37：无瓦片源导出应报错
+        let mut settings = Settings::load();
+        settings.remove(ferrisnav::core::settings::K_TILE);
+        settings.save();
+        let settings = Settings::load();
+        let result = export_viewport_to_mbtiles(&settings, 22.2, 113.5, 15.0, 1280, 800, "/tmp/test-export.mbtiles");
+        assert!(result.is_err(), "无来源应报错");
     }
 
     #[test]
