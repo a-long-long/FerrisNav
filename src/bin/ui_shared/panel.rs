@@ -531,7 +531,12 @@ fn build_tab(st: &mut PanelState, tab: &str) -> PanelView {
             } else {
                 format!("离线 MBTiles：{} 个 · {}", mb_list.len(), mb_list.join("；"))
             };
-            let lines = vec![
+            // P2 #26：逐张离线地图的元数据行（格式/z 范围/tile 数/bounds）
+            let mut mb_meta_lines: Vec<String> = super::tiles_overlay::list_mbtiles_sources()
+                .iter()
+                .filter_map(|(id, name, _)| super::tiles_overlay::mbtiles_info_line(id, name))
+                .collect();
+            let mut lines = vec![
                 format!("视图：{} · {}", coord, info),
                 format!("样式：{} · 出行：{}", style, vehicle),
                 format!(
@@ -553,6 +558,7 @@ fn build_tab(st: &mut PanelState, tab: &str) -> PanelView {
                 ),
                 mb_line,
             ];
+            lines.append(&mut mb_meta_lines);
             // P2 #24：为每个已注册的离线 MBTiles 源生成切换按钮
             let mut actions = vec![
                 format!("出行方式：{}（点击切换）", vehicle),

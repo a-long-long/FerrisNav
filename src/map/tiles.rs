@@ -71,6 +71,18 @@ pub fn builtin() -> Vec<Source> {
     ]
 }
 
+/// P2 #26：MBTiles 源的元数据快照（用于 UI 显示与自动定位）。
+#[derive(Clone, Debug, Default)]
+pub struct MbtilesInfo {
+    pub name: String,
+    pub format: String,
+    pub min_z: u8,
+    pub max_z: u8,
+    pub tile_count: i64,
+    /// (west, south, east, north) 度数边界
+    pub bounds: Option<(f64, f64, f64, f64)>,
+}
+
 /// 瓦片缓存与下载（对齐 Tiles）
 pub struct TileCache {
     pub dir: PathBuf,
@@ -207,6 +219,20 @@ impl TileCache {
         self.mem.retain(|(k, _, _, _), _| k != src_id);
         self.failed.retain(|(k, _, _, _)| k != src_id);
         Some((src.id, src.name, src.mbtiles.unwrap_or_default()))
+    }
+
+    /// P2 #26：读取某 MBTiles 源的元数据快照（name/format/z 范围/tile 数/bounds）。
+    /// 非 MBTiles 源 / 未知 id 返回 None。
+    pub fn mbtiles_info(&self, src_id: &str) -> Option<MbtilesInfo> {
+        let mb = self.mbtiles.get(src_id)?;
+        Some(MbtilesInfo {
+            name: mb.name.clone(),
+            format: mb.format.clone(),
+            min_z: mb.min_z,
+            max_z: mb.max_z,
+            tile_count: mb.tile_count,
+            bounds: mb.bounds,
+        })
     }
 
     fn cache_path(&self, src: &str, z: u32, x: u32, y: u32) -> PathBuf {

@@ -153,12 +153,24 @@ pub fn register_mbtiles_file(path: &str) -> (String, bool) {
     // 4. 切换当前瓦片源到该 MBTiles
     let mut settings = Settings::load();
     settings.put(ferrisnav::core::settings::K_TILE, &src_id);
+
+    // P2 #26：若 MBTiles 声明了 bounds，自动把视野中心移到 bounds 几何中心
+    let auto_loc = {
+        let cache = tile_cache().lock().unwrap();
+        cache.mbtiles_info(&src_id).and_then(|info| info.bounds)
+            .map(|(w, s, e, n)| ((s + n) / 2.0, (w + e) / 2.0))
+    };
+    if let Some((lat, lon)) = auto_loc {
+        settings.put_f64(ferrisnav::core::settings::K_LAT, lat);
+        settings.put_f64(ferrisnav::core::settings::K_LON, lon);
+    }
     settings.save();
 
     let cache = tile_cache().lock().unwrap();
     let label = cache.source(&src_id).map(|s| s.name.clone())
         .unwrap_or_else(|| format!("MBTiles · {}", src_id));
-    (format!("已加载离线瓦片源：{}（{}）", label, path), true)
+    let loc_msg = if auto_loc.is_some() { "（已自动定位）" } else { "" };
+    (format!("已加载离线瓦片源：{}（{}）{}", label, path, loc_msg), true)
 }
 
 /// P2 #24：列出全局 TileCache 里已注册的所有 MBTiles 源 `(id, name, path)`。
@@ -169,6 +181,26 @@ pub fn list_mbtiles_sources() -> Vec<(String, String, String)> {
         .filter(|s| s.mbtiles.is_some())
         .map(|s| (s.id.clone(), s.name.clone(), s.mbtiles.clone().unwrap_or_default()))
         .collect()
+}
+
+/// P2 #26：把某 MBTiles 源的元数据格式化为一行可读文本，供设置面板 lines 显示。
+/// 形如：`  · 北京 · png · z1-14 · 12345 tiles · bounds 116.0..117.5, 39.5..40.5`。
+/// 未知 id / 非 MBTiles 源返回 None。
+pub fn mbtiles_info_line(src_id: &str, fallback_name: &str) -> Option<String> {
+    let cache = tile_cache().lock().unwrap();
+    let info = cache.mbtiles_info(src_id)?;
+    let bounds_str = info.bounds
+        .map(|(w, s, e, n)| format!("bounds {:.2}..{:.2}, {:.2}..{:.2}", w, e, s, n))
+        .unwrap_or_else(|| "bounds 未知".into());
+    Some(format!(
+        "  · {} · {} · z{}-{} · {} tiles · {}",
+        if info.name.is_empty() { fallback_name } else { &info.name },
+        info.format,
+        info.min_z,
+        info.max_z,
+        info.tile_count,
+        bounds_str,
+    ))
 }
 
 /// P2 #24：按源 id 切换当前瓦片源到指定 MBTiles。
@@ -530,6 +562,20 @@ mod tests {
         let (msg, redraw) = unregister_mbtiles_source("esri");
         assert!(msg.contains("未找到"), "应拒绝非 MBTiles 源: {}", msg);
         assert!(!redraw);
+    }
+
+    #[test]
+    fn mbtiles_info_line_rejects_unknown_id() {
+        // 未知 id 应返回 None（不 panic）
+        let line = mbtiles_info_line("mb_no_such_info", "fallback");
+        assert!(line.is_none(), "未知源应返回 None");
+    }
+
+    #[test]
+    fn mbtiles_info_line_rejects_builtin_source() {
+        // 内置在线源不是 MBTiles，mbtiles_info 返回 None
+        let line = mbtiles_info_line("esri", "Esri");
+        assert!(line.is_none(), "内置源应返回 None");
     }
 
     #[test]
