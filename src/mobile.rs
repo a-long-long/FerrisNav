@@ -154,6 +154,16 @@ impl MobileEngine {
         self.plan_with_profile(from, to, "car", avoid)
     }
 
+    /// P1 #8：公交规划（返回公交方案摘要，None 表示无公交可达）
+    pub fn plan_transit(&self, from: (f64, f64), to: (f64, f64)) -> Option<String> {
+        let idx = self.transit.as_ref()?;
+        let plan = crate::route::transit_planner::plan(idx, from, to, 500.0)?;
+        let transfers = plan.legs.iter().filter(|l| l.transfer).count();
+        Some(format!("公交方案：{}段行程，换乘{}次，步行{:.0}m+{:.0}m，总时间{:.0}分钟",
+            plan.legs.len(), transfers, plan.walk_from_m, plan.walk_to_m,
+            plan.total_time_sec / 60.0))
+    }
+
     /// 定位推进：投影到路线、更新 NavState、按分级生成播报文案
     pub fn tick(&mut self, lat: f64, lon: f64, speed_mps: f64) -> bool {
         let route = match self.route.as_mut() { Some(r) => r, None => return false };
