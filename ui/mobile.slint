@@ -12,9 +12,38 @@ export component MobileApp inherits Window {
     in-out property <string> page-title: "地图";
     in-out property <int> page: 0;
     in-out property <image> map-frame;
+    // P2 #23 修复：与 ui_mobile.rs 期望的 API 对齐（desktop.slint 已具备全套）
+    in-out property <[string]> search-results: [];
+    in-out property <string> route-text: "尚未规划路线";
+    in-out property <bool> panel-open: false;
+    in-out property <string> panel-title: "管理面板";
+    in-out property <[string]> panel-actions: [];
+    in-out property <[string]> panel-lines: [];
+    in-out property <bool> panel-deletable: false;
+    in-out property <bool> panel-show-input: false;
+    in-out property <string> panel-placeholder: "输入内容…";
+    in-out property <string> panel-input: "";
     callback locate-pressed();
     callback control-activated(string);
     callback page-selected(int);
+    // P2 #23 修复：补齐搜索/路线/地图手势/面板/选择框/滑块 callback
+    callback search-submitted(string);
+    callback combo-selected(string);
+    callback slider-changed(float);
+    callback result-focused(int);
+    callback result-destination(int);
+    callback route-started();
+    callback route-stopped();
+    callback map-panned(float, float);
+    callback map-clicked(float, float, float, float);
+    callback panel-closed();
+    callback panel-opened(string);
+    callback panel-tab-activated(int);
+    callback panel-action-activated(int);
+    callback panel-row-activated(int);
+    callback panel-row-deleted(int);
+    callback panel-input-submitted(string);
+    callback panel-polled();
 
     VerticalLayout {
         spacing: 4px;
