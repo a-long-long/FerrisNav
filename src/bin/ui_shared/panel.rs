@@ -109,6 +109,8 @@ struct PanelState {
     last_export: String,
     /// P2 #11：设置面板输入模式（""=无输入框，"tile_custom"=输入自定义 XYZ URL）
     settings_input_mode: String,
+    /// P2 #20：导出分辨率索引（0=1280, 1=1920, 2=2560）
+    export_res_idx: usize,
 }
 
 impl Default for PanelState {
@@ -123,6 +125,7 @@ impl Default for PanelState {
             seen_remote_rev: 0,
             last_export: String::new(),
             settings_input_mode: String::new(),
+            export_res_idx: 0,
         }
     }
 }
@@ -636,7 +639,8 @@ fn build_tab(st: &mut PanelState, tab: &str) -> PanelView {
                 format!("单位制：{} · 当前缩放：{:.0}", units_label(units), zoom),
             ];
             let actions = vec![
-                "导出当前地图为 PNG".into(),
+                format!("导出当前地图为 PNG（{}）", export_res_label(st)),
+                "切换导出分辨率".into(),
                 "清除瓦片缓存".into(),
                 "清除地形缓存".into(),
                 "预下载当前视野（zoom 10-15）".into(),
@@ -1730,6 +1734,11 @@ fn dispatch_downloads(st: &mut PanelState, act: &str) -> (String, bool, bool) {
 }
 
 fn dispatch_tools(st: &mut PanelState, act: &str) -> (String, bool, bool) {
+    if act.starts_with("切换导出分辨率") {
+        // P2 #20：循环切换导出分辨率 1280 → 1920 → 2560 → 1280
+        st.export_res_idx = (st.export_res_idx + 1) % EXPORT_RES_PRESETS.len();
+        return (format!("导出分辨率：{}", export_res_label(st)), false, false);
+    }
     if act.starts_with("导出当前地图") {
         return match export_map_png() {
             Ok(path) => {
@@ -1939,8 +1948,20 @@ fn spawn_remote_index() {
     });
 }
 
+/// P2 #20：导出分辨率预设列表（宽度，高度按 16:10 比例计算）
+const EXPORT_RES_PRESETS: [(u32, &str); 3] = [(1280, "1280×800"), (1920, "1920×1200"), (2560, "2560×1600")];
+
+/// 当前导出分辨率显示标签
+fn export_res_label(st: &PanelState) -> &'static str {
+    let idx = st.export_res_idx.min(EXPORT_RES_PRESETS.len() - 1);
+    EXPORT_RES_PRESETS[idx].1
+}
+
 fn export_map_png() -> Result<String, String> {
-    let (w, h, rgba) = super::render_obf_rgba(1280, 800)?;
+    let idx = state().lock().unwrap().export_res_idx.min(EXPORT_RES_PRESETS.len() - 1);
+    let w = EXPORT_RES_PRESETS[idx].0;
+    let h = (w as f64 * 0.625) as u32; // 16:10
+    let (w, h, rgba) = super::render_obf_rgba(w, h)?;
     let dir = png_dir();
     fs::create_dir_all(&dir).map_err(|e| format!("创建导出目录失败: {}", e))?;
     let secs = SystemTime::now()
@@ -1950,7 +1971,7 @@ fn export_map_png() -> Result<String, String> {
     let path = dir.join(format!("ferrisnav-map-{}.png", secs));
     let img = image::RgbaImage::from_raw(w, h, rgba).ok_or("像素缓冲尺寸不匹配")?;
     img.save(&path).map_err(|e| format!("保存 PNG 失败: {}", e))?;
-    Ok(path.to_string_lossy().into_owned())
+    Ok(format!("{}（{}×{}）", path.to_string_lossy(), w, h))
 }
 
 /// 周期轮询：拉取远程索引结果、下载进度/完成事件、语音包安装结果。

@@ -52,7 +52,7 @@
 | XYZ / MBTiles 瓦片 | `TileSourceManager.java`、`MapTileLayer.java` | `src/map/tiles.rs`（6 内置源 + 磁盘缓存 + Downloader 后台下载 + 父瓦片兜底 + 自定义 XYZ URL 源 + LRU 磁盘缓存淘汰）+ `src/bin/ui_shared/tiles_overlay.rs`（视野瓦片范围计算 + 已缓存瓦片叠加到地图帧 + 启动自动注册 MBTiles 源 + 在线瓦片/地形缺失自动入队后台下载 + 下载完成自动触发重绘 + LRU 淘汰 + 瓦片透明度调节）+ 设置面板瓦片源切换/自定义 URL 输入/透明度调节 UI | 已对齐 | 官方在线源与离线瓦片图层稳定 | P1 |
 | 地形 / 3D | `OsmAnd-core/src/Map/AtlasMapRenderer.cpp`、`HillshadeRasterMapLayerProvider.cpp` | `src/map/terrain.rs`、`perspective.rs`、`depth.rs` 库层可用 + Hillshade/等高线已接入渲染管线（tiles_overlay）+ 3D 地形夸张开关（hillshade z-factor 2.5×）+ 3D 透视投影（draw_tiles/draw_terrain 接入 Perspective.project_latlon_clamped，pitch 90°/75°/60°/45° 循环切换） | 部分 | 官方地形、等高线、3D 透视在 PC/Android 可用 | P2 |
 | 图层体系 | `OsmAnd/src/net/osmand/plus/views/layers/`（40+ 图层） | `src/map/layers.rs`：13 个核心图层注册表（tiles/terrain/vector/labels/poi_icons/favorites/route/gpx/gps/street_name/distance_ruler/context_menu/map_marker），位掩码开关 + settings 持久化 + UI 列表生成 | 已对齐 | 路线/GPX/POI/公交/地形等图层可开关 | P2 |
-| 离屏导出 | `OsmAnd-core` framebuffer 能力 | `src/core/offscreen_map.rs` 可导出 RGBA/PNG，但内容不完整 | 部分 | 导出图与屏幕渲染一致 | P2 |
+| 离屏导出 | `OsmAnd-core` framebuffer 能力 | `src/core/offscreen_map.rs` 可导出 RGBA/PNG + 完整含瓦片/地形叠加 + 分辨率可调（1280/1920/2560） | 已对齐 | 导出图与屏幕渲染一致 | P2 |
 
 ## 3. 定位与平台能力
 
