@@ -77,7 +77,7 @@ pub fn collect_tile_fragments(
 static TILE_CACHE: std::sync::OnceLock<std::sync::Mutex<TileCache>> =
     std::sync::OnceLock::new();
 
-fn tile_cache() -> &'static std::sync::Mutex<TileCache> {
+pub fn tile_cache() -> &'static std::sync::Mutex<TileCache> {
     TILE_CACHE.get_or_init(|| std::sync::Mutex::new(TileCache::new()))
 }
 

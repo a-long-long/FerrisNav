@@ -672,6 +672,7 @@ fn probe_frame(args: &[String]) {
         style: Some(&style),
         style_ctx,
         night: false,
+        mbtiles_bounds: None,
     };
     let image = match ferrisnav::core::offscreen_map::render_to_image(&input) {
         Ok(img) => img,

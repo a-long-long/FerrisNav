@@ -82,6 +82,8 @@ pub struct OffscreenMapInput<'a> {
     pub style: Option<&'a RenderStyle>,
     pub style_ctx: RenderContext,      // 昼夜 / 道路风格 / apply_if 开关与对象标签
     pub night: bool,
+    /// P2 #33：当前 MBTiles 源的覆盖范围 (west, south, east, north)，Some 时画半透明矩形
+    pub mbtiles_bounds: Option<(f64, f64, f64, f64)>,
 }
 
 /// 离屏渲染一张地图 PNG
@@ -152,6 +154,11 @@ pub fn render_to_image(input: &OffscreenMapInput) -> Result<RgbaImage, String> {
     // 2a2. P2 #1：地形山体阴影 + 等高线（在瓦片之上、OBF 矢量之下）
     if layer_on("terrain") {
         draw_terrain(&mut img, input.terrain_tiles, &proj, cam.as_ref(), input.terrain_view_zoom, input.night);
+    }
+
+    // 2a3. P2 #33：当前 MBTiles 覆盖范围矩形（半透明蓝色，在瓦片之上、矢量之下）
+    if let Some((w, s, e, n)) = input.mbtiles_bounds {
+        draw_bounds_rect(&mut img, w, s, e, n, &proj);
     }
 
     // 2b. OBF 对象绘制（样式规则可命中 nightMode / roadStyle / appMode / <apply_if>）
@@ -575,6 +582,44 @@ pub fn draw_polyline_styled(
     }
 }
 
+/// P2 #33：在地图上画 MBTiles 覆盖范围矩形——半透明蓝色填充 + 1px 蓝色边框。
+/// 矩形四角通过 Proj 投影到屏幕坐标，填充使用逐像素 alpha 混合（不创建临时 image）。
+pub fn draw_bounds_rect(
+    img: &mut RgbaImage,
+    west: f64, south: f64, east: f64, north: f64,
+    proj: &Proj,
+) {
+    // 四角投影：左上(north, west)、右上(north, east)、左下(south, west)、右下(south, east)
+    let tl = proj.from_latlon(north, west);
+    let tr = proj.from_latlon(north, east);
+    let br = proj.from_latlon(south, east);
+    let bl = proj.from_latlon(south, west);
+    // 屏幕像素边界
+    let min_x = tl.0.min(tr.0).min(bl.0).min(br.0).floor() as i32;
+    let max_x = tl.0.max(tr.0).max(bl.0).max(br.0).ceil() as i32;
+    let min_y = tl.1.min(tr.1).min(bl.1).min(br.1).floor() as i32;
+    let max_y = tl.1.max(tr.1).max(bl.1).max(br.1).ceil() as i32;
+    let (w, h) = img.dimensions();
+    let fill_alpha: u8 = 40; // 半透明蓝色填充
+    let border_alpha: u8 = 200;
+    for y in min_y.max(0)..max_y.min(h as i32 - 1) + 1 {
+        for x in min_x.max(0)..max_x.min(w as i32 - 1) + 1 {
+            // 简化：矩形轴对齐填充（bounds 是 lat/lon 矩形，proj 无旋转时轴对齐）
+            // 若有旋转，这里只是近似——可接受
+            let is_border = x == min_x || x == max_x || y == min_y || y == max_y;
+            let alpha = if is_border { border_alpha } else { fill_alpha };
+            if alpha == 0 { continue; }
+            let px = img.get_pixel_mut(x as u32, y as u32);
+            let fg = [30u8, 130u8, 230u8]; // 蓝色
+            let a = alpha as f32 / 255.0;
+            for c in 0..3 {
+                let blended = fg[c] as f32 * a + px.0[c] as f32 * (1.0 - a);
+                px.0[c] = blended as u8;
+            }
+        }
+    }
+}
+
 /// 抗锯齿粗线（distance-field 方法）
 ///
 /// 对每个像素，算它到线段的距离 d；如果 d < width/2，混合 alpha。
@@ -672,6 +717,7 @@ mod tests {
             style: None,
             style_ctx: RenderContext::default(),
             night: false,
+            mbtiles_bounds: None,
         };
         render_to_png(p.to_str().unwrap(), &input).unwrap();
         let decoded = image::open(&p).unwrap();
@@ -693,6 +739,7 @@ mod tests {
             route_points: &[], tiles: &[], terrain_tiles: &[], terrain_view_zoom: 14.0,
             layers: None, style: None,
             style_ctx: RenderContext::default(), night: true,
+            mbtiles_bounds: None,
         };
         let (w, h, rgba) = render_to_rgba(&input).unwrap();
         assert_eq!((w, h), (64, 48));
@@ -730,6 +777,7 @@ mod tests {
             style: None,
             style_ctx: RenderContext::default(),
             night: false,
+            mbtiles_bounds: None,
         };
         let (w, h, rgba) = render_to_rgba(&input).unwrap();
         assert_eq!((w, h), (64, 64));
@@ -748,6 +796,7 @@ mod tests {
             route_points: &[], tiles: &[], terrain_tiles: &[], terrain_view_zoom: 14.0,
             layers: None, style: None,
             style_ctx: RenderContext::default(), night: false,
+            mbtiles_bounds: None,
         };
         assert!(render_to_png("/tmp/x.png", &input).is_err());
     }
@@ -830,6 +879,7 @@ mod tests {
             view_lon: 121.47,
             zoom: 14.0,
             night: false,
+            mbtiles_bounds: None,
             obf_objects: &[],
             obf_file: None,
             gps_lat: None,
@@ -893,6 +943,7 @@ mod tests {
             layers: None,
             style: None,
             style_ctx: RenderContext::default(),
+            mbtiles_bounds: None,
         };
         let img = render_to_image(&input).expect("夜间渲染应成功");
         let center = img.get_pixel(50, 50);
@@ -927,6 +978,7 @@ mod tests {
             view_lon: lon,
             zoom: 14.0,
             night: false,
+            mbtiles_bounds: None,
             obf_objects: &[],
             obf_file: None,
             gps_lat: None,
@@ -1026,6 +1078,7 @@ mod tests {
             width: 100, height: 100,
             view_lat: lat, view_lon: lon, zoom: 14.0,
             night: false,
+            mbtiles_bounds: None,
             obf_objects: &[], obf_file: None,
             gps_lat: None, gps_lon: None,
             route_points: &[], tiles: &[],

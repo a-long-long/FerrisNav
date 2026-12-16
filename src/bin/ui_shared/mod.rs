@@ -159,6 +159,7 @@ pub fn map_frame() -> Result<slint::Image, String> {
         style: None,
         style_ctx: RenderContext::default(),
         night: false,
+        mbtiles_bounds: None,
     };
     let (w, h, rgba) = render_to_rgba(&input)?;
     let mut buffer = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::new(w, h);
@@ -352,6 +353,17 @@ pub fn render_obf_rgba(width: u32, height: u32) -> Result<(u32, u32, Vec<u8>), S
         // P2 #7：从 Terrain 缓存取已缓存的高程网格（阴影/等高线）
         let terrain_fragments = tiles_overlay::collect_terrain_fragments(lat, lon, zoom, width, height);
 
+        // P2 #33：若当前瓦片源是 MBTiles，取其 bounds 用于画覆盖范围矩形
+        let mbtiles_bounds = {
+            let src_id = settings.get(ferrisnav::core::settings::K_TILE, "");
+            if src_id.is_empty() {
+                None
+            } else {
+                let cache = tiles_overlay::tile_cache().lock().unwrap();
+                cache.mbtiles_info(&src_id).and_then(|i| i.bounds)
+            }
+        };
+
         let input = OffscreenMapInput {
             view_lat: lat,
             view_lon: lon,
@@ -370,6 +382,7 @@ pub fn render_obf_rgba(width: u32, height: u32) -> Result<(u32, u32, Vec<u8>), S
             style: Some(&style),
             style_ctx,
             night,
+            mbtiles_bounds,
         };
         let (w, h, mut rgba) = render_to_rgba(&input)?;
         if let Some(mode) = grid {
