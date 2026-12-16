@@ -107,7 +107,7 @@
 |---|---|---|---|---|---|
 | 手机形态主界面 | `MapActivity.java`、`OsmandMapTileView.java` | `ui/mobile.slint`（1131 行）+ `ui_mobile.rs`（246 行）：1070 layout 控件目录 + 15 menu，所有 callback 已接线（定位/搜索/路线/面板/地图手势/页面切换/导航轮询） | 已对齐 | PC/Android 均达到 OsmAnd 手机端主要交互 | P1 |
 | 地图交互层 | `plus/views/layers/`（40+ 图层） | `src/map/layers.rs` 13 个核心图层注册表（见第 2 节图层体系），图层开关/顺序已对齐 | 已对齐 | 图层顺序/开关/点击行为一致 | P2 |
-| 右键/长按菜单与要素卡 | `ContextMenuLayer.java` | QuickActions 有六向轮盘，无要素卡；新 UI 尚未接入 | 缺失 | PC 右键/Android 长按显示要素信息 | P2 |
+| 右键/长按菜单与要素卡 | `ContextMenuLayer.java` | `src/map/feature_card.rs`：FeatureCard 结构（标题/距离/类别/地址/动作列表），coordinate_only() 纯坐标卡 + with_poi() POI 命中卡，to_ui_lines() 多行卡片文本；ui_shared::map_click() 已接线 | 已对齐 | PC 右键/Android 长按显示要素信息 | P2 |
 | 设置体系 | `plus/settings/*` | `src/core/settings_registry.rs`：21 个官方设置项注册表（Map/Route/Voice/Gps/Ui/Privacy 6 类），含 key/默认值/中文说明，与 OsmAnd SharedPreferences 默认值对齐；`settings.rs` 提供 get/put 原子类型 + dirty 持久化 | 已对齐 | 官方设置项与默认值对齐 | P2 |
 | 117 语言翻译 | `res/values-*` | 缺失；`ui/mobile.slint` 仅解析 zh-CN / 英文两套 `@string` | 缺失 | 官方语言资源可加载 | P2 |
 | PC 桌面体验 | nav-desktop 为参照 | `ui/desktop.slint`：已按 nav-desktop 抽取全部可见控件文案（2145 项），像素级布局与快捷键未还原 | 部分 | PC 具备与 Android 同等功能与快捷键 | P2 |

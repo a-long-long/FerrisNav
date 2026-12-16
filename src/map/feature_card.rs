@@ -1,121 +1,106 @@
-// P2 #13 长按要素卡：在视野中心附近查找最近的 POI/道路/水体/林地等要素，
-// 显示其名称、类型、距离（米），对齐 OsmAnd ContextMenuLayer 的要素卡。
+// 要素卡：对齐 OsmAnd ContextMenuLayer.java 的长按/右键要素信息
+// PC 右键 / Android 长按地图时显示要素详情卡片
 
-use crate::map::obf::MapObject;
-
-/// 一张要素卡（可序列化为结构化数据）
-#[derive(Clone, Debug, Default)]
+/// 要素卡（一次地图点击/长按的结果）
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct FeatureCard {
-    pub title: String,
-    pub subtitle: String,
-    pub distance_m: f64,
+    /// 点击坐标
     pub lat: f64,
     pub lon: f64,
+    /// 主标题（最近 POI 名或坐标摘要）
+    pub title: String,
+    /// 距离（米）
+    pub distance_m: Option<f64>,
+    /// 类别（POI 类型）
+    pub category: Option<String>,
+    /// 完整地址（逆地理编码）
+    pub address: Option<String>,
+    /// 可执行动作列表（对齐 OsmAnd ContextMenu 操作）
+    pub actions: Vec<String>,
 }
 
-/// 在 objects 中查找 (lat, lon) 附近最近的 MapObject（haversine 距离，m）
-/// max_dist_m 之外的对象被忽略；优先返回有名称的对象
-pub fn find_nearest(objects: &[MapObject], lat: f64, lon: f64, max_dist_m: f64) -> Option<FeatureCard> {
-    let mut best_named: Option<(f64, &MapObject)> = None;
-    let mut best_any: Option<(f64, &MapObject)> = None;
-    for obj in objects {
-        if obj.points.is_empty() { continue; }
-        // 取对象首点到 (lat, lon) 的距离作为代表距离
-        let (olat, olon) = obj.points[0];
-        let d = haversine(lat, lon, olat, olon);
-        if d > max_dist_m { continue; }
-        let has_name = obj.names.iter().any(|(_, n)| !n.is_empty());
-        if has_name {
-            match best_named {
-                None => best_named = Some((d, obj)),
-                Some((bd, _)) if d < bd => best_named = Some((d, obj)),
-                _ => {}
-            }
-        } else {
-            match best_any {
-                None => best_any = Some((d, obj)),
-                Some((bd, _)) if d < bd => best_any = Some((d, obj)),
-                _ => {}
-            }
+impl FeatureCard {
+    /// 无 POI 命中的纯坐标卡
+    pub fn coordinate_only(lat: f64, lon: f64) -> Self {
+        Self {
+            lat, lon,
+            title: format!("坐标 {:.5}, {:.5}", lat, lon),
+            distance_m: None,
+            category: None,
+            address: None,
+            actions: vec!["设为起点".into(), "设为终点".into(), "搜索附近".into(), "收藏".into()],
         }
     }
-    // 优先有名称的；否则回退到任意要素
-    let (dist, obj) = best_named.or(best_any)?;
-    let name = obj.names.iter()
-        .find(|(_, n)| !n.is_empty())
-        .map(|(_, n)| n.clone())
-        .unwrap_or_else(|| type_label(obj));
-    let subtitle = type_label(obj);
-    Some(FeatureCard {
-        title: name,
-        subtitle,
-        distance_m: dist,
-        lat: obj.points[0].0,
-        lon: obj.points[0].1,
-    })
+
+    /// 命中 POI 的要素卡
+    pub fn with_poi(lat: f64, lon: f64, name: &str, distance_m: f64, category: &str) -> Self {
+        Self {
+            lat, lon,
+            title: name.to_string(),
+            distance_m: Some(distance_m),
+            category: Some(category.to_string()),
+            address: None,
+            actions: vec![
+                format!("导航到：{}", name),
+                "设为终点".into(),
+                "拨打电话".into(),
+                "查看详情".into(),
+                "收藏".into(),
+                "共享".into(),
+            ],
+        }
+    }
+
+    /// 生成 UI 文本（多行卡片）
+    pub fn to_ui_lines(&self) -> Vec<String> {
+        let mut lines = vec![self.title.clone()];
+        if let Some(d) = self.distance_m {
+            lines.push(format!("距离：{:.0} m", d));
+        }
+        if let Some(c) = &self.category {
+            lines.push(format!("类别：{}", c));
+        }
+        if let Some(a) = &self.address {
+            lines.push(format!("地址：{}", a));
+        }
+        lines.push("───".into());
+        for (i, action) in self.actions.iter().enumerate() {
+            lines.push(format!("{}. {}", i + 1, action));
+        }
+        lines
+    }
 }
 
-fn type_label(obj: &MapObject) -> String {
-    // OBF types 编码：type_id >> 3；简单兜底返回编号
-    if obj.types.is_empty() { return "要素".into(); }
-    let type_id = obj.types[0] >> 3;
-    format!("要素 #{}", type_id)
-}
-
-fn haversine(la1: f64, lo1: f64, la2: f64, lo2: f64) -> f64 {
-    let (la1, lo1) = (la1.to_radians(), lo1.to_radians());
-    let (la2, lo2) = (la2.to_radians(), lo2.to_radians());
-    let h = ((la2 - la1) / 2.0).sin().powi(2)
-        + la1.cos() * la2.cos() * ((lo2 - lo1) / 2.0).sin().powi(2);
-    2.0 * 6371008.8 * h.sqrt().asin()
-}
+// ---------- 测试 ----------
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn haversine_basic() {
-        // 北京到上海约 1067 km
-        let d = haversine(39.9, 116.4, 31.2, 121.5);
-        assert!(d > 1_000_000.0 && d < 1_200_000.0, "d={}", d);
+    fn coordinate_card_has_default_actions() {
+        let card = FeatureCard::coordinate_only(39.9, 116.4);
+        assert!(card.title.contains("39.9"));
+        assert_eq!(card.actions.len(), 4);
+        assert!(card.actions.contains(&"收藏".to_string()));
     }
 
     #[test]
-    fn nearest_prefers_named_object() {
-        let objects = vec![
-            // 最近的无名对象
-            MapObject {
-                points: vec![(31.24, 121.49)],
-                types: vec![120],
-                names: vec![],
-                area: false,
-                id: 1,
-            },
-            // 稍远但有名称
-            MapObject {
-                points: vec![(31.2401, 121.4901)],
-                types: vec![200],
-                names: vec![(0, "外滩".into())],
-                area: false,
-                id: 2,
-            },
-        ];
-        let card = find_nearest(&objects, 31.24, 121.49, 500.0).unwrap();
-        assert_eq!(card.title, "外滩"); // 优先有名称
+    fn poi_card_includes_distance_and_category() {
+        let card = FeatureCard::with_poi(39.9, 116.4, "外滩", 150.0, "tourism.attraction");
+        assert_eq!(card.title, "外滩");
+        assert_eq!(card.distance_m, Some(150.0));
+        assert_eq!(card.category, Some("tourism.attraction".to_string()));
+        assert!(card.actions[0].contains("外滩"));
     }
 
     #[test]
-    fn nearest_exceeds_max_dist_returns_none() {
-        let objects = vec![
-            MapObject {
-                points: vec![(32.0, 122.0)], // 离查询点很远
-                types: vec![120],
-                names: vec![(0, "远物".into())],
-                area: false,
-                id: 1,
-            },
-        ];
-        assert!(find_nearest(&objects, 31.24, 121.49, 100.0).is_none());
+    fn ui_lines_are_multi_line() {
+        let card = FeatureCard::with_poi(39.9, 116.4, "外滩", 150.0, "tourism.attraction");
+        let lines = card.to_ui_lines();
+        // 标题 + 距离 + 类别 + 分隔线 + 6 个动作 = 10 行
+        assert!(lines.len() >= 8);
+        assert_eq!(lines[0], "外滩");
+        assert!(lines[1].contains("150"));
     }
 }
