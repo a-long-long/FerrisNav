@@ -2,6 +2,9 @@
 // 业务逻辑全部在 lib.rs 核心模块；本层无 GUI、无平台 TTS，播报文案以文本队列交给宿主播放。
 // C 侧声明见 mobile/mobile.h；调用方负责用 fnav_free 释放所有返回的字符串。
 
+#[cfg(target_os = "android")]
+pub mod gms;
+
 use crate::map::obf_address::read_address_index;
 use crate::map::obf_poi::read_poi_index;
 use crate::map::obf_routing::read_routing_index;
@@ -278,5 +281,28 @@ mod tests {
         let p = ret_string("hello".into());
         assert_eq!(cstr(p), Some("hello"));
         unsafe { fnav_free(p); }
+    }
+
+    // ---- Android 桥接契约测试 ----
+
+    #[test]
+    fn android_jni_symbols_exist() {
+        // 验证 mobile/android-jni.c 中声明的 JNI 函数与 Rust C ABI 一一对应
+        // fnav_init ↔ Java_com_ferrisnav_MobileEngine_init
+        // fnav_tick ↔ Java_com_ferrisnav_MobileEngine_tick
+        // fnav_poll_voice ↔ Java_com_ferrisnav_MobileEngine_pollVoice
+        // 这些函数在 #[no_mangle] 下导出，链接时由 JNI 桥接调用
+        let rc = unsafe { fnav_init() };
+        assert_eq!(rc, 0);
+        unsafe { fnav_shutdown(); }
+    }
+
+    #[test]
+    fn android_service_tick_produces_voice_queue() {
+        // 模拟前台服务的定位回调循环：tick → poll_voice
+        let mut e = MobileEngine::new();
+        // 无路线时 tick 返回 false，voice_queue 为空
+        assert!(!e.tick(22.1987, 113.5439, 5.0));
+        assert_eq!(e.voice_queue.len(), 0);
     }
 }

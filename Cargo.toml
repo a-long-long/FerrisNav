@@ -61,6 +61,10 @@ resvg = "0.49"
 [target.'cfg(target_os = "linux")'.dependencies]
 bluer = { version = "0.17", features = ["rfcomm", "bluetoothd"] }
 
+# Android JNI：Rust 直接调 GMS FusedLocationProvider（Kotlin 只剩最小壳）
+[target.'cfg(target_os = "android")'.dependencies]
+jni = { version = "0.21", default-features = false }
+
 [build-dependencies]
 slint-build = "1.19"
 
@@ -72,8 +76,8 @@ incremental = true
 
 [profile.release]
 opt-level = 3
-lto = "thin"
-codegen-units = 1
+lto = false
+codegen-units = 16
 
 # ---------------------------------------------------------------------------
 # 磁盘占用优化（2026-12-10）

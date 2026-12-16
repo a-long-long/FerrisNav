@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.FerrisNav" parent="Theme.AppCompat.Light.NoActionBar">
+        <item name="android:statusBarColor">#1565C0</item>
+    </style>
+</resources>
