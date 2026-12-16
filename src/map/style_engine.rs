@@ -265,10 +265,15 @@ fn push_rule(rules: &mut Vec<StyleRule>, kind: RuleKind, attrs: &HashMap<String,
 /// 从合并后的 case 属性生成一条样式规则；可选附带 apply_if 条件
 fn push_rule_with_cond(rules: &mut Vec<StyleRule>, kind: RuleKind, attrs: &HashMap<String, String>,
                        constants: &HashMap<String, String>, apply_if: Option<ApplyIfExpr>) {
-    let (t, v) = match (attrs.get("tag"), attrs.get("value")) {
-        (Some(t), Some(v)) if !t.is_empty() => (t, v),
-        _ => return,
-    };
+    // tag/value 可能为空（如纯条件 case 或嵌套 switch），用通配符 "*" 表示匹配所有
+    let t = attrs.get("tag").cloned().unwrap_or_default();
+    let v = attrs.get("value").cloned().unwrap_or_default();
+    if t.is_empty() && v.is_empty() {
+        // 无 tag/value 的 case：仍生成规则，用 "*" 匹配
+        // 这类规则通常依赖 minzoom/nightMode 等条件过滤
+    }
+    let t = if t.is_empty() { "*".to_string() } else { t };
+    let v = if v.is_empty() { "*".to_string() } else { v };
     let expand = |key: &str| -> Option<String> {
         attrs.get(key).map(|s| expand_vars(s, constants))
     };
