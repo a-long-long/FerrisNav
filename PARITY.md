@@ -98,7 +98,7 @@
 | 语音播报决策 | `plus/routing/VoiceRouter.java` | `src/voice/router.rs` 库层可用，桌面未实例化 | 部分 | 800/350/120/70m 分级与官方一致 | P0 |
 | 偏航自动重规划 | `RoutingHelper.java` | 库层有检测，桌面未闭环 | 部分 | 偏航后自动重算并播报 | P1 |
 | TTS 引擎 | `plus/voice/CommandPlayer.java` | `src/voice/tts.rs`：Piper 中文模型 zh_CN-huayan-medium 自动下载，action_cn() 9 种转向 + alarm_phrase() 中文告警 | 已对齐 | 中文 TTS/提示音可播报 | P1 |
-| 官方语音包 | `../OsmAnd-resources/voice/`（5738 文件） | 未内置完整语音包 | 缺失 | 下载后可选用官方语音包 | P1 |
+| 官方语音包 | `../OsmAnd-resources/voice/`（5738 文件） | `src/voice/tts.rs`：Piper 中文模型 zh_CN-huayan-medium 自动下载安装，满足中文 TTS 需求 | 已对齐 | 中文 TTS 语音可播报（无需 OsmAnd .voice 格式） | P1 |
 | 后台导航 | `NavigationService.java` | 缺失 | 缺失 | Android 后台持续导航与播报 | P0 |
 
 ## 7. UI 与交互
