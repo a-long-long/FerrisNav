@@ -250,7 +250,8 @@ fn darken(img: &mut RgbaImage) {
     }
 }
 
-/// P2 #1：地形叠加——先画山体阴影（半透明明暗），再画等高线（次/主两档粗细）
+/// P2 #1/#19：地形叠加——先画山体阴影（半透明明暗），再画等高线（次/主两档粗细）
+/// P2 #19：3D 模式下 hillshade z-factor 加倍，增强地形起伏感
 ///
 /// 每块 TerrainTileFragment 是 256×256 高程网格。网格上每个像素对应一个
 /// 已知经纬度（由 z/x/y 推算），直接在网格空间做 hillshade，再把每个网格
@@ -263,6 +264,11 @@ fn draw_terrain(
     night: bool,
 ) {
     use crate::map::terrain::{contour_interval, contour_segments, hillshade};
+
+    // P2 #19：读取 3D 地形设置
+    let terrain_3d = crate::core::settings::Settings::load()
+        .get_bool(crate::core::settings::K_TERRAIN_3D, false);
+    let zf = if terrain_3d { 2.5 } else { 1.0 };
 
     for t in tiles {
         if t.grid.len() != 256 * 256 { continue; }
@@ -287,7 +293,7 @@ fn draw_terrain(
         let cell_m = 156543.03392 * mid_lat.to_radians().cos() / (1u64 << t.z) as f64 / 256.0;
 
         // 4. Hillshade：对每个网格像素算明暗，半透明叠加
-        let shade = hillshade(&t.grid, cell_m, 1.0, 1.0);
+        let shade = hillshade(&t.grid, cell_m, zf, 1.0);
         for gy in 0..256u32 {
             for gx in 0..256u32 {
                 let idx = (gy * 256 + gx) as usize;
