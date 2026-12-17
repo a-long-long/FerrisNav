@@ -484,6 +484,19 @@ pub fn export_viewport_to_mbtiles(
     }
     let (z, x_min, x_max, y_min, y_max) = viewport_tile_range(lat, lon, zoom, width, height);
 
+    // 重复导出到同一路径时先移除旧文件，避免 CREATE TABLE 冲突导致失败
+    let out_path_obj = std::path::Path::new(out_path);
+    if let Some(parent) = out_path_obj.parent() {
+        if !parent.as_os_str().is_empty() {
+            std::fs::create_dir_all(parent)
+                .map_err(|e| format!("创建导出目录失败: {}", e))?;
+        }
+    }
+    if out_path_obj.exists() {
+        std::fs::remove_file(out_path_obj)
+            .map_err(|e| format!("清理旧导出文件失败: {}", e))?;
+    }
+
     let conn = rusqlite::Connection::open(out_path)
         .map_err(|e| format!("打开 SQLite 失败: {}", e))?;
     conn.execute_batch(

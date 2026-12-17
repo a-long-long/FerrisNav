@@ -21,11 +21,25 @@ pub struct SearchHistory {
 }
 
 impl SearchHistory {
+    /// 旧 JSON 无 weights 字段或长度错位时补齐/截断，保证与 entries 一一对应
+    fn normalize(&mut self) {
+        while self.weights.len() < self.entries.len() {
+            self.weights.push_back(1.0);
+        }
+        while self.weights.len() > self.entries.len() {
+            self.weights.pop_back();
+        }
+    }
+
     /// 从磁盘加载；文件不存在/损坏时返回空历史（不报错）
     pub fn load() -> Self {
         let path = Self::path();
         match fs::read_to_string(&path) {
-            Ok(text) => serde_json::from_str(&text).unwrap_or_default(),
+            Ok(text) => {
+                let mut h: SearchHistory = serde_json::from_str(&text).unwrap_or_default();
+                h.normalize();
+                h
+            }
             Err(_) => Self::default(),
         }
     }
@@ -49,6 +63,7 @@ impl SearchHistory {
 
     /// 记录一次搜索。同一关键词去重（移到最前），权重 +1（高频加权）。
     pub fn record(&mut self, query: &str) {
+        self.normalize();
         let q = query.trim();
         if q.is_empty() { return; }
         // 去重：找到旧权重 + 1
@@ -69,6 +84,7 @@ impl SearchHistory {
 
     /// 收藏加权：手动提升某关键词权重（用户标记为常用）
     pub fn boost(&mut self, query: &str) {
+        self.normalize();
         if let Some(pos) = self.entries.iter().position(|e| e == query) {
             if let Some(w) = self.weights.get_mut(pos) {
                 *w += 5.0; // 收藏加权比普通高频更高
@@ -81,8 +97,8 @@ impl SearchHistory {
 
     /// 按权重排序（高频/收藏优先，对齐 OsmAnd 搜索历史排序）
     pub fn sorted_by_weight(&self) -> Vec<(String, f64)> {
-        let mut pairs: Vec<(String, f64)> = self.entries.iter().cloned()
-            .zip(self.weights.iter().copied())
+        let mut pairs: Vec<(String, f64)> = self.entries.iter().enumerate()
+            .map(|(i, e)| (e.clone(), self.weights.get(i).copied().unwrap_or(1.0)))
             .collect();
         pairs.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
         pairs
@@ -181,5 +197,26 @@ mod tests {
         h.clear();
         assert!(h.entries.is_empty());
         assert!(h.weights.is_empty());
+    }
+
+    #[test]
+    fn legacy_json_without_weights_is_backfilled() {
+        // 旧版本 JSON 无 weights 字段：加载后应补齐权重，排序/加权/记录都正常
+        let mut h: SearchHistory =
+            serde_json::from_str(r#"{"entries":["外滩","上海站"]}"#).unwrap();
+        h.normalize();
+        assert_eq!(h.weights.len(), 2);
+        let sorted = h.sorted_by_weight();
+        assert_eq!(sorted.len(), 2);
+        h.boost("外滩");
+        assert_eq!(h.sorted_by_weight()[0].0, "外滩");
+        assert_eq!(h.sorted_by_weight()[0].1, 6.0);
+        // 记录重复关键词不应错位
+        let mut h2: SearchHistory =
+            serde_json::from_str(r#"{"entries":["外滩","上海站"]}"#).unwrap();
+        h2.record("外滩");
+        assert_eq!(h2.entries.len(), 2);
+        assert_eq!(h2.weights.len(), 2);
+        assert_eq!(h2.weights.front().copied(), Some(2.0));
     }
 }

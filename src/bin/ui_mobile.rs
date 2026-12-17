@@ -195,6 +195,7 @@ fn main() -> Result<(), slint::PlatformError> {
     ui.on_result_destination(move |idx| {
         if let Some(ui) = dest_handle.upgrade() {
             ui.set_hint(ui_shared::set_route_destination(idx.max(0) as usize).into());
+            refresh_route(&ui);
             let _ = redraw_map(&ui);
         }
     });

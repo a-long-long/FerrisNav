@@ -58,9 +58,10 @@ impl VoiceRouter {
     pub fn update(&mut self, route: &Route, state: &NavState, remaining: f64, speed_mps: f64) {
         if !self.player.is_enabled() { return; }
 
-        // 1. 转向提示
-        if let Some(m) = route.maneuvers.first() {
-            let idx = 0usize; // 简化：只播下一个 maneuver
+        // 1. 转向提示：按 NavState.index 取下一转向（默认 0 兼容未推进状态）
+        let next_idx = if state.index >= 0 { state.index as usize } else { 0 };
+        if let Some(m) = route.maneuvers.get(next_idx).or_else(|| route.maneuvers.first()) {
+            let idx = next_idx;
             if idx != self.last_maneuver_idx {
                 self.last_maneuver_idx = idx;
                 self.last_stage = 0;
@@ -73,7 +74,8 @@ impl VoiceRouter {
             }
             if reached > self.last_stage && reached > 0 {
                 self.last_stage = reached;
-                let text = self.turn_phrase(m, dist, route.maneuvers.get(1));
+                let after = route.maneuvers.get(idx + 1);
+                let text = self.turn_phrase(m, dist, after);
                 self.say(&text);
             }
         }
@@ -99,16 +101,19 @@ impl VoiceRouter {
             }
         }
 
-        // 3. 告警（对齐 VoiceRouter.alarm）
+        // 3. 告警（对齐 VoiceRouter.alarm）：按距当前位置的距离分级，通过后重置状态
         for (i, a) in route.alarms.iter().enumerate() {
-            if a.dist_from_start < 0.0 || a.dist_from_start > 1500.0 { continue; }
-            let dist_to = state.dist_to_next.max(0.0) + a.dist_from_start; // 简化估计
-            let _ = dist_to;
-            let stage = if a.dist_from_start <= 60.0 { 2 } else { 1 };
+            let dist = a.dist_from_start - state.along_dist;
+            if dist < 0.0 || dist > 1500.0 {
+                // 已通过或超出播报范围：清除阶段记忆，避免再次接近时无法播报
+                self.alarm_stages.remove(&i);
+                continue;
+            }
+            let stage = if dist <= NOW_M { 2 } else { 1 };
             let prev = self.alarm_stages.get(&i).copied().unwrap_or(0);
             if stage > prev {
                 self.alarm_stages.insert(i, stage);
-                let text = alarm_phrase(a, self.units);
+                let text = alarm_phrase_at(a, dist, self.units);
                 self.say(&text);
             }
         }
@@ -154,23 +159,28 @@ impl VoiceRouter {
 
     /// 转向文案（对齐 VoiceRouter.turnPhrase）
     fn turn_phrase(&self, m: &Maneuver, dist: f64, after: Option<&Maneuver>) -> String {
-        let action = action_cn(&m.turn_type, m.roundabout_exit);
-        let d = spoken_distance(dist, self.units);
-        let mut text = if dist <= NOW_M {
-            format!("现在{}", action)
-        } else {
-            format!("前方{}{}", d, action)
-        };
-        if !m.street.is_empty() {
-            text.push_str(&format!("，进入{}", m.street));
-        }
-        if let Some(a) = after {
-            if a.dist_to_next < 150.0 {
-                text.push_str(&format!("，然后紧接着{}", action_cn(&a.turn_type, a.roundabout_exit)));
-            }
-        }
-        text
+        turn_phrase_with(self.units, m, dist, after)
     }
+}
+
+fn turn_phrase_with(units: Units, m: &Maneuver, dist: f64, after: Option<&Maneuver>) -> String {
+    let action = action_cn(&m.turn_type, m.roundabout_exit);
+    let d = spoken_distance(dist, units);
+    let mut text = if dist <= NOW_M {
+        format!("现在{}", action)
+    } else {
+        format!("前方{}{}", d, action)
+    };
+    if !m.street.is_empty() {
+        text.push_str(&format!("，进入{}", m.street));
+    }
+    if let Some(a) = after {
+        // 两转向之间的实际间距（而非后一转向自身到终点的剩余距离）
+        if (a.dist_from_start - m.dist_from_start).abs() < 150.0 {
+            text.push_str(&format!("，然后紧接着{}", action_cn(&a.turn_type, a.roundabout_exit)));
+        }
+    }
+    text
 }
 
 fn is_fast(state: &NavState, _m: &Maneuver) -> bool {
@@ -198,6 +208,11 @@ pub fn action_cn(turn_type: &str, exit: i32) -> String {
 
 /// 告警文案（对齐 AlarmType.cn / Alarm.phrase，修正 nav-desktop 的"前方前方"瑕疵）
 pub fn alarm_phrase(a: &Alarm, units: Units) -> String {
+    alarm_phrase_at(a, a.dist_from_start, units)
+}
+
+/// 按距当前位置的距离 dist 生成告警文案（阈值与转向「现在」一致用 NOW_M）
+pub fn alarm_phrase_at(a: &Alarm, dist: f64, units: Units) -> String {
     let say = match a.alarm_type.as_str() {
         "speed_camera" => "前方有测速摄像头",
         "railway" => "前方有铁路道口，注意观察",
@@ -210,12 +225,12 @@ pub fn alarm_phrase(a: &Alarm, units: Units) -> String {
         "red_light_camera" => "前方有闯红灯摄像头",
         _ => "前方注意路况",
     };
-    if a.dist_from_start <= 60.0 {
+    if dist <= NOW_M {
         say.to_string()
     } else {
         // 去掉 say 前缀"前方"避免"前方500米前方有…"重复
         let core = say.strip_prefix("前方").unwrap_or(say);
-        format!("前方{}{}", spoken_distance(a.dist_from_start, units), core)
+        format!("前方{}{}", spoken_distance(dist, units), core)
     }
 }
 
@@ -247,5 +262,35 @@ mod tests {
             let reached = NEAR.iter().enumerate().filter(|(_, t)| dist <= **t).map(|(i, _)| i + 1).max().unwrap_or(0);
             assert_eq!(reached, expected, "dist={}", dist);
         }
+    }
+
+    #[test]
+    fn alarm_phrase_at_uses_distance_and_now_threshold() {
+        let a = Alarm {
+            alarm_type: "speed_camera".into(),
+            dist_from_start: 1000.0,
+            end_dist_from_start: -1.0,
+            dist_to: 0.0,
+        };
+        assert_eq!(alarm_phrase_at(&a, 500.0, Units::Metric), "前方500 米有测速摄像头");
+        assert_eq!(alarm_phrase_at(&a, 50.0, Units::Metric), "前方有测速摄像头");
+        // 70m 以内进入「现在」级别（与转向 NOW_M 一致）
+        assert_eq!(alarm_phrase_at(&a, 70.0, Units::Metric), "前方有测速摄像头");
+    }
+
+    #[test]
+    fn turn_phrase_then_only_when_gap_short() {
+        let m = Maneuver {
+            turn_type: "right".into(),
+            street: "A".into(),
+            dist_from_start: 1000.0,
+            ..Default::default()
+        };
+        let near = Maneuver { turn_type: "left".into(), dist_from_start: 1100.0, ..Default::default() };
+        let far = Maneuver { turn_type: "left".into(), dist_from_start: 1400.0, ..Default::default() };
+        let short = turn_phrase_with(Units::Metric, &m, 500.0, Some(&near));
+        assert!(short.contains("然后紧接着左转"), "{}", short);
+        let long = turn_phrase_with(Units::Metric, &m, 500.0, Some(&far));
+        assert!(!long.contains("然后紧接着"), "{}", long);
     }
 }

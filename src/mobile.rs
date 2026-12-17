@@ -284,7 +284,7 @@ impl MobileEngine {
         }
         if let Some(a) = &self.nav.alarm {
             let text = format!("注意：{}",
-                crate::voice::router::alarm_phrase(a, crate::core::units::Units::Metric));
+                crate::voice::router::alarm_phrase_at(a, a.dist_to, crate::core::units::Units::Metric));
             if self.voice_queue.len() < 8 && !self.voice_queue.contains(&text) {
                 self.voice_queue.push_back(text);
             }

@@ -81,6 +81,8 @@ fn engine() -> &'static Mutex<MobileEngine> {
 static NAV_ACTIVE: AtomicBool = AtomicBool::new(false);
 /// P1 #47：面板「条路线方案（点击切换）」按钮的轮转下标
 static ALT_NEXT: AtomicUsize = AtomicUsize::new(0);
+/// 当前选中的方案下标（供 route_status 显示真实方案名）
+static SELECTED_ALT: AtomicUsize = AtomicUsize::new(0);
 
 /// P1 #47：三方案缓存（供 select_alternative 切换）
 fn alternatives_slot() -> &'static Mutex<Vec<(String, f64, f64)>> {
@@ -453,8 +455,12 @@ pub fn render_obf_rgba(width: u32, height: u32) -> Result<(u32, u32, Vec<u8>), S
 
         // P2 #6：从 TileCache 取已缓存的瓦片叠加到地图帧
         let tile_fragments = tiles_overlay::collect_from_global(&settings, lat, lon, zoom, width, height);
-        // P2 #7：从 Terrain 缓存取已缓存的高程网格（阴影/等高线）
-        let terrain_fragments = tiles_overlay::collect_terrain_fragments(lat, lon, zoom, width, height);
+        // P2 #7：从 Terrain 缓存取已缓存的高程网格（阴影/等高线）；地形图层关闭时不取也不入队下载
+        let terrain_fragments = if layers.enabled("terrain") {
+            tiles_overlay::collect_terrain_fragments(lat, lon, zoom, width, height)
+        } else {
+            Vec::new()
+        };
 
         // P2 #33：若当前瓦片源是 MBTiles 且 bounds 显示开关开启，取其 bounds 用于画覆盖范围矩形
         let mbtiles_bounds = if settings.get_bool(ferrisnav::core::settings::K_SHOW_BOUNDS, true) {
@@ -1020,7 +1026,9 @@ fn plan_route_action() -> ActionOutcome {
     }
     let (vlat, vlon, _) = current_view();
     let from = gps_snapshot().map(|g| (g.0, g.1)).unwrap_or((vlat, vlon));
-    if !eng.plan(from, (dest.lat, dest.lon)) {
+    let vehicle = Settings::load().get(K_VEHICLE, "car");
+    let avoid = avoid_points_slot().lock().unwrap().clone();
+    if !eng.plan_with_profile(from, (dest.lat, dest.lon), &vehicle, &avoid) {
         return ActionOutcome::hint_only("路线：未找到可达路径".into());
     }
     // P0-2：本地路网规划失败时会转入异步 OSRM 兜底，此时 plan() 返回 true
@@ -1045,6 +1053,7 @@ fn plan_route_action() -> ActionOutcome {
         .collect();
     // P1 #47：缓存三方案供 select_alternative 切换
     *alternatives_slot().lock().unwrap() = alternatives;
+    SELECTED_ALT.store(0, Ordering::SeqCst);
     // P1 #46：公交方案（如 OBF 含公交索引）
     let transit_summary = eng.plan_transit(from, (dest.lat, dest.lon))
         .map(|s| format!("{}", s))
@@ -1065,7 +1074,7 @@ pub fn select_alternative(idx: usize) -> String {
     if idx >= alts.len() {
         return format!("方案 {} 不存在（共 {} 个）", idx + 1, alts.len());
     }
-    let (label, dist, time) = &alts[idx];
+    let (label, _, _) = &alts[idx];
     // 重新用选定 profile 规划（库层 plan_with_profile）
     let dest = match destination().lock().unwrap().clone() {
         Some(d) => d,
@@ -1073,6 +1082,7 @@ pub fn select_alternative(idx: usize) -> String {
     };
     let (vlat, vlon, _) = current_view();
     let from = gps_snapshot().map(|g| (g.0, g.1)).unwrap_or((vlat, vlon));
+    let vehicle = Settings::load().get(K_VEHICLE, "car");
     let mut eng = engine().lock().unwrap();
     let profile = match label.as_str() {
         "避开高速" => ferrisnav::route::astar::PlanProfile::NoHighway,
@@ -1081,11 +1091,18 @@ pub fn select_alternative(idx: usize) -> String {
     };
     let avoid = avoid_points_slot().lock().unwrap().clone();
     if let Some(graph) = eng.graph.as_ref() {
-        if let Some(route) = graph.plan_with_profile(from, (dest.lat, dest.lon), profile, "car", &avoid) {
+        if let Some(route) = graph.plan_with_profile(from, (dest.lat, dest.lon), profile, &vehicle, &avoid) {
+            let (total_distance, total_time) = (route.total_distance, route.total_time);
             eng.route = Some(route);
             eng.nav = ferrisnav::model::route::NavState::default();
+            // 出发前对齐 HUD 剩余里程/时间，并同步离线重规划所用的目的地
+            eng.nav.dist_remaining = total_distance;
+            eng.nav.eta_sec = total_time;
+            eng.destination = Some((dest.lat, dest.lon));
             eng.off_route_ticks = 0;
-            return format!("已切换到「{}」：{:.1} km / {:.0} min", label, dist / 1000.0, time / 60.0);
+            eng.route_source = "本地 A*".into();
+            SELECTED_ALT.store(idx, Ordering::SeqCst);
+            return format!("已切换到「{}」：{:.1} km / {:.0} min", label, total_distance / 1000.0, total_time / 60.0);
         }
     }
     format!("切换「{}」失败", label)
@@ -1201,6 +1218,7 @@ pub fn set_destination_point(name: &str, lat: f64, lon: f64) -> String {
         let mut eng = engine().lock().unwrap();
         eng.route = None;
         eng.nav = Default::default();
+        eng.destination = Some((lat, lon));
     }
     NAV_ACTIVE.store(false, Ordering::SeqCst);
     format!("已设终点：{}（{:.5}, {:.5}）", name, lat, lon)
@@ -1215,6 +1233,7 @@ pub fn set_route_destination(idx: usize) -> String {
         let mut eng = engine().lock().unwrap();
         eng.route = None;
         eng.nav = Default::default();
+        eng.destination = Some((hit.lat, hit.lon));
     }
     NAV_ACTIVE.store(false, Ordering::SeqCst);
     format!("已设终点：{}，点击右侧「路线」或「出发」规划", hit.name)
@@ -1285,10 +1304,13 @@ pub fn route_status() -> String {
         } else {
             format!(" · {}", eng.route_source)
         };
-        // P1 #47：显示当前方案（推荐/避开高速/最短距离）
+        // P1 #47：显示当前选中方案（推荐/避开高速/最短距离）
         let profile = alternatives_slot().lock().ok()
             .filter(|v| !v.is_empty())
-            .map(|v| format!(" · {}", v[0].0))
+            .map(|v| {
+                let i = SELECTED_ALT.load(Ordering::SeqCst).min(v.len() - 1);
+                format!(" · {}", v[i].0)
+            })
             .unwrap_or_default();
         format!(
             "路线 {} · 约 {:.0} min（待出发）{}{}",

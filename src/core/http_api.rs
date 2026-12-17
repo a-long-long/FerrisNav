@@ -10,6 +10,18 @@ use std::thread;
 /// 默认监听端口（对齐 Android ContentProvider 默认号段思路）
 pub const DEFAULT_PORT: u16 = 18790;
 
+/// 请求体上限（1 MiB），防止超大 Content-Length 耗尽内存
+const MAX_BODY_BYTES: usize = 1024 * 1024;
+
+/// 校验声明的请求体大小是否超限
+fn check_body_limit(body_len: usize) -> Result<(), ApiResponse> {
+    if body_len > MAX_BODY_BYTES {
+        Err(ApiResponse::json(413, r#"{"error":"payload_too_large"}"#))
+    } else {
+        Ok(())
+    }
+}
+
 /// API 请求（简化解析）
 #[derive(Clone, Debug, PartialEq)]
 pub struct ApiRequest {
@@ -56,7 +68,7 @@ pub fn parse_request(raw: &[u8]) -> Result<ApiRequest, String> {
 /// 序列化为 HTTP 响应字节
 pub fn serialize_response(resp: &ApiResponse) -> Vec<u8> {
     let status_text = match resp.status {
-        200 => "OK", 400 => "Bad Request", 404 => "Not Found",
+        200 => "OK", 400 => "Bad Request", 404 => "Not Found", 413 => "Payload Too Large",
         500 => "Internal Server Error", _ => "Unknown",
     };
     let mut out = format!(
@@ -109,14 +121,31 @@ fn handle_conn(mut stream: TcpStream, handler: &Handler) {
                 .and_then(|l| l.split(':').nth(1))
                 .and_then(|s| s.trim().parse::<usize>().ok())
                 .unwrap_or(0);
+            if let Err(resp) = check_body_limit(body_len) {
+                let _ = stream.write_all(&serialize_response(&resp));
+                return;
+            }
             let mut body = raw[pos + 4..].to_vec();
             while body.len() < body_len {
                 let n = match reader.read(&mut buf) {
-                    Ok(0) => break,
+                    Ok(0) => {
+                        // 客户端提前关闭：请求体不完整，拒收而不是带截断 body 继续处理
+                        let _ = stream.write_all(&serialize_response(
+                            &ApiResponse::bad_request("truncated_body")));
+                        return;
+                    }
                     Ok(n) => n,
-                    Err(_) => break,
+                    Err(_) => {
+                        let _ = stream.write_all(&serialize_response(
+                            &ApiResponse::bad_request("truncated_body")));
+                        return;
+                    }
                 };
                 body.extend_from_slice(&buf[..n]);
+                if let Err(resp) = check_body_limit(body.len()) {
+                    let _ = stream.write_all(&serialize_response(&resp));
+                    return;
+                }
             }
             raw.truncate(pos + 4);
             raw.extend_from_slice(&body);
@@ -230,5 +259,18 @@ mod tests {
         assert!(String::from_utf8_lossy(&resp.body).contains("ferrisnav"));
         // 端口可用性验证：我们确实绑定过随机端口
         assert!(port > 0);
+    }
+
+    #[test]
+    fn body_limit_rejects_oversized_and_truncation_returns_400() {
+        assert!(check_body_limit(0).is_ok());
+        assert!(check_body_limit(MAX_BODY_BYTES).is_ok());
+        let err = check_body_limit(MAX_BODY_BYTES + 1).unwrap_err();
+        assert_eq!(err.status, 413);
+        let text = String::from_utf8(serialize_response(&err)).unwrap();
+        assert!(text.starts_with("HTTP/1.1 413 Payload Too Large"));
+        let bad = ApiResponse::bad_request("truncated_body");
+        assert_eq!(bad.status, 400);
+        assert!(String::from_utf8_lossy(&bad.body).contains("truncated_body"));
     }
 }

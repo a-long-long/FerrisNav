@@ -115,6 +115,8 @@ struct PanelState {
     mbtiles_out_of_coverage: bool,
     /// P2 #29：是否已在 zoom 越界提示中
     mbtiles_zoom_out_of_range: bool,
+    /// 上次轮询时记录的当前瓦片源，用于切源时重置越界提示状态
+    mbtiles_seen_source: String,
     /// P1 对话框：Some 时 build_tab 渲染确认浮层（确定/取消），点击走 dispatch_dialog。
     dialog: Option<DialogKind>,
 }
@@ -184,6 +186,7 @@ impl Default for PanelState {
             export_res_idx: 0,
             mbtiles_out_of_coverage: false,
             mbtiles_zoom_out_of_range: false,
+            mbtiles_seen_source: String::new(),
             dialog: None,
         }
     }
@@ -1066,6 +1069,10 @@ pub fn panel_tab_for_control(text: &str) -> Option<&'static str> {
     if t.is_empty() || !ferrisnav::map::obf_poi::category_tags(t).is_empty() {
         return None;
     }
+    // 地图动作控件（map_action 精确匹配）不按「设置/语言」子串误判为打开面板
+    if t == "3D 视图设置…" || t == "语言切换" {
+        return None;
+    }
     if t.contains("收藏") {
         return Some("favorites");
     }
@@ -1109,6 +1116,7 @@ pub fn panel_tab_for_control(text: &str) -> Option<&'static str> {
 pub fn panel_open(tab: &str, input: &str) -> PanelView {
     let mut st = state().lock().unwrap();
     st.dialog = None;
+    st.settings_input_mode.clear();
     st.tab = if TAB_KEYS.contains(&tab) { tab.to_string() } else { "favorites".to_string() };
     if st.tab == "downloads" {
         st.input = st.download_filter.clone();
@@ -1126,6 +1134,7 @@ pub fn panel_tab(idx: usize) -> PanelView {
     let tab = TAB_KEYS.get(idx).copied().unwrap_or("favorites");
     let mut st = state().lock().unwrap();
     st.dialog = None;
+    st.settings_input_mode.clear();
     st.tab = tab.to_string();
     st.input = if tab == "downloads" { st.download_filter.clone() } else { String::new() };
     let mut v = build_tab(&mut st, tab);
@@ -1136,6 +1145,7 @@ pub fn panel_tab(idx: usize) -> PanelView {
 pub fn panel_close() -> PanelView {
     let mut st = state().lock().unwrap();
     st.dialog = None;
+    st.settings_input_mode.clear();
     PanelView::closed(None, false, false)
 }
 
@@ -1176,10 +1186,11 @@ pub fn panel_input(text: &str) -> PanelView {
         }
         "parking" => {
             st.input = input;
-            let (hint, _redraw) = add_parking(&mut st);
+            let (hint, redraw) = add_parking(&mut st);
             let mut v = build_tab(&mut st, "parking");
             v.open = true;
             v.hint = Some(hint);
+            v.redraw = redraw;
             v
         }
         "gpx" => {
@@ -1216,31 +1227,43 @@ pub fn panel_input(text: &str) -> PanelView {
         "settings" => {
             // P2 #11：自定义 XYZ 源 URL 输入提交
             if st.settings_input_mode == "tile_custom" {
-                st.settings_input_mode.clear();
                 st.input = input.clone();
-                let hint = if input.is_empty() {
-                    "已取消自定义瓦片源".into()
+                let (hint, redraw, done) = if input.is_empty() {
+                    ("已取消自定义瓦片源".to_string(), false, true)
                 } else if ferrisnav::map::tiles::Source::custom(&input).is_none() {
-                    format!("URL 非法：需含 {{z}}/{{x}}/{{y}} — {}", input)
+                    (format!("URL 非法：需含 {{z}}/{{x}}/{{y}} — {}", input), false, false)
                 } else {
                     // 写入设置并切换到 custom 源
                     let mut s = Settings::load();
                     s.put(ferrisnav::core::settings::K_TILE_CUSTOM, &input);
                     s.put(ferrisnav::core::settings::K_TILE, "custom");
                     s.save();
-                    format!("自定义瓦片源已设置：{}", input)
+                    (format!("自定义瓦片源已设置：{}", input), true, true)
                 };
+                if done {
+                    st.settings_input_mode.clear();
+                }
                 let mut v = build_tab(&mut st, "settings");
                 v.open = true;
                 v.hint = Some(hint);
-                v.redraw = !input.is_empty();
+                v.redraw = redraw;
                 return v;
             }
             // P2 #23：MBTiles 文件路径输入提交
             if st.settings_input_mode == "mbtiles_path" {
-                st.settings_input_mode.clear();
                 st.input = input.clone();
+                if input.is_empty() {
+                    st.settings_input_mode.clear();
+                    let mut v = build_tab(&mut st, "settings");
+                    v.open = true;
+                    v.hint = Some("已取消加载离线 MBTiles".into());
+                    return v;
+                }
                 let (hint, redraw) = super::tiles_overlay::register_mbtiles_file(&input);
+                // 仅在成功加载后退出输入模式；失败保留输入模式便于用户修正路径
+                if redraw {
+                    st.settings_input_mode.clear();
+                }
                 let mut v = build_tab(&mut st, "settings");
                 v.open = true;
                 v.hint = Some(hint);
@@ -1567,7 +1590,7 @@ pub fn panel_row_deleted(idx: usize) -> PanelView {
             if idx < parking.spots.len() {
                 let removed = parking.spots.remove(idx);
                 match parking.save() {
-                    Ok(()) => (format!("已删除停车点：{}", removed.name), false),
+                    Ok(()) => (format!("已删除停车点：{}", removed.name), true),
                     Err(e) => (format!("停车记录保存失败：{}", e), false),
                 }
             } else {
@@ -1682,15 +1705,15 @@ fn dispatch_action(st: &mut PanelState, tab: &str, act: &str) -> (String, bool, 
         }
         "parking" => {
             if act.starts_with("记录当前位置停车点") {
-                let (hint, _) = add_parking(st);
-                return (hint, false, false);
+                let (hint, redraw) = add_parking(st);
+                return (hint, redraw, false);
             }
             if act.starts_with("清空停车记录") {
                 let mut p = Parking::load();
                 let n = p.spots.len();
                 p.clear();
                 return match p.save() {
-                    Ok(()) => (format!("停车记录已清空（{} 条）", n), false, false),
+                    Ok(()) => (format!("停车记录已清空（{} 条）", n), true, false),
                     Err(e) => (format!("停车记录保存失败：{}", e), false, false),
                 };
             }
@@ -1812,7 +1835,7 @@ fn dispatch_action(st: &mut PanelState, tab: &str, act: &str) -> (String, bool, 
                 .map(|c| (c.lat, c.lon, c.poi.as_ref().map(|(n, _)| n.clone()).unwrap_or_else(|| "当前位置".into())))
                 .unwrap_or((0.0, 0.0, "当前位置".into()));
             if act.starts_with("设为终点") || act.starts_with("导航到") {
-                return (super::set_destination_point(&name, lat, lon), false, false);
+                return (super::set_destination_point(&name, lat, lon), true, false);
             }
             if act.starts_with("设为起点") {
                 let mut s = Settings::load();
@@ -1831,7 +1854,7 @@ fn dispatch_action(st: &mut PanelState, tab: &str, act: &str) -> (String, bool, 
                 if added { let _ = fav.save(); }
                 return (
                     if added { format!("已收藏：{}", name) } else { format!("已存在收藏：{}", name) },
-                    false, false,
+                    added, false,
                 );
             }
             if act.starts_with("避开此处道路") {
@@ -2104,11 +2127,19 @@ fn dispatch_settings(st: &mut PanelState, act: &str) -> (String, bool, bool) {
         return (format!("缓存上限：{} 文件", next as usize), false, false);
     }
     if act == "导出视野为 MBTiles" {
-        // P2 #37：把当前视野已缓存瓦片导出为 .mbtiles
+        // P2 #37：把当前视野已缓存瓦片导出为 .mbtiles（跨平台临时目录 + 唯一文件名，避免重复导出失败）
         let s = Settings::load();
         let (lat, lon, zoom) = super::current_view();
-        let out = format!("/tmp/ferrisnav-export-z{}-{:.4}-{:.4}.mbtiles", zoom as u32, lat, lon);
-        match super::tiles_overlay::export_viewport_to_mbtiles(&s, lat, lon, zoom, 1280, 800, &out) {
+        let ts = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_millis())
+            .unwrap_or(0);
+        let out = std::env::temp_dir().join(format!(
+            "ferrisnav-export-z{}-{:.4}-{:.4}-{}.mbtiles",
+            zoom as u32, lat, lon, ts
+        ));
+        let out_str = out.to_string_lossy().to_string();
+        match super::tiles_overlay::export_viewport_to_mbtiles(&s, lat, lon, zoom, 1280, 800, &out_str) {
             Ok((n, path)) => return (format!("已导出 {} 个瓦片到 {}", n, path), false, false),
             Err(e) => return (format!("导出失败: {}", e), false, false),
         }
@@ -2345,11 +2376,16 @@ fn confirm_dialog(st: &mut PanelState) -> (String, bool, bool) {
         DialogKind::LocateByCoord => {
             let parts: Vec<&str> = st.input.split(',').collect();
             if parts.len() != 2 {
+                // 输入非法时保留对话框与已输入文本，便于用户修正后重试
+                st.dialog = Some(DialogKind::LocateByCoord);
                 return ("坐标格式错误：需「纬度,经度」".into(), false, false);
             }
             let (lat, lon) = match (parts[0].trim().parse::<f64>(), parts[1].trim().parse::<f64>()) {
                 (Ok(a), Ok(b)) if (-85.0..=85.0).contains(&a) && (-180.0..=180.0).contains(&b) => (a, b),
-                _ => return ("坐标非法：纬度 ±85 / 经度 ±180".into(), false, false),
+                _ => {
+                    st.dialog = Some(DialogKind::LocateByCoord);
+                    return ("坐标非法：纬度 ±85 / 经度 ±180".into(), false, false);
+                }
             };
             let mut s = Settings::load();
             s.put_f64(K_LAT, lat);
@@ -2492,7 +2528,7 @@ fn add_parking(st: &mut PanelState) -> (String, bool) {
     match parking.save() {
         Ok(()) => {
             st.input.clear();
-            (format!("停车点已记录：{}（{:.5}, {:.5}）", name, lat, lon), false)
+            (format!("停车点已记录：{}（{:.5}, {:.5}）", name, lat, lon), true)
         }
         Err(e) => (format!("停车记录保存失败：{}", e), false),
     }
@@ -2727,6 +2763,14 @@ pub fn panel_poll() -> Option<PanelView> {
         changed = true;
     }
     let _ = remote.2;
+
+    // 切换/卸载 MBTiles 源后重置越界提示状态，使新源能重新提示
+    let cur_src = Settings::load().get(ferrisnav::core::settings::K_TILE, "");
+    if cur_src != st.mbtiles_seen_source {
+        st.mbtiles_seen_source = cur_src;
+        st.mbtiles_out_of_coverage = false;
+        st.mbtiles_zoom_out_of_range = false;
+    }
 
     // P2 #27：检查当前 MBTiles 视野是否越界（仅状态切换时提示，避免每帧刷屏）
     let (cur_lat, cur_lon, cur_zoom) = super::current_view();

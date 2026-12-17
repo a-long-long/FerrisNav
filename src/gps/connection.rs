@@ -7,7 +7,7 @@
 //
 // 蓝牙 SPP (bluer) 留到后续模块单独实现, 不影响本接口。
 
-use std::io::{BufRead, BufReader};
+use std::io::{BufRead, BufReader, ErrorKind};
 use std::net::TcpStream;
 use std::sync::mpsc::{self, Receiver};
 use std::thread;
@@ -46,6 +46,11 @@ impl GpsReader {
     }
 }
 
+/// 读取超时错误（Windows 为 TimedOut，Unix 常为 WouldBlock）
+fn is_read_timeout(e: &std::io::Error) -> bool {
+    matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut)
+}
+
 /// 连接到 TCP GPS 流 (例: gpsd 裸模式 / 蓝牙串口转发的 TCP)
 pub fn connect_tcp(host: &str, port: u16) -> Result<GpsReader, String> {
     let addr = format!("{}:{}", host, port);
@@ -58,21 +63,32 @@ pub fn connect_tcp(host: &str, port: u16) -> Result<GpsReader, String> {
     let label = format!("TCP {}", addr);
 
     let worker = thread::spawn(move || {
-        let reader = BufReader::new(stream);
-        for line in reader.lines() {
-            match line {
-                Ok(l) => {
+        let mut reader = BufReader::new(stream);
+        let mut line = String::new();
+        loop {
+            match reader.read_line(&mut line) {
+                Ok(0) => {
+                    let _ = tx.send(GpsEvent::Error("TCP 流已结束".into()));
+                    break;
+                }
+                Ok(_) => {
+                    let l = line.trim_end_matches(&['\r', '\n'][..]).to_string();
+                    line.clear();
+                    if l.is_empty() {
+                        continue;
+                    }
                     if tx.send(GpsEvent::Line(l)).is_err() {
                         break; // UI 已退出
                     }
                 }
+                // 读超时空等不应视为连接断开：保留已读到的半行继续等待下一条数据
+                Err(ref e) if e.kind() == ErrorKind::Interrupted || is_read_timeout(e) => continue,
                 Err(e) => {
                     let _ = tx.send(GpsEvent::Error(format!("读取错误: {}", e)));
                     break;
                 }
             }
         }
-        let _ = tx.send(GpsEvent::Error("TCP 流已结束".into()));
     });
 
     Ok(GpsReader {
@@ -156,4 +172,16 @@ fn to_nmea_latlon(v: f64) -> (String, &'static str) {
     let min = (abs - deg) * 60.0;
     // 纬度 ddmm.mmmm, 经度 dddmm.mmmm —— 这里统一按纬度处理 (2 位度)
     (format!("{:02}{:07.4}", deg as u32, min), hemi)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn read_timeout_kinds_are_not_fatal() {
+        assert!(is_read_timeout(&std::io::Error::new(ErrorKind::TimedOut, "timeout")));
+        assert!(is_read_timeout(&std::io::Error::new(ErrorKind::WouldBlock, "wouldblock")));
+        assert!(!is_read_timeout(&std::io::Error::new(ErrorKind::ConnectionReset, "reset")));
+    }
 }

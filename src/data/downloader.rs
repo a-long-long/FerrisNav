@@ -328,13 +328,41 @@ fn unzip_to_dir(zip: &Path, dir: &Path) -> Result<(), String> {
     let mut archive = zip::ZipArchive::new(file).map_err(|e| format!("zip 格式错误: {}", e))?;
     for i in 0..archive.len() {
         let mut entry = archive.by_index(i).map_err(|e| e.to_string())?;
-        let name = entry.name().rsplit('/').next().unwrap_or("");
-        if name.is_empty() { continue; }
-        let out = dir.join(name);
+        let name = match safe_zip_entry_name(entry.name())? {
+            Some(n) => n,
+            None => continue,
+        };
+        let out = dir.join(&name);
         let mut f = File::create(&out).map_err(|e| format!("创建 {} 失败: {}", name, e))?;
         std::io::copy(&mut entry, &mut f).map_err(|e| e.to_string())?;
     }
     Ok(())
+}
+
+/// 校验 zip 条目名并提取安全文件名：拒绝绝对路径、盘符、`..` 路径穿越；
+/// 目录条目返回 Ok(None)（跳过），普通条目返回最后一段文件名。
+fn safe_zip_entry_name(raw: &str) -> Result<Option<String>, String> {
+    if raw.is_empty() {
+        return Ok(None);
+    }
+    let normalized = raw.replace('\\', "/");
+    if normalized.starts_with('/') || normalized.contains(':') {
+        return Err(format!("非法 zip 条目路径: {}", raw));
+    }
+    if normalized.ends_with('/') {
+        return Ok(None); // 目录条目
+    }
+    let mut name: Option<&str> = None;
+    for comp in normalized.split('/') {
+        if comp.is_empty() || comp == "." {
+            continue;
+        }
+        if comp == ".." {
+            return Err(format!("非法 zip 条目路径: {}", raw));
+        }
+        name = Some(comp);
+    }
+    Ok(name.map(|s| s.to_string()))
 }
 
 /// 安装记录：base -> dd.MM.yyyy|sizeMb（对齐 MapUpdater.markInstalled）
@@ -382,6 +410,20 @@ mod tests {
         assert!(make("depth").download_url().contains("srtm=yes"));
         // 未知 type 走 standard
         assert!(make("custom").download_url().contains("standard=yes"));
+    }
+
+    #[test]
+    fn zip_entry_names_reject_traversal_and_absolute_paths() {
+        assert!(safe_zip_entry_name("../evil.obf").is_err());
+        assert!(safe_zip_entry_name("..\\evil.obf").is_err());
+        assert!(safe_zip_entry_name("a/../../evil.obf").is_err());
+        assert!(safe_zip_entry_name("/etc/passwd").is_err());
+        assert!(safe_zip_entry_name("C:\\Windows\\evil.dll").is_err());
+        assert!(safe_zip_entry_name("C:/Windows/evil.dll").is_err());
+        assert_eq!(safe_zip_entry_name("sub/dir/file.obf").unwrap().as_deref(), Some("file.obf"));
+        assert_eq!(safe_zip_entry_name("a\\b\\c.txt").unwrap().as_deref(), Some("c.txt"));
+        assert_eq!(safe_zip_entry_name("dir/").unwrap(), None);
+        assert_eq!(safe_zip_entry_name("").unwrap(), None);
     }
 
     #[test]

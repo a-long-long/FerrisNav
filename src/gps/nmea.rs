@@ -134,6 +134,22 @@ fn next_str<'a>(it: &mut impl Iterator<Item = &'a str>) -> &'a str {
     it.next().unwrap_or("")
 }
 
+/// 把「数值,单位字母」交替的字段流规整为逐值序列（标准 NMEA 数值后常跟单位字母，
+/// 如 VLW 的 N、MDA 的 I/B/C；无单位的旧格式同样适用）。
+/// 空字段表示缺省值占一个值位，纯字母字段视为单位跳过。
+fn value_stream<'a>(it: impl Iterator<Item = &'a str>) -> Vec<Option<f64>> {
+    let mut out = Vec::new();
+    for s in it {
+        let t = s.trim();
+        if t.is_empty() {
+            out.push(None);
+        } else if let Ok(v) = t.parse::<f64>() {
+            out.push(Some(v));
+        }
+    }
+    out
+}
+
 /// NMEA 经纬度转换: ddmm.mmmm (纬度) / dddmm.mmmm (经度)
 ///  hemisphere: 'N'/'S' 或 'E'/'W'
 fn nmea_latlon(raw: &str, hemisphere: &str) -> Option<f64> {
@@ -367,13 +383,13 @@ fn parse_hdt<'a>(mut it: impl Iterator<Item = &'a str>, gps: &mut GpsInfo) {
     }
 }
 
-// VLW: $..VLW,water_leg_nm,water_total_nm,ground_leg_nm,ground_total_nm*cs
+// VLW: $..VLW,water_total_nm,N,ground_total_nm,N,water_reset_nm,N,ground_reset_nm,N*cs
 // 累计里程（全海里，ground_total 优先，water_total 兜底；1 nm = 1.852 km）
-fn parse_vlw<'a>(mut it: impl Iterator<Item = &'a str>, gps: &mut GpsInfo) {
-    let _water_leg_nm = next_f64(&mut it);
-    let water_total_nm = next_f64(&mut it);
-    let _ground_leg_nm = next_f64(&mut it);
-    let ground_total_nm = next_f64(&mut it);
+// 标准语句每值后跟单位 N；兼容无单位旧格式
+fn parse_vlw<'a>(it: impl Iterator<Item = &'a str>, gps: &mut GpsInfo) {
+    let vals = value_stream(it);
+    let water_total_nm = vals.first().copied().flatten();
+    let ground_total_nm = vals.get(1).copied().flatten();
     // 优先地面累计里程，其次水面累计里程
     let total_nm = ground_total_nm.or(water_total_nm);
     if let Some(nm) = total_nm {
@@ -381,16 +397,17 @@ fn parse_vlw<'a>(mut it: impl Iterator<Item = &'a str>, gps: &mut GpsInfo) {
     }
 }
 
-// MDA: $..MDA,pressure_inHg,pressure_bar,air_temp_C,water_temp_C,humidity,...*cs
-// 气象数据——气压 + 气温
-fn parse_mda<'a>(mut it: impl Iterator<Item = &'a str>, gps: &mut GpsInfo) {
-    let _pressure_inhg = next_f64(&mut it);
-    let pressure_bar = next_f64(&mut it);
-    let air_temp = next_f64(&mut it);
+// MDA: $..MDA,pressure_inHg,I,pressure_bar,B,air_temp_C,C,water_temp_C,C,...*cs
+// 气象数据——气压 + 气温；标准语句每值后跟单位字母（I/B/C），兼容无单位旧格式
+fn parse_mda<'a>(it: impl Iterator<Item = &'a str>, gps: &mut GpsInfo) {
+    let vals = value_stream(it);
+    let pressure_inhg = vals.first().copied().flatten();
+    let pressure_bar = vals.get(1).copied().flatten();
+    let air_temp = vals.get(2).copied().flatten();
     if let Some(p) = pressure_bar {
         // bar → hPa（1 bar = 1000 hPa）
         gps.pressure_hpa = p * 1000.0;
-    } else if let Some(inhg) = _pressure_inhg {
+    } else if let Some(inhg) = pressure_inhg {
         // inHg → hPa（1 inHg = 33.8639 hPa）
         gps.pressure_hpa = inhg * 33.8639;
     }
@@ -871,11 +888,10 @@ mod tests {
         assert!((gps.track_deg - 45.0).abs() < 1e-6, "真航向应为 45°");
     }
 
-    /// P1 #44：VLW 累计里程（ground_total 优先，1 nm = 1.852 km）
+    /// P1 #44：VLW 累计里程（标准单位格式：water_total,N,ground_total,N,...）
     #[test]
     fn test_vlw_basic() {
-        // $..VLW,water_leg_nm,water_total_nm,ground_leg_nm,ground_total_nm
-        let line = "$GNVLW,0.5,8.0,0.5,10.0\r\n";
+        let line = "$GNVLW,0.5,N,10.0,N,0.2,N,0.3,N\r\n";
         let mut gps = GpsInfo::default();
         parse_nmea(line, &mut gps);
         assert!((gps.trip_km - 10.0 * 1.852).abs() < 1e-6, "10 海里 = 18.52 km");
@@ -884,30 +900,48 @@ mod tests {
     /// P1 #44：VLW ground_total 为空时用 water_total 兜底
     #[test]
     fn test_vlw_water_fallback() {
-        let line = "$GNVLW,0.5,10.0,,\r\n";
+        let line = "$GNVLW,10.0,N,,N,,N,,N\r\n";
         let mut gps = GpsInfo::default();
         parse_nmea(line, &mut gps);
         assert!((gps.trip_km - 10.0 * 1.852).abs() < 1e-6, "water_total 兜底");
     }
 
-    /// P1 #44：MDA 气象数据——气压 + 气温
+    /// P2：VLW 无单位旧格式仍兼容
+    #[test]
+    fn test_vlw_legacy_without_units() {
+        let line = "$GNVLW,0.5,8.0,0.5,10.0\r\n";
+        let mut gps = GpsInfo::default();
+        parse_nmea(line, &mut gps);
+        assert!((gps.trip_km - 8.0 * 1.852).abs() < 1e-6, "ground_total 8 海里");
+    }
+
+    /// P1 #44：MDA 气象数据——标准单位格式（pressure_inHg,I,pressure_bar,B,air_temp_C,C）
     #[test]
     fn test_mda_basic() {
-        // $..MDA,pressure_inHg,pressure_bar,air_temp_C,...
-        let line = "$GNMDA,29.92,1.013,25.0,,,,,,,\r\n";
+        let line = "$GNMDA,29.92,I,1.013,B,25.0,C,,,,,,,,,,,,,,,\r\n";
         let mut gps = GpsInfo::default();
         parse_nmea(line, &mut gps);
         assert!((gps.pressure_hpa - 1013.0).abs() < 1.0, "气压应为 1013 hPa");
         assert!((gps.temp_c - 25.0).abs() < 1e-6, "气温应为 25°C");
     }
 
-    /// P1 #44：MDA 无 bar 字段时用 inHg 换算
+    /// P1 #44：MDA 无 bar 字段时用 inHg 换算（bar 字段空但保留单位 B）
     #[test]
     fn test_mda_inhg_fallback() {
-        let line = "$GNMDA,29.92,,25.0,,,,,,,\r\n";
+        let line = "$GNMDA,29.92,I,,B,25.0,C,,,,,,,,,,,,,,,\r\n";
         let mut gps = GpsInfo::default();
         parse_nmea(line, &mut gps);
         assert!((gps.pressure_hpa - 29.92 * 33.8639).abs() < 1.0, "inHg → hPa 换算");
+        assert!((gps.temp_c - 25.0).abs() < 1e-6);
+    }
+
+    /// P2：MDA 无单位旧格式仍兼容
+    #[test]
+    fn test_mda_legacy_without_units() {
+        let line = "$GNMDA,29.92,1.013,25.0,,,,,,,\r\n";
+        let mut gps = GpsInfo::default();
+        parse_nmea(line, &mut gps);
+        assert!((gps.pressure_hpa - 1013.0).abs() < 1.0);
         assert!((gps.temp_c - 25.0).abs() < 1e-6);
     }
 
