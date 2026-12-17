@@ -129,9 +129,12 @@ pub fn render_to_image(input: &OffscreenMapInput) -> Result<RgbaImage, String> {
         h as f32,
     );
 
+    // P4：本帧读取_poi.show / map.lang（注册表可编辑设置，之前无运行时消费者）。
+    let frame_settings = crate::core::settings::Settings::load();
+    let show_poi = frame_settings.get_bool(crate::core::settings::K_SHOW_POI, true);
+    let map_lang_raw = frame_settings.get(crate::core::settings::K_MAPLANG, "zh_CN");
     // P2 #19：3D 透视相机（pitch=90° 退化为 2D 正射）
-    let pitch = crate::core::settings::Settings::load()
-        .get_f64(crate::core::settings::K_PITCH, 90.0);
+    let pitch = frame_settings.get_f64(crate::core::settings::K_PITCH, 90.0);
     let cam = if pitch < 89.9 {
         Some(crate::map::perspective::Perspective::new(
             w as f64 / 2.0, h as f64 / 2.0, h as f64,
@@ -193,17 +196,30 @@ pub fn render_to_image(input: &OffscreenMapInput) -> Result<RgbaImage, String> {
         }
     }
 
+    // P4：map.lang → 注记语言。"auto" 跟随 UI 语言；其余 zh_CN/en 归一为 zh/en。
+    let map_lang = match map_lang_raw.as_str() {
+        "en" | "en-US" => "en",
+        "auto" => {
+            if crate::core::i18n::current_language(&frame_settings) == crate::core::i18n::LANG_EN_US {
+                "en"
+            } else {
+                "zh"
+            }
+        }
+        _ => "zh",
+    };
+
     // 2c. P0 #2: 路名/POI 文字注记（带避让格）
     if layer_on("labels") {
         if let Some(obf) = input.obf_file {
             crate::map::text::draw_labels(
-                &mut img, input.obf_objects, obf, &proj, input.night, input.style,
+                &mut img, input.obf_objects, obf, &proj, input.night, input.style, map_lang,
             );
         }
     }
 
-    // 2d. P1 #5: 官方 SVG POI 图标落地
-    if layer_on("poi_icons") {
+    // 2d. P1 #5: 官方 SVG POI 图标落地（P4：受 poi.show 设置控制）
+    if layer_on("poi_icons") && show_poi {
         if let Some(obf) = input.obf_file {
             draw_poi_icons(&mut img, input.obf_objects, obf, &proj);
         }

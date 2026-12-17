@@ -2,8 +2,8 @@ use ferrisnav::core::daynight;
 use ferrisnav::core::grid::{format_label, GridMode};
 use ferrisnav::core::offscreen_map::{render_to_rgba, set_view_rotate, OffscreenMapInput};
 use ferrisnav::core::settings::{
-    Settings, K_APPLY_IF, K_DAYNIGHT, K_FAV_SHOW, K_GPX_SHOW, K_GRID, K_GRID_MODE, K_LAT, K_LON,
-    K_MAPDIR, K_MARKERS_SHOW, K_OBF_MAP, K_PITCH, K_STYLE, K_VEHICLE, K_VOICE, K_ZOOM,
+    Settings, K_APPLY_IF, K_DAYNIGHT, K_FAV_SHOW, K_GPX_SHOW, K_GRID, K_GRID_MODE, K_HUD_LAYOUT,
+    K_LAT, K_LON, K_MAPDIR, K_MARKERS_SHOW, K_OBF_MAP, K_PITCH, K_STYLE, K_VEHICLE, K_VOICE, K_ZOOM,
 };
 use ferrisnav::data::favorites::Favorites;
 use ferrisnav::data::search_history::SearchHistory;
@@ -331,15 +331,23 @@ fn active_obf_name() -> String {
 }
 
 /// 供桌面端坐标读数卡使用：(坐标文本, zoom/数据源文本)。
+/// P4：ui.hudLayout = phone（紧凑 4 位小数） / desktop（详细 5 位 + 布局标记）。
 #[allow(dead_code)]
 pub fn view_status() -> (String, String) {
     let s = Settings::load();
     let (lat, lon, zoom) = current_view();
+    let desktop = s.get(K_HUD_LAYOUT, "phone") == "desktop";
     let coord = match grid_mode_of(&s) {
         Some(m) => format_label(lat, lon, m),
-        None => format!("{:.5}°N  {:.5}°E", lat, lon),
+        None if desktop => format!("{:.5}°N  {:.5}°E", lat, lon),
+        None => format!("{:.4}°N {:.4}°E", lat, lon),
     };
-    (coord, format!("zoom {:.0} · {}", zoom, active_obf_name()))
+    let info = if desktop {
+        format!("桌面 HUD · zoom {:.0} · {}", zoom, active_obf_name())
+    } else {
+        format!("z{:.0} · {}", zoom, active_obf_name())
+    };
+    (coord, info)
 }
 
 /// 真实 OBF 地图帧的公共实现（手机端 480×640 / 桌面端 1280×800 共用）。
@@ -1220,17 +1228,22 @@ pub fn route_status() -> String {
     let Some(r) = &eng.route else {
         return "尚未规划路线".into();
     };
+    // P4：ui.hudLayout = desktop 时 HUD 文案保留完整路名/转向上文；phone 走紧凑格式。
+    let hud_desktop = Settings::load().get(K_HUD_LAYOUT, "phone") == "desktop";
     if NAV_ACTIVE.load(Ordering::SeqCst) {
         let n = &eng.nav;
         // P1 #43：状态前缀——到达 / 偏航 / 超速
         let prefix = ferrisnav::route::navigator::status_prefix(n);
         // P1 #39：turn-by-turn HUD——剩余 + ETA + 当前路名 + 下一转向距离
-        let street = if n.current_street.is_empty() {
+        // P4：phone 紧凑布局隐藏路名/下一转向细节，只留距离/ETA/速度。
+        let street = if !hud_desktop || n.current_street.is_empty() {
             String::new()
         } else {
             format!(" · {}", n.current_street)
         };
-        let next_turn = if n.dist_to_next > 5.0 {
+        let next_turn = if !hud_desktop {
+            String::new()
+        } else if n.dist_to_next > 5.0 {
             format!(" · 下一转向 {}", panel::route_distance_text(n.dist_to_next))
         } else if n.dist_to_next > 0.0 {
             " · 即将转向".into()

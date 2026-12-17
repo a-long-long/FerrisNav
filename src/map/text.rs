@@ -510,6 +510,59 @@ fn best_name(obj: &MapObject) -> Option<&str> {
         .filter(|s| !s.is_empty())
 }
 
+/// P4 map.lang：构建 OBF name rule id → tag 的查找表（如 `name:en`、`name:zh`）。
+/// OBF 里 `MapObject.names` 存的是 (rule id, 值)，需经 map_index 的 encoding rules 还原成 tag。
+pub fn build_name_tags(obf: &ObfFile) -> HashMap<u32, String> {
+    let mut map = HashMap::new();
+    for idx in &obf.map_indexes {
+        for rule in &idx.rules {
+            if !rule.tag.is_empty() {
+                map.insert(rule.id, rule.tag.clone());
+            }
+        }
+    }
+    map
+}
+
+/// P4 map.lang：按目标语言从对象名里挑一个最合适的名字。
+/// `lang` 为 "en" 时优先 `name:en*`；"zh"（默认）优先 `name:zh*`/本地 type 0`。
+/// 目标语言缺失时双向回退，保证总能显示一个名字。
+fn best_name_for_lang<'a>(
+    obj: &'a MapObject,
+    name_tags: &HashMap<u32, String>,
+    lang: &str,
+) -> Option<&'a str> {
+    if obj.names.is_empty() {
+        return None;
+    }
+    let is_en = lang == "en";
+    let wanted: &[&str] = if is_en {
+        &["name:en", "name:en-US", "name:en-GB", "name:english"]
+    } else {
+        &["name:zh", "name:zh-Hans", "name:zh-CN", "name:chinese"]
+    };
+    // 1) 目标语言的显式 tag
+    for (rid, val) in &obj.names {
+        if val.is_empty() { continue; }
+        if let Some(tag) = name_tags.get(rid) {
+            if wanted.iter().any(|w| tag.eq_ignore_ascii_case(w)) {
+                return Some(val.as_str());
+            }
+        }
+    }
+    // 2) 目标语言为 en 时，英文 OBF 常把默认 name 就是英文；取 tag=="name" 或 type 0
+    if is_en {
+        for (rid, val) in &obj.names {
+            if val.is_empty() { continue; }
+            if name_tags.get(rid).map(|t| t == "name").unwrap_or(false) {
+                return Some(val.as_str());
+            }
+        }
+    }
+    // 3) 通用回退：本地 type 0 → 第一条非空
+    best_name(obj)
+}
+
 /// 对象优先级：道路（非面）10，面（城市/水域）20；名字短者在同优先级内更靠前
 fn object_priority(obj: &MapObject) -> u8 {
     if obj.area { 20 } else { 10 }
@@ -559,7 +612,10 @@ pub fn draw_labels(
     proj: &Proj,
     night: bool,
     style: Option<&RenderStyle>,
+    map_lang: &str,
 ) {
+    // P4：按 map.lang 选注记语言；预先构建 rule id → tag 表，避免逐对象扫描 rules。
+    let name_tags = build_name_tags(obf);
     let font_path = "res/fonts/DroidSansFallback.ttf";
     let tr = match TextRenderer::from_ttf_path(font_path) {
         Some(t) => t,
@@ -597,7 +653,7 @@ pub fn draw_labels(
     let mut candidates: Vec<LabelCandidate> = Vec::new();
     for &i in &unique_feature_indices(objects) {
         let obj = &objects[i];
-        let name = match best_name(obj) {
+        let name = match best_name_for_lang(obj, &name_tags, map_lang) {
             Some(n) => n,
             None => continue,
         };
@@ -847,5 +903,37 @@ mod tests {
         }
         assert!(p.cross.lookup(600).is_none(), "过期条目应被清理");
         assert!(p.cross.lookup(601).is_some(), "活跃条目应保留");
+    }
+
+    #[test]
+    fn map_lang_selects_name_by_tag() {
+        // P4：rule id → tag 映射后，en 选 name:en，zh 选 name:zh；缺失时回退。
+        let mut tags = HashMap::new();
+        tags.insert(10u32, "name".to_string());       // type 0（本地）
+        tags.insert(11u32, "name:zh".to_string());
+        tags.insert(12u32, "name:en".to_string());
+        let obj = MapObject {
+            points: vec![(0.0, 0.0)],
+            types: vec![1],
+            names: vec![
+                (10, "北京".into()),
+                (11, "北京".into()),
+                (12, "Beijing".into()),
+            ],
+            area: false,
+            id: 0,
+        };
+        assert_eq!(best_name_for_lang(&obj, &tags, "en"), Some("Beijing"));
+        assert_eq!(best_name_for_lang(&obj, &tags, "zh"), Some("北京"));
+
+        // 英文缺失时回退到本地 type 0，不返回空。
+        let zh_only = MapObject {
+            names: vec![(10, "上海".into()), (11, "上海".into())],
+            ..obj.clone()
+        };
+        assert_eq!(best_name_for_lang(&zh_only, &tags, "en"), Some("上海"));
+        // 完全没有 name 的对象返回 None。
+        let nameless = MapObject { names: vec![], ..obj.clone() };
+        assert_eq!(best_name_for_lang(&nameless, &tags, "en"), None);
     }
 }
