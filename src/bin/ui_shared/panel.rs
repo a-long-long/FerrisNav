@@ -596,6 +596,8 @@ fn build_tab(st: &mut PanelState, tab: &str) -> PanelView {
                 super::satellite_summary(),
                 // P2 #39：传感器状态行
                 format!("传感器：{}", super::sensor_status_summary()),
+                // P1 #48：搜索结果计数行
+                super::search_result_summary(),
             ];
             lines.append(&mut mb_meta_lines);
             // P2 #24：为每个已注册的离线 MBTiles 源生成切换按钮

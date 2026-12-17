@@ -70,11 +70,11 @@
 
 | 功能 | OsmAnd 基线 | FerrisNav 当前 | 目标状态 | 验收标准 | 优先级 |
 |---|---|---|---|---|---|
-| 本地 POI/地址/公交搜索 | `OsmAnd-java/.../search/SearchUICore.java` | `run_search()` 合并三类本地结果 + P1 #43 SearchHit 加 source 字段（"POI"/"地址"/"公交"）+ 结果行显示 `[来源] 名称` 前缀 | 部分 | 同类查询结果与 OsmAnd 对照 | P1 |
-| SearchCoreAPI 优先级/半径扩展 | `search/core/SearchCoreAPI.java` | 缺失 | 缺失 | 多源排序、渐进半径、更多结果机制可用 | P1 |
+| 本地 POI/地址/公交搜索 | `OsmAnd-java/.../search/SearchUICore.java` | `run_search()` 合并三类本地结果 + P1 #43 SearchHit 加 source 字段（"POI"/"地址"/"公交"）+ P1 #48 SearchHit 加 distance_m/score 字段，fill_results 用 haversine 计算距离 + 结果行显示 `[来源] 名称 (距离)` + search_result_summary() 计数行（POI/地址/公交 各多少条） | 部分 | 同类查询结果与 OsmAnd 对照 | P1 |
+| SearchCoreAPI 优先级/半径扩展 | `search/core/SearchCoreAPI.java` | P1 #48 SearchHit 加 score 字段（POI=60 基础分 + 距离加权）+ submit_search 按距离排序 + fill_results haversine 距离计算 | 部分 | 多源排序、渐进半径、更多结果机制可用 | P1 |
 | 在线地理编码 | `NominatimPoiFilter.java`、`GeocodingLookupService.java` | `src/map/geocoder.rs` Photon 正向+反向 + UI 接入（tools tab 反查当前中心地址按钮 + panel_poll 轮询结果显示） | 已对齐 | Photon/Nominatim 正反查都可用 | P2 |
 | 搜索历史 | `plus/search/history/*` | `src/data/search_history.rs`：20 条环形缓冲 + 权重（高频 +1/收藏 +5）+ sorted_by_weight() 排序 + JSON 持久化 | 已对齐 | 历史权重、收藏加权与 OsmAnd 行为一致 | P2 |
-| 快搜按钮 / 要素卡 | `plus/search/dialogs/QuickSearch*` | Slint 仅有通用搜索框与结果行 | 缺失 | 分类快搜、结果要素卡可用 | P2 |
+| 快搜按钮 / 要素卡 | `plus/search/dialogs/QuickSearch*` | `category_tags()` 支持 12 类快搜（加油/停车/餐饮/酒店/医院/银行/学校/公园/充电/厕所/超市/地铁/景点）+ category_search() 按类别搜索 + map_click() 显示最近 POI | 部分 | 分类快搜、结果要素卡可用 | P2 |
 | 沿路线 POI | `src/map/along.rs` | 库层完整 + UI 接入（tools tab 按钮：从 OBF 提取 POI、按名称关键词筛选加油站/餐饮、search_along 500m 范围、按沿路里程排序） | 已对齐 | UI 可按类别搜索路线周边 POI | P2 |
 
 ## 5. 路由

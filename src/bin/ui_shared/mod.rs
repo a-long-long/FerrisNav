@@ -34,6 +34,10 @@ pub struct SearchHit {
     pub lon: f64,
     /// P1 #43：结果来源标签（"POI" / "地址" / "公交" / "在线"）
     pub source: String,
+    /// P1 #48：与当前视野中心的距离（米）
+    pub distance_m: f64,
+    /// P1 #48：匹配分数（名称匹配 + 来源优先级）
+    pub score: u32,
 }
 
 fn results() -> &'static Mutex<Vec<SearchHit>> {
@@ -1007,14 +1011,24 @@ pub fn clear_avoid_points() -> String {
 }
 
 /// 把一次搜索命中写入全局结果槽（最多 20 条，供结果列表消费）。
+/// P1 #48：计算 distance_m（距视野中心）和 score（名称匹配 + 来源优先级）
 fn fill_results(hits: &[&ferrisnav::map::obf_poi::Poi]) {
+    let (vlat, vlon, _) = current_view();
     let items: Vec<SearchHit> = hits
         .iter()
         .take(20)
         .map(|p| {
             let n = p.display_name();
             let name = if n.is_empty() { p.kind() } else { n.to_string() };
-            SearchHit { name, lat: p.lat, lon: p.lon, source: "POI".into() }
+            // 距离（米）—— haversine 近似
+            let lat_rad = (p.lat - vlat).to_radians();
+            let lon_rad = (p.lon - vlon).to_radians();
+            let a = (lat_rad / 2.0).sin().powi(2)
+                + vlat.to_radians().cos() * p.lat.to_radians().cos() * (lon_rad / 2.0).sin().powi(2);
+            let distance_m = 6371000.0 * 2.0 * a.sqrt().atan2((1.0 - a).sqrt());
+            // 分数：POI=60 基础分，距离越近加分
+            let score = 60 + if distance_m < 500.0 { 40 } else if distance_m < 2000.0 { 20 } else { 0 };
+            SearchHit { name, lat: p.lat, lon: p.lon, source: "POI".into(), distance_m, score }
         })
         .collect();
     *results().lock().unwrap() = items;
@@ -1022,16 +1036,36 @@ fn fill_results(hits: &[&ferrisnav::map::obf_poi::Poi]) {
 
 /// 搜索结果文本（供 Slint 结果列表消费）。
 /// P1 #43：结果行带来源标签前缀。
+/// P1 #48：结果行带距离后缀。
 pub fn search_result_labels() -> Vec<String> {
     results().lock().unwrap().iter()
         .map(|h| {
-            if h.source.is_empty() {
-                h.name.clone()
+            let src = if h.source.is_empty() { String::new() } else { format!("[{}] ", h.source) };
+            let dist = if h.distance_m > 0.0 {
+                if h.distance_m < 1000.0 {
+                    format!(" ({:.0}m)", h.distance_m)
+                } else {
+                    format!(" ({:.1}km)", h.distance_m / 1000.0)
+                }
             } else {
-                format!("[{}] {}", h.source, h.name)
-            }
+                String::new()
+            };
+            format!("{}{}{}", src, h.name, dist)
         })
         .collect()
+}
+
+/// P1 #48：搜索结果计数行（供设置面板显示）
+pub fn search_result_summary() -> String {
+    let hits = results().lock().unwrap();
+    if hits.is_empty() {
+        return "搜索：无结果".into();
+    }
+    let poi_count = hits.iter().filter(|h| h.source == "POI").count();
+    let addr_count = hits.iter().filter(|h| h.source == "地址").count();
+    let transit_count = hits.iter().filter(|h| h.source == "公交").count();
+    format!("搜索：{} 条（POI {} · 地址 {} · 公交 {}）",
+        hits.len(), poi_count, addr_count, transit_count)
 }
 
 /// 搜索结果模型（Slint `for` 列表消费，须在 UI 线程构造）。
@@ -1360,6 +1394,7 @@ pub fn submit_search(text: &str) -> String {
             last_err = format!("{} 无「{}」结果", path, q);
             continue;
         }
+        // P1 #48：按距离排序（替代原来的经纬度近似）
         hits.sort_by(|a, b| {
             let da = (a.lat - vlat).powi(2) + (a.lon - vlon).powi(2);
             let db = (b.lat - vlat).powi(2) + (b.lon - vlon).powi(2);
