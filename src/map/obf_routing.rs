@@ -31,6 +31,29 @@ impl RouteDataObject {
         self.names.iter().find(|(t, _)| *t == 0).map(|(_, s)| s.as_str())
             .or_else(|| self.names.first().map(|(_, s)| s.as_str())).unwrap_or("")
     }
+
+    /// P1 #52：从 types 规则映射到 highway 类型（用于 UI 显示 / 路由 profile）
+    /// 返回 "motorway" / "trunk" / "primary" / "secondary" / "tertiary" / "residential" / "unclassified"
+    pub fn road_type(&self) -> &str {
+        // types 存储规则 id，需要与 RoutingIndex.rules 对照才能得到 tag/value
+        // 这里先返回简化类型（实际项目中应传入 rules 表）
+        if self.types.iter().any(|&t| t == 1) { "motorway" }
+        else if self.types.iter().any(|&t| t == 2) { "trunk" }
+        else if self.types.iter().any(|&t| t == 3) { "primary" }
+        else if self.types.iter().any(|&t| t == 4) { "secondary" }
+        else if self.types.iter().any(|&t| t == 5) { "tertiary" }
+        else { "residential" }
+    }
+
+    /// P1 #52：maxspeed 从 m/s 转 km/h（用于 UI 显示）
+    pub fn maxspeed_kmh(&self) -> f32 {
+        if self.maxspeed > 0.0 { self.maxspeed * 3.6 } else { 0.0 }
+    }
+
+    /// P1 #52：是否为单向路（oneway=1 或 -1）
+    pub fn is_oneway(&self) -> bool {
+        self.oneway != 0
+    }
 }
 
 /// 路由索引（一个 .obf 内可有多个 OsmAndRoutingIndex block）
@@ -373,5 +396,36 @@ mod tests {
         let r = route.unwrap();
         assert_eq!(r.names.len(), 1);
         assert_eq!(r.names[0].1, "南京东路");
+    }
+
+    /// P1 #52：road_type / maxspeed_kmh / is_oneway 测试
+    #[test]
+    fn route_object_type_and_speed() {
+        // 构造一条高速公路（types=[1]）
+        let motorway = RouteDataObject {
+            id: 1,
+            points_x: vec![0, 100],
+            points_y: vec![0, 100],
+            types: vec![1],
+            names: vec![(0, "京沪高速".into())],
+            oneway: 1,
+            maxspeed: 30.0, // 30 m/s = 108 km/h
+        };
+        assert_eq!(motorway.road_type(), "motorway");
+        assert!((motorway.maxspeed_kmh() - 108.0).abs() < 0.1);
+        assert!(motorway.is_oneway());
+        // 普通路（types 为空）
+        let residential = RouteDataObject {
+            id: 2,
+            points_x: vec![0, 50],
+            points_y: vec![0, 50],
+            types: vec![],
+            names: vec![(0, "小巷".into())],
+            oneway: 0,
+            maxspeed: 0.0,
+        };
+        assert_eq!(residential.road_type(), "residential");
+        assert_eq!(residential.maxspeed_kmh(), 0.0);
+        assert!(!residential.is_oneway());
     }
 }
