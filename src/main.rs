@@ -555,7 +555,14 @@ fn test_astar(path: Option<&str>) {
     println!("起终点: ({:.5},{:.5}) → ({:.5},{:.5})", a.0, a.1, b.0, b.1);
     match graph.plan(a, b) {
         Some(r) => {
-            println!("✓ 路径找到: {} 点, {:.1} m, {:.1} s", r.points.len(), r.total_distance, r.total_time);
+            // P1 #46：输出距离/时间/平均速度/点数 4 项统计
+            let avg_speed_kmh = if r.total_time > 0.1 {
+                r.total_distance / r.total_time * 3.6
+            } else {
+                0.0
+            };
+            println!("✓ 路径找到: {} 点, {:.1} m, {:.1} s, 均速 {:.1} km/h",
+                r.points.len(), r.total_distance, r.total_time, avg_speed_kmh);
             for (i, &p) in r.points.iter().enumerate().take(5) {
                 println!("  [{}] ({:.5},{:.5})", i, p.0, p.1);
             }

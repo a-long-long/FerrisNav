@@ -931,12 +931,17 @@ fn plan_route_action() -> ActionOutcome {
     let alt_summary: Vec<String> = alternatives.iter()
         .map(|(label, dist, time)| format!("{}：{:.1} km / {:.0} min", label, dist / 1000.0, time / 60.0))
         .collect();
+    // P1 #46：公交方案（如 OBF 含公交索引）
+    let transit_summary = eng.plan_transit(from, (dest.lat, dest.lon))
+        .map(|s| format!("{}", s))
+        .unwrap_or_else(|| "公交：无可用线路".into());
     ActionOutcome::redraw(format!(
-        "路线：{:.1} km / {:.0} min → {}\n{}",
+        "路线：{:.1} km / {:.0} min → {}\n{}\n{}",
         total_distance / 1000.0,
         total_time / 60.0,
         dest.name,
-        alt_summary.join("\n")
+        alt_summary.join("\n"),
+        transit_summary
     ))
 }
 
@@ -1058,10 +1063,17 @@ pub fn route_status() -> String {
             panel::route_speed_text(n.current_speed)
         )
     } else {
+        // P1 #46：显示路线来源（本地 A* / 在线 OSRM）
+        let source = if eng.route_source.is_empty() {
+            String::new()
+        } else {
+            format!(" · {}", eng.route_source)
+        };
         format!(
-            "路线 {} · 约 {:.0} min（待出发）",
+            "路线 {} · 约 {:.0} min（待出发）{}",
             panel::route_distance_text(r.total_distance),
-            r.total_time / 60.0
+            r.total_time / 60.0,
+            source
         )
     }
 }

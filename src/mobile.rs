@@ -38,6 +38,8 @@ pub struct MobileEngine {
     pub osrm: Option<crate::route::osrm::OsrmPlanner>,
     /// P1 #7：是否正在等待在线规划结果
     pub osrm_pending: bool,
+    /// P1 #46：当前路线来源（"本地 A*" / "在线 OSRM"）
+    pub route_source: String,
     /// P2 #5：MBTiles 离线瓦片源（可选）
     pub mbtiles: Option<crate::map::mbtiles::Mbtiles>,
 }
@@ -54,6 +56,7 @@ impl MobileEngine {
             voice_stage: 0, voice_queue: VecDeque::new(),
             destination: None, off_route_ticks: 0,
             osrm: None, osrm_pending: false,
+            route_source: String::new(),
             mbtiles: None,
         }
     }
@@ -101,6 +104,7 @@ impl MobileEngine {
             self.destination = Some(to);
             self.off_route_ticks = 0;
             self.osrm_pending = false;
+            self.route_source = "本地 A*".into();
             return true;
         }
 
@@ -133,6 +137,7 @@ impl MobileEngine {
                 self.nav = NavState::default();
                 self.voice_stage = 0;
                 self.destination = Some(result.to);
+                self.route_source = "在线 OSRM".into();
                 Some(route)
             }
             Err(e) => {

@@ -247,6 +247,9 @@ impl RoadGraph {
         // P1 #2：从 routing.xml 读取 profile 速度参数
         let default_speed = self.routing.as_ref().map(|r| r.default_speed(vehicle)).unwrap_or(8.0);
         let min_speed = self.routing.as_ref().map(|r| r.min_speed(vehicle)).unwrap_or(1.0);
+        // P1 #46：转向惩罚（routing.xml sharpTurn/slightTurn）
+        let sharp_turn = self.routing.as_ref().map(|r| r.sharp_turn_penalty(vehicle)).unwrap_or(30.0);
+        let slight_turn = self.routing.as_ref().map(|r| r.slight_turn_penalty(vehicle)).unwrap_or(5.0);
         let avoid_nodes: Vec<Node> = avoid.iter().map(|&(lat, lon)| Node {
             x: crate::model::proj::lon_to_x31(lon) as i32,
             y: crate::model::proj::lat_to_y31(lat) as i32,
@@ -263,9 +266,18 @@ impl RoadGraph {
                 PlanProfile::Fastest | PlanProfile::NoHighway => e.dist / speed as f64,
                 PlanProfile::Shortest => e.dist,
             };
+            // P1 #46：转向惩罚——交叉口角度判断（用 highway 字段近似）
+            let turn_penalty = if e.highway.contains("roundabout") {
+                sharp_turn
+            } else if e.highway.contains("link") {
+                slight_turn
+            } else {
+                0.0
+            };
+            let cost = base + turn_penalty;
             if !avoid_nodes.is_empty() && avoid_nodes.iter().any(|p| dist_31(p, &e.to) < 150.0) {
-                base * 100.0
-            } else { base }
+                cost * 100.0
+            } else { cost }
         }
     }
 
@@ -554,6 +566,19 @@ mod tests {
         let g = RoadGraph::build_with_routing(&roads, Some(routing));
         assert!(g.routing.is_some());
         assert_eq!(g.routing.as_ref().unwrap().profile("car").unwrap().name, "car");
+    }
+
+    /// P1 #46：转向惩罚参数可读取
+    #[test]
+    fn turn_penalty_params_readable() {
+        let routing = RoutingParams::open_builtin().unwrap();
+        // car profile 的 sharpTurnPenalty 应 > 0
+        let sharp = routing.sharp_turn_penalty("car");
+        let slight = routing.slight_turn_penalty("car");
+        assert!(sharp >= 0.0, "sharpTurnPenalty 应 >= 0");
+        assert!(slight >= 0.0, "slightTurnPenalty 应 >= 0");
+        // sharp 应大于 slight（急转弯惩罚更重）
+        assert!(sharp >= slight, "sharpTurn 应 >= slightTurn");
     }
 }
 
