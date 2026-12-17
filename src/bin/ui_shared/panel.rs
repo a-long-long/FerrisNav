@@ -191,6 +191,46 @@ fn state() -> &'static Mutex<PanelState> {
     S.get_or_init(|| Mutex::new(PanelState::default()))
 }
 
+/// P2 地图上下文：最近一次点选的坐标与最近 POI，供要素卡右键/长按面板消费。
+#[derive(Clone, Debug)]
+struct MapContext {
+    lat: f64,
+    lon: f64,
+    poi: Option<(String, f64)>, // (名称, 距点选位置米)
+}
+
+fn map_context_slot() -> &'static Mutex<Option<MapContext>> {
+    static C: OnceLock<Mutex<Option<MapContext>>> = OnceLock::new();
+    C.get_or_init(|| Mutex::new(None))
+}
+
+/// 由 map_click 写入点选上下文。
+pub fn set_map_context(lat: f64, lon: f64, poi: Option<(String, f64)>) {
+    *map_context_slot().lock().unwrap() = Some(MapContext { lat, lon, poi });
+}
+
+/// 打开地图点选的要素卡面板（设为终点/收藏/避开道路等动作复用 panel-actions）。
+pub fn panel_context() -> PanelView {
+    let ctx = map_context_slot().lock().unwrap().clone();
+    let Some(ctx) = ctx else {
+        return PanelView::open_view("地点", vec!["尚未点选地图位置".into()], vec![], false, false, "", "");
+    };
+    let card = match &ctx.poi {
+        Some((name, dist)) => ferrisnav::map::feature_card::FeatureCard::with_poi(
+            ctx.lat, ctx.lon, name, *dist, "",
+        ),
+        None => ferrisnav::map::feature_card::FeatureCard::coordinate_only(ctx.lat, ctx.lon),
+    };
+    let mut st = state().lock().unwrap();
+    st.tab = "context".to_string();
+    st.dialog = None;
+    let lines = card.to_ui_lines();
+    let actions = card.actions.clone();
+    let mut v = PanelView::open_view("地点详情", lines, actions, false, false, "", &st.input);
+    v.open = true;
+    v
+}
+
 #[derive(Default)]
 struct RemoteSlot {
     loading: bool,
@@ -416,6 +456,7 @@ fn tab_title(tab: &str) -> &'static str {
         "downloads" => "下载与区域管理",
         "voice" => "语音播报",
         "tools" => "工具与缓存",
+        "context" => "地点详情",
         _ => "管理面板",
     }
 }
@@ -1691,6 +1732,43 @@ fn dispatch_action(st: &mut PanelState, tab: &str, act: &str) -> (String, bool, 
             }
         }
         "tools" => return dispatch_tools(st, act),
+        "context" => {
+            let ctx = map_context_slot().lock().unwrap().clone();
+            let (lat, lon, name) = ctx.as_ref()
+                .map(|c| (c.lat, c.lon, c.poi.as_ref().map(|(n, _)| n.clone()).unwrap_or_else(|| "当前位置".into())))
+                .unwrap_or((0.0, 0.0, "当前位置".into()));
+            if act.starts_with("设为终点") || act.starts_with("导航到") {
+                return (super::set_destination_point(&name, lat, lon), false, false);
+            }
+            if act.starts_with("设为起点") {
+                let mut s = Settings::load();
+                s.put_f64(K_LAT, lat);
+                s.put_f64(K_LON, lon);
+                s.save();
+                return (format!("已设起点：{:.5}, {:.5}", lat, lon), true, false);
+            }
+            if act.starts_with("搜索附近") {
+                return (super::submit_search(&name), false, true);
+            }
+            if act.starts_with("收藏") {
+                let mut fav = Favorites::load();
+                let e = ferrisnav::data::favorites::FavoriteEntry::new(&name, lat, lon);
+                let added = fav.add(e);
+                if added { let _ = fav.save(); }
+                return (
+                    if added { format!("已收藏：{}", name) } else { format!("已存在收藏：{}", name) },
+                    false, false,
+                );
+            }
+            if act.starts_with("避开此处道路") {
+                return (super::add_avoid_point(lat, lon), false, false);
+            }
+            if act.starts_with("查看详情") {
+                return (format!("地点：{}（{:.5}, {:.5}）", name, lat, lon), false, false);
+            }
+            // 拨打电话 / 共享：POI 索引无电话字段，给出明确提示而非静默。
+            return (format!("{}：当前 POI 数据不含该信息", act), false, false);
+        }
         _ => {}
     }
     let _ = act;

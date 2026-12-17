@@ -28,7 +28,10 @@ impl FeatureCard {
             distance_m: None,
             category: None,
             address: None,
-            actions: vec!["设为起点".into(), "设为终点".into(), "搜索附近".into(), "收藏".into()],
+            actions: vec![
+                "设为起点".into(), "设为终点".into(), "搜索附近".into(),
+                "收藏".into(), "避开此处道路".into(),
+            ],
         }
     }
 
@@ -46,6 +49,7 @@ impl FeatureCard {
                 "拨打电话".into(),
                 "查看详情".into(),
                 "收藏".into(),
+                "避开此处道路".into(),
                 "共享".into(),
             ],
         }
@@ -81,8 +85,9 @@ mod tests {
     fn coordinate_card_has_default_actions() {
         let card = FeatureCard::coordinate_only(39.9, 116.4);
         assert!(card.title.contains("39.9"));
-        assert_eq!(card.actions.len(), 4);
+        assert_eq!(card.actions.len(), 5);
         assert!(card.actions.contains(&"收藏".to_string()));
+        assert!(card.actions.contains(&"避开此处道路".to_string()));
     }
 
     #[test]
@@ -98,7 +103,7 @@ mod tests {
     fn ui_lines_are_multi_line() {
         let card = FeatureCard::with_poi(39.9, 116.4, "外滩", 150.0, "tourism.attraction");
         let lines = card.to_ui_lines();
-        // 标题 + 距离 + 类别 + 分隔线 + 6 个动作 = 10 行
+        // 标题 + 距离 + 类别 + 分隔线 + 7 个动作 = 11 行
         assert!(lines.len() >= 8);
         assert_eq!(lines[0], "外滩");
         assert!(lines[1].contains("150"));

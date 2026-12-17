@@ -217,6 +217,8 @@ fn main() -> Result<(), slint::PlatformError> {
                 h.round().max(1.0) as u32,
             );
             ui.set_hint(hint.into());
+            // P2：点选后打开要素卡（右键菜单语义）。
+            apply_panel(&ui, ui_shared::panel_context());
         }
     });
 

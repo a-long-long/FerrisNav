@@ -20,8 +20,8 @@ use std::time::Duration;
 mod panel;
 pub mod tiles_overlay;
 pub use panel::{
-    panel_action, panel_close, panel_input, panel_open, panel_poll, panel_row_activated,
-    panel_row_deleted, panel_tab, panel_tab_for_control, PanelView,
+    panel_action, panel_close, panel_context, panel_input, panel_open, panel_poll,
+    panel_row_activated, panel_row_deleted, panel_tab, panel_tab_for_control, PanelView,
 };
 
 /// 重渲染防重入：大帧渲染放后台线程，渲染中再次触发动作直接提示。
@@ -1163,6 +1163,22 @@ pub fn focus_result(idx: usize) -> String {
     format!("已定位到：{}（{:.5}, {:.5}）", hit.name, hit.lat, hit.lon)
 }
 
+/// 直接按坐标/名称设终点（供地图长按要素卡「设为终点」使用）。
+pub fn set_destination_point(name: &str, lat: f64, lon: f64) -> String {
+    let hit = SearchHit {
+        name: name.to_string(), lat, lon,
+        source: "地图点选".into(), distance_m: 0.0, score: 0,
+    };
+    *destination().lock().unwrap() = Some(hit.clone());
+    {
+        let mut eng = engine().lock().unwrap();
+        eng.route = None;
+        eng.nav = Default::default();
+    }
+    NAV_ACTIVE.store(false, Ordering::SeqCst);
+    format!("已设终点：{}（{:.5}, {:.5}）", name, lat, lon)
+}
+
 /// 把搜索结果设为路线终点。
 pub fn set_route_destination(idx: usize) -> String {
     let hit = results().lock().unwrap().get(idx).cloned();
@@ -1323,6 +1339,7 @@ pub fn map_click(x: f32, y: f32, width: u32, height: u32) -> String {
     let clat = proj.lat_of(x as f64, y as f64);
     let clon = proj.lon_of(x as f64, y as f64);
     let mut nearest = String::new();
+    let mut context_poi: Option<(String, f64)> = None;
     if let Some((path, _, _)) = candidate_obfs().into_iter().find(|(p, _, _)| std::path::Path::new(p).is_file()) {
         if let Ok(file) = ObfFile::open(&path) {
             if let Ok(idx) = read_poi_index(&file, None) {
@@ -1332,11 +1349,21 @@ pub fn map_click(x: f32, y: f32, width: u32, height: u32) -> String {
                     let db = (b.lat - clat).powi(2) + (b.lon - clon).powi(2);
                     da.partial_cmp(&db).unwrap_or(std::cmp::Ordering::Equal)
                 }) {
-                    nearest = format!(" · 最近：{}", p.display_name());
+                    // 米制近似：haversine，供要素卡显示距离。
+                    let dlat = (p.lat - clat).to_radians();
+                    let dlon = (p.lon - clon).to_radians();
+                    let ha = (dlat / 2.0).sin().powi(2)
+                        + clat.to_radians().cos() * p.lat.to_radians().cos() * (dlon / 2.0).sin().powi(2);
+                    let dist_m = 6371000.0 * 2.0 * ha.sqrt().atan2((1.0 - ha).sqrt());
+                    let name = p.display_name().to_string();
+                    nearest = format!(" · 最近：{}", name);
+                    context_poi = Some((name, dist_m));
                 }
             }
         }
     }
+    // P2：写入点选上下文，UI 随后打开要素卡面板（长按/右键菜单）。
+    panel::set_map_context(clat, clon, context_poi);
     format!("点击：{:.5}, {:.5}{}", clat, clon, nearest)
 }
 
