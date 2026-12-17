@@ -175,13 +175,19 @@ pub fn render_to_image(input: &OffscreenMapInput) -> Result<RgbaImage, String> {
                 } else if !obj.points.is_empty() {
                     // P1 #54：使用样式 stroke_width（默认 2.0）
                     let stroke_w = style_stroke_width(input.style, &input.style_ctx, obf, obj, zoom8);
+                    // P1 #55：提取 dasharray（虚线模式）
+                    let dash = style_dasharray(input.style, &input.style_ctx, obf, obj, zoom8);
                     // P0 #1: 粗线 + 深色 casing 描边
                     let casing_color = if input.night {
                         Some((60, 60, 60))
                     } else {
                         Some((180, 180, 180))
                     };
-                    draw_polyline_styled(&mut img, &obj.points, &proj, color, stroke_w, casing_color, 1.0);
+                    if let Some(dash_pattern) = dash {
+                        draw_polyline_dashed(&mut img, &obj.points, &proj, color, stroke_w, &dash_pattern);
+                    } else {
+                        draw_polyline_styled(&mut img, &obj.points, &proj, color, stroke_w, casing_color, 1.0);
+                    }
                 }
             }
         }
@@ -488,6 +494,20 @@ fn style_stroke_width(style: Option<&RenderStyle>, ctx: &RenderContext,
     }
 }
 
+/// P1 #55：从样式规则提取 dasharray（虚线模式，None=实线）
+fn style_dasharray(style: Option<&RenderStyle>, ctx: &RenderContext,
+                   obf: &ObfFile, obj: &MapObject, zoom: u8) -> Option<Vec<f32>> {
+    let style = style?;
+    let idx = obf.map_indexes.first()?;
+    let primary = obj.types.first()
+        .and_then(|ty| idx.rules.iter().find(|r| r.id == *ty))?;
+    if primary.tag.is_empty() || primary.value.is_empty() { return None; }
+    let mut ctx = ctx.clone();
+    ctx.object_tags = Some(object_tags(obf, obj));
+    style.lookup_with(&primary.tag, &primary.value, zoom, &ctx)
+        .and_then(|r| r.dasharray.clone())
+}
+
 fn bg_color(night: bool) -> (u8, u8, u8) {
     if night { (40, 45, 55) } else { (200, 200, 200) }
 }
@@ -600,6 +620,58 @@ pub fn draw_polyline_styled(
         let a = proj.from_latlon(pair[0].0, pair[0].1);
         let b = proj.from_latlon(pair[1].0, pair[1].1);
         draw_thick_line_aa(img, a.0, a.1, b.0, b.1, width_px, color);
+    }
+}
+
+/// P1 #55：虚线绘制（dash_pattern = [实长, 空长, 实长, 空长, ...]）
+pub fn draw_polyline_dashed(
+    img: &mut RgbaImage,
+    points: &[(f64, f64)],
+    proj: &Proj,
+    color: (u8, u8, u8),
+    width_px: f32,
+    dash_pattern: &[f32],
+) {
+    if dash_pattern.is_empty() {
+        // 无模式 → 实线
+        for pair in points.windows(2) {
+            let a = proj.from_latlon(pair[0].0, pair[0].1);
+            let b = proj.from_latlon(pair[1].0, pair[1].1);
+            draw_thick_line_aa(img, a.0, a.1, b.0, b.1, width_px, color);
+        }
+        return;
+    }
+    let mut dash_index = 0usize;
+    let mut dash_remaining = dash_pattern[0];
+    let mut drawing = true; // true=画, false=空
+    for pair in points.windows(2) {
+        let a = proj.from_latlon(pair[0].0, pair[0].1);
+        let b = proj.from_latlon(pair[1].0, pair[1].1);
+        let dx = b.0 - a.0;
+        let dy = b.1 - a.1;
+        let seg_len = (dx * dx + dy * dy).sqrt();
+        if seg_len < 1.0 { continue; }
+        let mut t = 0.0;
+        while t < seg_len {
+            let remaining = seg_len - t;
+            let draw_len = remaining.min(dash_remaining);
+            if drawing && draw_len > 0.0 {
+                let t0 = t / seg_len;
+                let t1 = (t + draw_len) / seg_len;
+                let px0 = a.0 + dx * t0;
+                let py0 = a.1 + dy * t0;
+                let px1 = a.0 + dx * t1;
+                let py1 = a.1 + dy * t1;
+                draw_thick_line_aa(img, px0, py0, px1, py1, width_px, color);
+            }
+            t += draw_len;
+            dash_remaining -= draw_len;
+            if dash_remaining <= 0.0 {
+                dash_index = (dash_index + 1) % dash_pattern.len();
+                dash_remaining = dash_pattern[dash_index];
+                drawing = !drawing;
+            }
+        }
     }
 }
 
