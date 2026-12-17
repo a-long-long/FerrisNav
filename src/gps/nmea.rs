@@ -10,6 +10,9 @@
 //   - ZDA: UTC 日期时间
 //   - GST: 定位误差标准差 (lat/lon)
 //   - GBS: GNSS 故障检测 (可疑故障卫星 svid)
+//   - HDT: 真航向
+//   - VLW: 累计里程
+//   - MDA: 气象数据 (气压/气温)
 
 #[derive(Clone, Default, Debug)]
 pub struct GpsInfo {
@@ -33,6 +36,9 @@ pub struct GpsInfo {
     pub lat_stddev: f64,       // GST: 纬度标准差（米）
     pub lon_stddev: f64,       // GST: 经度标准差（米）
     pub faulty_svid: u32,      // GBS: 可疑故障卫星 svid（0=无故障）
+    pub trip_km: f64,           // VLW: 累计里程（公里）
+    pub temp_c: f64,           // MDA: 气温（摄氏度）
+    pub pressure_hpa: f64,     // MDA: 气压（百帕）
     /// 参与解算的卫星 svid 列表 (来自 GSA)
     pub used_sats: Vec<u32>,
     /// 视野内所有卫星详细信息 (来自 GSV)
@@ -105,6 +111,9 @@ pub fn parse_nmea(line: &str, gps: &mut GpsInfo) {
         "ZDA" => parse_zda(fields, gps),
         "GST" => parse_gst(fields, gps),
         "GBS" => parse_gbs(fields, gps),
+        "HDT" => parse_hdt(fields, gps),
+        "VLW" => parse_vlw(fields, gps),
+        "MDA" => parse_mda(fields, gps),
         _ => { /* 忽略其它语句 */ }
     }
 }
@@ -348,6 +357,46 @@ fn parse_gbs<'a>(mut it: impl Iterator<Item = &'a str>, gps: &mut GpsInfo) {
     let _lon_err = next_f64(&mut it);
     let _alt_err = next_f64(&mut it);
     gps.faulty_svid = next_u32(&mut it).unwrap_or(0);
+}
+
+// HDT: $..HDT,heading,T*cs
+// 真航向（degrees True）
+fn parse_hdt<'a>(mut it: impl Iterator<Item = &'a str>, gps: &mut GpsInfo) {
+    if let Some(h) = next_f64(&mut it) {
+        gps.track_deg = h;
+    }
+}
+
+// VLW: $..VLW,water_leg_nm,water_total_nm,ground_leg_nm,ground_total_nm*cs
+// 累计里程（全海里，ground_total 优先，water_total 兜底；1 nm = 1.852 km）
+fn parse_vlw<'a>(mut it: impl Iterator<Item = &'a str>, gps: &mut GpsInfo) {
+    let _water_leg_nm = next_f64(&mut it);
+    let water_total_nm = next_f64(&mut it);
+    let _ground_leg_nm = next_f64(&mut it);
+    let ground_total_nm = next_f64(&mut it);
+    // 优先地面累计里程，其次水面累计里程
+    let total_nm = ground_total_nm.or(water_total_nm);
+    if let Some(nm) = total_nm {
+        gps.trip_km = nm * 1.852;
+    }
+}
+
+// MDA: $..MDA,pressure_inHg,pressure_bar,air_temp_C,water_temp_C,humidity,...*cs
+// 气象数据——气压 + 气温
+fn parse_mda<'a>(mut it: impl Iterator<Item = &'a str>, gps: &mut GpsInfo) {
+    let _pressure_inhg = next_f64(&mut it);
+    let pressure_bar = next_f64(&mut it);
+    let air_temp = next_f64(&mut it);
+    if let Some(p) = pressure_bar {
+        // bar → hPa（1 bar = 1000 hPa）
+        gps.pressure_hpa = p * 1000.0;
+    } else if let Some(inhg) = _pressure_inhg {
+        // inHg → hPa（1 inHg = 33.8639 hPa）
+        gps.pressure_hpa = inhg * 33.8639;
+    }
+    if let Some(t) = air_temp {
+        gps.temp_c = t;
+    }
 }
 
 /// P1 #38：GPS 状态摘要——一行文本，供设置/GPS 面板显示。
@@ -799,5 +848,54 @@ mod tests {
         assert!(line.contains("误差 ±0.8m"), "应含定位误差: {}", line);
         assert!(line.contains("PDOP 1.2"), "应含 PDOP: {}", line);
         assert!(line.contains("VDOP 0.8"), "应含 VDOP: {}", line);
+    }
+
+    /// P1 #44：HDT 真航向语句解析
+    #[test]
+    fn test_hdt_basic() {
+        let line = "$GNHDT,45.0,T\r\n";
+        let mut gps = GpsInfo::default();
+        parse_nmea(line, &mut gps);
+        assert!((gps.track_deg - 45.0).abs() < 1e-6, "真航向应为 45°");
+    }
+
+    /// P1 #44：VLW 累计里程（ground_total 优先，1 nm = 1.852 km）
+    #[test]
+    fn test_vlw_basic() {
+        // $..VLW,water_leg_nm,water_total_nm,ground_leg_nm,ground_total_nm
+        let line = "$GNVLW,0.5,8.0,0.5,10.0\r\n";
+        let mut gps = GpsInfo::default();
+        parse_nmea(line, &mut gps);
+        assert!((gps.trip_km - 10.0 * 1.852).abs() < 1e-6, "10 海里 = 18.52 km");
+    }
+
+    /// P1 #44：VLW ground_total 为空时用 water_total 兜底
+    #[test]
+    fn test_vlw_water_fallback() {
+        let line = "$GNVLW,0.5,10.0,,\r\n";
+        let mut gps = GpsInfo::default();
+        parse_nmea(line, &mut gps);
+        assert!((gps.trip_km - 10.0 * 1.852).abs() < 1e-6, "water_total 兜底");
+    }
+
+    /// P1 #44：MDA 气象数据——气压 + 气温
+    #[test]
+    fn test_mda_basic() {
+        // $..MDA,pressure_inHg,pressure_bar,air_temp_C,...
+        let line = "$GNMDA,29.92,1.013,25.0,,,,,,,\r\n";
+        let mut gps = GpsInfo::default();
+        parse_nmea(line, &mut gps);
+        assert!((gps.pressure_hpa - 1013.0).abs() < 1.0, "气压应为 1013 hPa");
+        assert!((gps.temp_c - 25.0).abs() < 1e-6, "气温应为 25°C");
+    }
+
+    /// P1 #44：MDA 无 bar 字段时用 inHg 换算
+    #[test]
+    fn test_mda_inhg_fallback() {
+        let line = "$GNMDA,29.92,,25.0,,,,,,,\r\n";
+        let mut gps = GpsInfo::default();
+        parse_nmea(line, &mut gps);
+        assert!((gps.pressure_hpa - 29.92 * 33.8639).abs() < 1.0, "inHg → hPa 换算");
+        assert!((gps.temp_c - 25.0).abs() < 1e-6);
     }
 }
