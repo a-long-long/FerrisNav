@@ -116,8 +116,8 @@
 
 | 功能 | OsmAnd 基线 | FerrisNav 当前 | 目标状态 | 验收标准 | 优先级 |
 |---|---|---|---|---|---|
-| 插件识别 | `OsmAnd/src/net/osmand/plus/plugins/OsmandPlugin.java` | `src/core/plugins.rs`：静态注册表 10 个官方插件（SRTM/滑雪/Parkinson/旅游/行程/Telegram/外部传感器/天气/AIS/开发），按类别查询 + 默认启用状态 | 已对齐 | 官方插件 ID/目录/启用状态可识别 | P1 |
-| 插件数据消费 | srtm/weather/aistracker/externalsensors 等插件目录 | 缺失 | 缺失 | 关键插件数据可读取并在 UI 使用 | P2 |
+| 插件识别 | `OsmAnd/src/net/osmand/plus/plugins/OsmandPlugin.java` | `src/core/plugins.rs`：静态注册表 10 个官方插件（SRTM/滑雪/Parkinson/旅游/行程/Telegram/外部传感器/天气/AIS/开发），按类别查询 + 默认启用状态 + P1 #60 PluginInfo 加 data_consumed 字段（标注消费什么外部数据：SRTM DEM/OBF ski_map/Wikivoyage/GPX/Telegram BLE/OpenWeather/AIS）+ plugin_summary() / plugins_consuming() + 设置面板显示插件状态行 | 已对齐 | 官方插件 ID/目录/启用状态可识别 | P1 |
+| 插件数据消费 | srtm/weather/aistracker/externalsensors 等插件目录 | P1 #60 PluginInfo.data_consumed 字段标注每个插件消费的外部数据类型（SRTM DEM/OBF ski_map/Wikivoyage/GPX/Telegram BLE/OpenWeather/AIS），plugins_consuming() 按关键词检索消费指定数据的插件；实际数据读取（DEM 栅格/BLE 传感器/天气 API）待实现 | 部分 | 关键插件数据可读取并在 UI 使用 | P2 |
 | Android AIDL API | `OsmAnd-api/src`（101 个 AIDL） | 缺失 | 缺失 | 官方 AIDL 调用样例通过 | P0 |
 | Intent / ContentProvider | OsmAnd Android manifest 与 provider | 缺失 | 缺失 | `geo:`/导航/收藏等外部调用兼容 | P1 |
 | 桌面 IPC/HTTP API | 无直接对应 | `src/core/http_api.rs`：std::net 零依赖本地 HTTP 服务器（127.0.0.1:18790），内置 /api/ping、/api/status、/api/echo 路由，Handler 可扩展 | 已对齐 | PC 侧提供等价本地 API | P1 |

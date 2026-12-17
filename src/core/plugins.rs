@@ -21,20 +21,22 @@ pub struct PluginInfo {
     pub category: PluginCategory,
     /// 默认启用状态（对齐 OsmAnd 首选项默认值）
     pub default_enabled: bool,
+    /// P1 #60：插件消费的数据类型（空=无外部数据）
+    pub data_consumed: &'static str,
 }
 
 /// 官方插件注册表（按 OsmAnd 4.12 内置插件清单）
 pub static PLUGIN_REGISTRY: &[PluginInfo] = &[
-    PluginInfo { id: "osmand.srtm",            name: "SRTM 等高线",       description: "地形等高线与坡度渲染",                       category: PluginCategory::Maps,       default_enabled: false },
-    PluginInfo { id: "osmand.skimaps",         name: "滑雪地图",          description: "雪道难度等级、索道、雪场标记",               category: PluginCategory::Maps,       default_enabled: false },
-    PluginInfo { id: "osmand.parkinsondog",    name: "Parkinson 模式",    description: "大按钮语音优先界面，方便震颤用户操作",       category: PluginCategory::Access,    default_enabled: false },
-    PluginInfo { id: "osmand.travelnotes",     name: "旅游指南",          description: "Wikipedia/Wikivoyage 离线景点介绍",          category: PluginCategory::Utilities, default_enabled: false },
-    PluginInfo { id: "osmand.trips",           name: "行程编辑",          description: "GPX 行程记录/编辑/导出",                     category: PluginCategory::Utilities,   default_enabled: true },
-    PluginInfo { id: "osmand.telegram",        name: "Telegram 分享",     description: "位置/路线一键分享到 Telegram",               category: PluginCategory::External,   default_enabled: false },
-    PluginInfo { id: "osmand.externalsensors", name: "外部传感器",        description: "BLE/ANT+ 心率、速度、踏频等设备接入",        category: PluginCategory::External,   default_enabled: false },
-    PluginInfo { id: "osmand.weather",         name: "天气图层",          description: "实时天气、雷达、预报叠加在地图上",           category: PluginCategory::External,   default_enabled: false },
-    PluginInfo { id: "osmand.aistracker",      name: "AIS 船舶追踪",      description: "近岸船舶位置与状态显示",                     category: PluginCategory::External,   default_enabled: false },
-    PluginInfo { id: "osmand.development",     name: "开发模式",          description: "调试信息、图层顺序、开发者选项",             category: PluginCategory::Utilities,  default_enabled: false },
+    PluginInfo { id: "osmand.srtm",            name: "SRTM 等高线",       description: "地形等高线与坡度渲染",                       category: PluginCategory::Maps,       default_enabled: false, data_consumed: "SRTM DEM 高程栅格" },
+    PluginInfo { id: "osmand.skimaps",         name: "滑雪地图",          description: "雪道难度等级、索道、雪场标记",               category: PluginCategory::Maps,       default_enabled: false, data_consumed: "OBF ski_map 图层" },
+    PluginInfo { id: "osmand.parkinsondog",    name: "Parkinson 模式",    description: "大按钮语音优先界面，方便震颤用户操作",       category: PluginCategory::Access,    default_enabled: false, data_consumed: "" },
+    PluginInfo { id: "osmand.travelnotes",     name: "旅游指南",          description: "Wikipedia/Wikivoyage 离线景点介绍",          category: PluginCategory::Utilities, default_enabled: false, data_consumed: "Wikivoyage OBF 索引" },
+    PluginInfo { id: "osmand.trips",           name: "行程编辑",          description: "GPX 行程记录/编辑/导出",                     category: PluginCategory::Utilities,   default_enabled: true, data_consumed: "GPX 轨迹文件" },
+    PluginInfo { id: "osmand.telegram",        name: "Telegram 分享",     description: "位置/路线一键分享到 Telegram",               category: PluginCategory::External,   default_enabled: false, data_consumed: "Telegram Bot API" },
+    PluginInfo { id: "osmand.externalsensors", name: "外部传感器",        description: "BLE/ANT+ 心率、速度、踏频等设备接入",        category: PluginCategory::External,   default_enabled: false, data_consumed: "BLE/ANT+ 传感器数据" },
+    PluginInfo { id: "osmand.weather",         name: "天气图层",          description: "实时天气、雷达、预报叠加在地图上",           category: PluginCategory::External,   default_enabled: false, data_consumed: "OpenWeatherMap API" },
+    PluginInfo { id: "osmand.aistracker",      name: "AIS 船舶追踪",      description: "近岸船舶位置与状态显示",                     category: PluginCategory::External,   default_enabled: false, data_consumed: "AIS 船舶基站信号" },
+    PluginInfo { id: "osmand.development",     name: "开发模式",          description: "调试信息、图层顺序、开发者选项",             category: PluginCategory::Utilities,  default_enabled: false, data_consumed: "" },
 ];
 
 /// 按 ID 查找插件
@@ -60,6 +62,20 @@ pub fn count() -> usize {
 /// 默认启用的插件数（OsmAnd 首次启动的启用状态）
 pub fn count_default_enabled() -> usize {
     PLUGIN_REGISTRY.iter().filter(|p| p.default_enabled).count()
+}
+
+/// P1 #60：生成插件列表状态行（用于设置面板显示）
+pub fn plugin_summary() -> String {
+    let total = count();
+    let with_data = PLUGIN_REGISTRY.iter().filter(|p| !p.data_consumed.is_empty()).count();
+    format!("插件：{} 个（{} 个消费外部数据）", total, with_data)
+}
+
+/// P1 #60：列出消费指定数据类型的插件（如 "SRTM" / "BLE" / "OpenWeather"）
+pub fn plugins_consuming(keyword: &str) -> Vec<&'static PluginInfo> {
+    PLUGIN_REGISTRY.iter()
+        .filter(|p| p.data_consumed.to_lowercase().contains(&keyword.to_lowercase()))
+        .collect()
 }
 
 // ---------- 测试 ----------
@@ -109,5 +125,36 @@ mod tests {
             assert!(!p.name.is_empty(), "插件 {} 名称为空", p.id);
             assert!(!p.description.is_empty(), "插件 {} 描述为空", p.id);
         }
+    }
+
+    /// P1 #60：插件数据消费字段测试
+    #[test]
+    fn plugin_data_consumed_field() {
+        // SRTM 消费 SRTM DEM 高程栅格
+        let srtm = find_plugin("osmand.srtm").unwrap();
+        assert!(srtm.data_consumed.contains("SRTM"));
+        // 天气消费 OpenWeatherMap API
+        let weather = find_plugin("osmand.weather").unwrap();
+        assert!(weather.data_consumed.contains("OpenWeather"));
+        // 外部传感器消费 BLE/ANT+
+        let sensors = find_plugin("osmand.externalsensors").unwrap();
+        assert!(sensors.data_consumed.contains("BLE"));
+        // Parkinson 模式无外部数据
+        let parkinson = find_plugin("osmand.parkinsondog").unwrap();
+        assert!(parkinson.data_consumed.is_empty());
+    }
+
+    #[test]
+    fn plugin_summary_and_consuming() {
+        let summary = plugin_summary();
+        assert!(summary.contains("插件"));
+        assert!(summary.contains("10"));
+        // 搜索 "SRTM" 应返回 srtm 插件
+        let srtm_plugins = plugins_consuming("SRTM");
+        assert_eq!(srtm_plugins.len(), 1);
+        assert_eq!(srtm_plugins[0].id, "osmand.srtm");
+        // 搜索 "BLE" 应返回 externalsensors
+        let ble_plugins = plugins_consuming("BLE");
+        assert!(ble_plugins.iter().any(|p| p.id == "osmand.externalsensors"));
     }
 }
