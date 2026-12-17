@@ -28,7 +28,7 @@
 | OBF mapIndex / 几何读取 | `OsmAnd-java/src/main/java/net/osmand/binary/BinaryMapIndexReader.java` | `src/map/obf.rs`：mapIndex、encoding rules、几何可读；实测 v2 样本：World_basemap 490MB/298,947 对象/7 zoom、China_beijing 263MB/677,174 对象/4 zoom | 已对齐 | 官方多版本 `.obf` 样本可打开、对象不丢失 | P0 |
 | POI 索引 | `.../binary/BinaryMapPoiReaderAdapter.java` | `src/map/obf_poi.rs`：类别/空间索引已有 + P1 #50 search_by_name() 优先走 nameIndex（命中后反查 POI，用 id 去重）+ 回退 bigram 扫描 | 部分 | 官方 POI 名称、类别、坐标与 OsmAnd 一致 | P0 |
 | 地址索引 | `.../binary/BinaryMapAddressReaderAdapter.java` | `src/map/obf_address.rs`：城市/街道/门牌可用 + P1 #51 AddressEntry.full_name() 完整地址格式化（城市/街道/门牌三级拼接） | 部分 | 官方地址索引搜索结果与 OsmAnd 对照 | P0 |
-| 公交索引 | `.../binary/BinaryMapTransportReaderAdapter.java` | `src/map/obf_transport.rs`：站点/线路/跨分块可用 | 部分 | 站点、线路、换乘关系完整读出 | P0 |
+| 公交索引 | `.../binary/BinaryMapTransportReaderAdapter.java` | `src/map/obf_transport.rs`：站点/线路/跨分块可用 + P1 #53 TransitRoute.route_label() 线路格式化（编号 起点→终点 / 降级仅名称/仅编号）+ type_label() 中文类型（公交/有轨电车/地铁/火车/轮渡）+ stop_count() 站点数 | 部分 | 站点、线路、换乘关系完整读出 | P0 |
 | 路由索引 | `.../binary/BinaryMapRouteReaderAdapter.java` | `src/map/obf_routing.rs`：路网可读 + P1 #52 RouteDataObject.road_type() 高速公路类型映射（motorway/trunk/primary/secondary/tertiary/residential）+ maxspeed_kmh() m/s→km/h 换算 + is_oneway() 单向路判断 | 部分 | 路网名称、限制、速度、层级完整 | P0 |
 | HH 路由数据 | `.../binary/BinaryHHRouteReaderAdapter.java`、`.../router/HHRoutePlanner.java` | 缺失 | 缺失 | 官方 HH 文件可加载并用于规划 | P1 |
 | nameIndex | `.../binary/NameIndexReader.java` | `src/map/obf_nameindex.rs`：当前主要接地址索引 | 部分 | POI/地址/路线名称全部还原，含后缀词典 | P0 |

@@ -43,6 +43,43 @@ pub struct TransitRoute {
     pub stops: Vec<TransitRouteStop>,
 }
 
+impl TransitRoute {
+    /// P1 #53：线路标签格式化（用于 UI 显示）
+    /// 格式：「线路编号 起点→终点」（如 "1号线 人民广场→火车站"）
+    /// 缺字段时降级：仅编号 / 仅名称 / "未知线路"
+    pub fn route_label(&self) -> String {
+        let start = self.stops.first().map(|s| s.name.as_str()).unwrap_or("");
+        let end = self.stops.last().map(|s| s.name.as_str()).unwrap_or("");
+        if !self.ref_no.is_empty() && !start.is_empty() && !end.is_empty() {
+            format!("{} {}→{}", self.ref_no, start, end)
+        } else if !self.name.is_empty() {
+            self.name.clone()
+        } else if !self.ref_no.is_empty() {
+            self.ref_no.clone()
+        } else {
+            "未知线路".into()
+        }
+    }
+
+    /// P1 #53：线路类型中文标签（用于 UI 显示）
+    /// route_type: bus / tram / subway / train / ferry
+    pub fn type_label(&self) -> &str {
+        match self.route_type.as_str() {
+            "bus" => "公交",
+            "tram" => "有轨电车",
+            "subway" => "地铁",
+            "train" => "火车",
+            "ferry" => "轮渡",
+            _ => "其他",
+        }
+    }
+
+    /// P1 #53：站点数（含起终点）
+    pub fn stop_count(&self) -> usize {
+        self.stops.len()
+    }
+}
+
 /// 跨 OBF 分块的线路片段（routeRef 指向另一分块的线路起点）
 #[derive(Clone, Debug, Default)]
 pub struct IncompleteRoute {
@@ -501,5 +538,44 @@ mod tests {
         assert_eq!(idx.search_routes("2", 10).len(), 1);
         assert_eq!(idx.routes_at(&idx.stops[0], 10).len(), 1);
         assert_eq!(idx.stops_near(31.23, 121.47, 200.0, 10).len(), 1);
+    }
+
+    /// P1 #53：route_label / type_label / stop_count 测试
+    #[test]
+    fn route_label_formatting() {
+        // 完整线路：编号 + 起终点
+        let subway = TransitRoute {
+            id: 1,
+            name: "地铁2号线".into(),
+            ref_no: "2号线".into(),
+            route_type: "subway".into(),
+            stops: vec![
+                TransitRouteStop { id: 1, name: "人民广场".into(), ..Default::default() },
+                TransitRouteStop { id: 2, name: "南京东路".into(), ..Default::default() },
+                TransitRouteStop { id: 3, name: "陆家嘴".into(), ..Default::default() },
+            ],
+            ..Default::default()
+        };
+        assert_eq!(subway.route_label(), "2号线 人民广场→陆家嘴");
+        assert_eq!(subway.type_label(), "地铁");
+        assert_eq!(subway.stop_count(), 3);
+        // 降级：仅名称
+        let bare = TransitRoute {
+            id: 2,
+            name: "公交101路".into(),
+            ..Default::default()
+        };
+        assert_eq!(bare.route_label(), "公交101路");
+        assert_eq!(bare.type_label(), "其他");
+        assert_eq!(bare.stop_count(), 0);
+        // 降级：仅编号
+        let only_ref = TransitRoute {
+            id: 3,
+            ref_no: "7路".into(),
+            route_type: "bus".into(),
+            ..Default::default()
+        };
+        assert_eq!(only_ref.route_label(), "7路");
+        assert_eq!(only_ref.type_label(), "公交");
     }
 }
