@@ -583,6 +583,8 @@ fn build_tab(st: &mut PanelState, tab: &str) -> PanelView {
                 },
                 // P1 #38：GPS 状态摘要（定位质量/卫星数/HDOP/海拔/速度/航向）
                 super::gps_status_summary(),
+                // P1 #40：卫星 SNR 摘要（used/view 视野数 + SNR>30/40 计数）
+                super::satellite_summary(),
                 // P2 #39：传感器状态行
                 format!("传感器：{}", super::sensor_status_summary()),
             ];

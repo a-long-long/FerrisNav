@@ -143,6 +143,12 @@ pub fn gps_status_summary() -> String {
     ferrisnav::gps::nmea::gps_status_line(&g)
 }
 
+/// P1 #40：卫星 SNR 摘要行（供设置面板 lines 显示）。
+pub fn satellite_summary() -> String {
+    let g = poll_gps();
+    ferrisnav::gps::nmea::satellite_summary(&g)
+}
+
 /// P2 #39：传感器状态摘要行（供设置面板 lines 显示）。
 /// 当前无已连接传感器时显示「无已连接设备」。
 pub fn sensor_status_summary() -> String {

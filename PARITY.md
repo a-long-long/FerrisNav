@@ -58,7 +58,7 @@
 
 | 功能 | OsmAnd 基线 | FerrisNav 当前 | 目标状态 | 验收标准 | 优先级 |
 |---|---|---|---|---|---|
-| NMEA 解析 | `OsmAndLocationProvider.java` + NMEA 相关辅助 | `src/gps/nmea.rs`：GGA/RMC/GSA/GSV 完整 + P1 #38 VTG 语句解析（真/磁航向、地面速度 km/h/节回退）+ mag_var_deg 字段 + gps_status_line() 状态摘要（定位质量/卫星数/HDOP/海拔/速度/航向一行文本）+ UI 层设置面板显示 GPS 状态行 | 已对齐 | 官方/实采 NMEA 样本解析一致 | P1 |
+| NMEA 解析 | `OsmAndLocationProvider.java` + NMEA 相关辅助 | `src/gps/nmea.rs`：GGA/RMC/GSA/GSV/VTG 完整 + P1 #38 VTG 语句解析 + P1 #40 GLL（地理定位+状态）/ZDA（UTC 日期时间）语句解析 + gps_status_line() 加 PDOP/VDOP 展示 + satellite_summary() 卫星 SNR 摘要（used/view + SNR>30/40 计数）+ UI 层设置面板显示 GPS 状态行 + 卫星 SNR 行 | 已对齐 | 官方/实采 NMEA 样本解析一致 | P1 |
 | TCP/UDP/串口/模拟/GPX | `plus/simulation/*` | `src/gps/connection.rs`、`serial.rs`、`track.rs` 已实现 + P2 #39 GPS 源 UI 选择（K_GPS_SOURCE simulated/tcp 循环切换 + K_GPS_TCP_ADDR 设置）+ GPX 轨迹回放（activate_gpx_row 调 start_track_playback 把轨迹当 GPS 源驱动导航） | 已对齐 | PC/Android 均可选择并稳定回放 | P2 |
 | 自动探测与回退 | 官方多 provider 自动选择 | 启动自动探测，6 秒无 fix 回退模拟 | 部分 | 真实硬件/无硬件两种场景可验证 | P2 |
 | Android GMS / Android API 定位 | `LocationServiceHelper.java`、`GmsLocationServiceHelper.java` | 缺失 | 缺失 | Android 真机可取得 GPS/网络定位 | P0 |

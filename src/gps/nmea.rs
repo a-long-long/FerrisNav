@@ -91,6 +91,8 @@ pub fn parse_nmea(line: &str, gps: &mut GpsInfo) {
         "GSA" => parse_gsa(fields, gps),
         "GSV" => parse_gsv(fields, gps),
         "VTG" => parse_vtg(fields, gps),
+        "GLL" => parse_gll(fields, gps),
+        "ZDA" => parse_zda(fields, gps),
         _ => { /* 忽略其它语句 */ }
     }
 }
@@ -270,6 +272,35 @@ fn parse_vtg<'a>(mut it: impl Iterator<Item = &'a str>, gps: &mut GpsInfo) {
     }
 }
 
+// GLL: $..GLL,lat,N,lon,E,time,status,mode*cs
+// 地理定位 + UTC 时间 + 定位状态（A=有效, V=预警）
+fn parse_gll<'a>(mut it: impl Iterator<Item = &'a str>, gps: &mut GpsInfo) {
+    let raw_lat = it.next().unwrap_or("");
+    let lat_ns = next_str(&mut it);
+    let raw_lon = it.next().unwrap_or("");
+    let lon_ew = next_str(&mut it);
+    let time = next_str(&mut it);
+    let status = next_str(&mut it); // A=有效, V=预警
+
+    if let Some(lat) = nmea_latlon(raw_lat, lat_ns) { gps.latitude = lat; }
+    if let Some(lon) = nmea_latlon(raw_lon, lon_ew) { gps.longitude = lon; }
+    if !time.is_empty() { gps.time = time.to_string(); }
+    gps.fix_valid = status == "A";
+}
+
+// ZDA: $..ZDA,time,day,month,year,tz_hour,tz_min*cs
+// UTC 日期时间 + 本地时区偏移
+fn parse_zda<'a>(mut it: impl Iterator<Item = &'a str>, gps: &mut GpsInfo) {
+    let time = next_str(&mut it);
+    let day = next_str(&mut it);
+    let month = next_str(&mut it);
+    let year = next_str(&mut it);
+    if !time.is_empty() { gps.time = time.to_string(); }
+    if !day.is_empty() && !month.is_empty() && !year.is_empty() {
+        gps.date = format!("{}-{}-{}", year, month, day);
+    }
+}
+
 /// P1 #38：GPS 状态摘要——一行文本，供设置/GPS 面板显示。
 /// 形如：`GPS：DGPS · 8 卫星 · HDOP 0.9 · 41.5m · 12.5 km/h · 45°`
 pub fn gps_status_line(gps: &GpsInfo) -> String {
@@ -291,6 +322,17 @@ pub fn gps_status_line(gps: &GpsInfo) -> String {
     } else {
         "HDOP —".into()
     };
+    // P1 #40：追加 PDOP/VDOP（来自 GSA）
+    let pdop = if gps.pdop > 0.0 {
+        format!(" · PDOP {:.1}", gps.pdop)
+    } else {
+        String::new()
+    };
+    let vdop = if gps.vdop > 0.0 {
+        format!(" · VDOP {:.1}", gps.vdop)
+    } else {
+        String::new()
+    };
     let alt = if gps.altitude != 0.0 {
         format!("{:.0}m", gps.altitude)
     } else {
@@ -306,7 +348,23 @@ pub fn gps_status_line(gps: &GpsInfo) -> String {
     } else {
         "—".into()
     };
-    format!("GPS：{} · {} · {} · {} · {} · {}", fix, sat_used, hdop, alt, speed, track)
+    format!("GPS：{} · {}{}{}{} · {} · {} · {}", fix, sat_used, hdop, pdop, vdop, alt, speed, track)
+}
+
+/// P1 #40：卫星 SNR 摘要——一行文本，供设置面板显示。
+/// 形如：`卫星：8/12 视野 · 5 颗 SNR>30 · 3 颗 SNR>40`
+pub fn satellite_summary(gps: &GpsInfo) -> String {
+    if gps.sats.is_empty() && gps.satellites_in_view == 0 {
+        return "无卫星数据".into();
+    }
+    let view = if gps.sats.is_empty() {
+        format!("{} 视野", gps.satellites_in_view)
+    } else {
+        format!("{}/{} 视野", gps.used_sats.len(), gps.sats.len())
+    };
+    let snr30 = gps.sats.iter().filter(|s| s.snr >= 30.0).count();
+    let snr40 = gps.sats.iter().filter(|s| s.snr >= 40.0).count();
+    format!("卫星：{} · {} 颗 SNR>30 · {} 颗 SNR>40", view, snr30, snr40)
 }
 
 // ---------------------------------------------------------------------------
@@ -505,6 +563,62 @@ mod tests {
         let line = gps_status_line(&gps);
         assert!(line.contains("无定位"), "应含无定位: {}", line);
         assert!(line.contains("无卫星"), "应含无卫星: {}", line);
+    }
+
+    /// P1 #40：GLL 语句解析
+    #[test]
+    fn test_gll_basic() {
+        let line = "$GNGLL,3110.100,N,12130.500,E,123519,A\r\n";
+        let mut gps = GpsInfo::default();
+        parse_nmea(line, &mut gps);
+        assert!((gps.latitude - 31.168333).abs() < 1e-5, "lat={}", gps.latitude);
+        assert!((gps.longitude - 121.508333).abs() < 1e-5, "lon={}", gps.longitude);
+        assert!(gps.fix_valid, "GLL A 状态应有效");
+        assert_eq!(gps.time, "123519");
+    }
+
+    /// P1 #40：GLL 预警状态应设 fix_valid=false
+    #[test]
+    fn test_gll_warning_status() {
+        let line = "$GNGLL,3110.100,N,12130.500,E,123519,V\r\n";
+        let mut gps = GpsInfo::default();
+        gps.fix_valid = true; // 旧值
+        parse_nmea(line, &mut gps);
+        assert!(!gps.fix_valid, "GLL V 状态应预警");
+    }
+
+    /// P1 #40：ZDA 语句解析日期
+    #[test]
+    fn test_zda_basic() {
+        let line = "$GNZDA,123519.00,05,12,2026,08,00\r\n";
+        let mut gps = GpsInfo::default();
+        parse_nmea(line, &mut gps);
+        assert_eq!(gps.time, "123519.00");
+        assert_eq!(gps.date, "2026-12-05");
+    }
+
+    /// P1 #40：卫星 SNR 摘要格式化
+    #[test]
+    fn test_satellite_summary() {
+        let mut gps = GpsInfo::default();
+        gps.used_sats = vec![1, 2, 3];
+        gps.sats = vec![
+            Satellite { svid: 1, elevation: 40.0, azimuth: 83.0, snr: 45.0 },
+            Satellite { svid: 2, elevation: 17.0, azimuth: 309.0, snr: 35.0 },
+            Satellite { svid: 3, elevation: 50.0, azimuth: 180.0, snr: 25.0 },
+        ];
+        let summary = satellite_summary(&gps);
+        assert!(summary.contains("3/3 视野"), "应含 used/view: {}", summary);
+        assert!(summary.contains("2 颗 SNR>30"), "应含 SNR>30 计数: {}", summary);
+        assert!(summary.contains("1 颗 SNR>40"), "应含 SNR>40 计数: {}", summary);
+    }
+
+    /// P1 #40：无卫星时摘要行应显示「无卫星数据」
+    #[test]
+    fn test_satellite_summary_empty() {
+        let gps = GpsInfo::default();
+        let summary = satellite_summary(&gps);
+        assert!(summary.contains("无卫星数据"), "应含无卫星数据: {}", summary);
     }
 
     /// P1 #10：完整 NMEA 句子流（GGA+RMC+GSA+GSV 组合）应正确合并
