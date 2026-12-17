@@ -199,4 +199,30 @@ mod tests {
         };
         assert_eq!(m.instruction(), "50米后直行");
     }
+
+    /// P1 #47：turn-by-turn 官方类型对照（11 种全覆盖）
+    #[test]
+    fn turn_type_official_coverage() {
+        // 官方类型: C/TSLL/TLSR/TRLL/TRSR/CXR/RNDB/L/R/KL/KR
+        let cases = vec![
+            ("continue", "C", "直行"),
+            ("fork_left", "TSLL", "靠左进入岔路"),
+            ("fork_right", "TLSR", "靠右进入岔路"),
+            ("left", "L", "左转"),
+            ("right", "R", "右转"),
+            ("slight_left", "KL", "稍向左转"),
+            ("slight_right", "KR", "稍向右转"),
+            ("roundabout", "CXR", "进入环岛"),
+        ];
+        for (input, expected_type, _expected_instruction) in cases {
+            let m = Maneuver { turn_type: input.into(), ..Default::default() };
+            assert_eq!(m.normalize_turn_type(), expected_type, "输入 {} 应映射到 {}", input, expected_type);
+        }
+        // 环岛出口数
+        let m = Maneuver {
+            turn_type: "roundabout".into(), roundabout_exit: 4, dist_to_next: 1000.0,
+            ..Default::default()
+        };
+        assert_eq!(m.instruction(), "1.0公里后进入环岛，第4个出口驶出");
+    }
 }

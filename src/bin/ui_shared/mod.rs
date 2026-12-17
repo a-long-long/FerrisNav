@@ -63,6 +63,18 @@ fn engine() -> &'static Mutex<MobileEngine> {
 
 static NAV_ACTIVE: AtomicBool = AtomicBool::new(false);
 
+/// P1 #47：三方案缓存（供 select_alternative 切换）
+fn alternatives_slot() -> &'static Mutex<Vec<(String, f64, f64)>> {
+    static A: OnceLock<Mutex<Vec<(String, f64, f64)>>> = OnceLock::new();
+    A.get_or_init(|| Mutex::new(vec![]))
+}
+
+/// P1 #47：避让点列表（供 plan_with_avoid 使用）
+fn avoid_points_slot() -> &'static Mutex<Vec<(f64, f64)>> {
+    static V: OnceLock<Mutex<Vec<(f64, f64)>>> = OnceLock::new();
+    V.get_or_init(|| Mutex::new(vec![]))
+}
+
 fn try_begin_render() -> bool {
     RENDER_BUSY.compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst).is_ok()
 }
@@ -931,6 +943,8 @@ fn plan_route_action() -> ActionOutcome {
     let alt_summary: Vec<String> = alternatives.iter()
         .map(|(label, dist, time)| format!("{}：{:.1} km / {:.0} min", label, dist / 1000.0, time / 60.0))
         .collect();
+    // P1 #47：缓存三方案供 select_alternative 切换
+    *alternatives_slot().lock().unwrap() = alternatives;
     // P1 #46：公交方案（如 OBF 含公交索引）
     let transit_summary = eng.plan_transit(from, (dest.lat, dest.lon))
         .map(|s| format!("{}", s))
@@ -943,6 +957,53 @@ fn plan_route_action() -> ActionOutcome {
         alt_summary.join("\n"),
         transit_summary
     ))
+}
+
+/// P1 #47：切换三方案（idx=0 推荐 / 1 避开高速 / 2 最短距离）
+pub fn select_alternative(idx: usize) -> String {
+    let alts = alternatives_slot().lock().unwrap().clone();
+    if idx >= alts.len() {
+        return format!("方案 {} 不存在（共 {} 个）", idx + 1, alts.len());
+    }
+    let (label, dist, time) = &alts[idx];
+    // 重新用选定 profile 规划（库层 plan_with_profile）
+    let dest = match destination().lock().unwrap().clone() {
+        Some(d) => d,
+        None => return "无目的地".into(),
+    };
+    let (vlat, vlon, _) = current_view();
+    let from = gps_snapshot().map(|g| (g.0, g.1)).unwrap_or((vlat, vlon));
+    let mut eng = engine().lock().unwrap();
+    let profile = match label.as_str() {
+        "避开高速" => ferrisnav::route::astar::PlanProfile::NoHighway,
+        "最短距离" => ferrisnav::route::astar::PlanProfile::Shortest,
+        _ => ferrisnav::route::astar::PlanProfile::Fastest,
+    };
+    let avoid = avoid_points_slot().lock().unwrap().clone();
+    if let Some(graph) = eng.graph.as_ref() {
+        if let Some(route) = graph.plan_with_profile(from, (dest.lat, dest.lon), profile, "car", &avoid) {
+            eng.route = Some(route);
+            eng.nav = ferrisnav::model::route::NavState::default();
+            eng.off_route_ticks = 0;
+            return format!("已切换到「{}」：{:.1} km / {:.0} min", label, dist / 1000.0, time / 60.0);
+        }
+    }
+    format!("切换「{}」失败", label)
+}
+
+/// P1 #47：添加避让点（地图点击位置）
+pub fn add_avoid_point(lat: f64, lon: f64) -> String {
+    let mut v = avoid_points_slot().lock().unwrap();
+    v.push((lat, lon));
+    format!("已添加避让点（共 {} 个）", v.len())
+}
+
+/// P1 #47：清除所有避让点
+pub fn clear_avoid_points() -> String {
+    let mut v = avoid_points_slot().lock().unwrap();
+    let n = v.len();
+    v.clear();
+    format!("已清除 {} 个避让点", n)
 }
 
 /// 把一次搜索命中写入全局结果槽（最多 20 条，供结果列表消费）。
@@ -1069,11 +1130,17 @@ pub fn route_status() -> String {
         } else {
             format!(" · {}", eng.route_source)
         };
+        // P1 #47：显示当前方案（推荐/避开高速/最短距离）
+        let profile = alternatives_slot().lock().ok()
+            .filter(|v| !v.is_empty())
+            .map(|v| format!(" · {}", v[0].0))
+            .unwrap_or_default();
         format!(
-            "路线 {} · 约 {:.0} min（待出发）{}",
+            "路线 {} · 约 {:.0} min（待出发）{}{}",
             panel::route_distance_text(r.total_distance),
             r.total_time / 60.0,
-            source
+            source,
+            profile
         )
     }
 }
