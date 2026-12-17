@@ -28,6 +28,12 @@ pub struct StyleRule {
     pub night_mode: Option<bool>,
     pub road_style: Option<String>,
     pub app_mode: Option<String>,
+    /// P1 #54：文字注记字号（pt）
+    pub text_size: Option<f32>,
+    /// P1 #54：文字注记颜色
+    pub text_color: Option<Color>,
+    /// P1 #54：虚线模式（如 "5,3" = 5px 实 3px 空）
+    pub dasharray: Option<Vec<f32>>,
     /// 由 <apply_if> 注入的条件表达式。
     /// None 表示普通规则；Some(...) 表示只有表达式评估为真时这条规则才生效。
     pub apply_if_cond: Option<ApplyIfExpr>,
@@ -292,6 +298,15 @@ fn push_rule_with_cond(rules: &mut Vec<StyleRule>, kind: RuleKind, attrs: &HashM
         }),
         road_style: attrs.get("roadStyle").cloned(),
         app_mode: attrs.get("appMode").cloned(),
+        // P1 #54：文字注记样式
+        text_size: expand("textSize").and_then(|s| parse_first_num(&s)),
+        text_color: expand("textColor").and_then(|s| parse_color(&s, constants)),
+        // P1 #54：虚线模式（"5,3" → [5.0, 3.0]）
+        dasharray: expand("dasharray").map(|s| {
+            s.split(',')
+                .filter_map(|p| p.trim().parse::<f32>().ok())
+                .collect::<Vec<_>>()
+        }).filter(|v: &Vec<f32>| !v.is_empty()),
         apply_if_cond: apply_if,
     });
 }
@@ -425,6 +440,28 @@ mod tests {
         let r = st.lookup("highway", "residential", 15).unwrap();
         assert_eq!(r.color, Some(Color::from_rgb(0xFF, 0, 0)), "apply 应覆盖父 case 颜色");
         assert_eq!(r.stroke_width, Some(7.0), "apply 应覆盖父 case 线宽");
+    }
+
+    /// P1 #54：text_size / text_color / dasharray 解析测试
+    #[test]
+    fn parses_text_and_dasharray() {
+        let xml = r##"<renderingStyle name="t">
+          <text>
+            <case tag="place" value="city" textSize="14" textColor="#333333"/>
+          </text>
+          <line>
+            <case tag="highway" value="footway" color="#999999" dasharray="5,3"/>
+          </line>
+        </renderingStyle>"##;
+        let st = RenderStyle::parse(xml).unwrap();
+        // 文字规则
+        let t = st.lookup("place", "city", 15).unwrap();
+        assert_eq!(t.kind, RuleKind::Text);
+        assert_eq!(t.text_size, Some(14.0));
+        assert_eq!(t.text_color, Some(Color::from_rgb(0x33, 0x33, 0x33)));
+        // 虚线规则
+        let l = st.lookup("highway", "footway", 15).unwrap();
+        assert_eq!(l.dasharray, Some(vec![5.0, 3.0]));
     }
 
     #[test]

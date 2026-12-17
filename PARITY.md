@@ -44,7 +44,7 @@
 
 | 功能 | OsmAnd 基线 | FerrisNav 当前 | 目标状态 | 验收标准 | 优先级 |
 |---|---|---|---|---|---|
-| 样式引擎全语义 | `OsmAnd-java/.../render/RenderingRulesStorage.java`、`RenderingRule.java` | `src/map/style_engine.rs`、`src/map/apply_if.rs` 已实现条件与优先级 | 部分 | 官方 `default.render.xml` 全规则求值一致 | P0 |
+| 样式引擎全语义 | `OsmAnd-java/.../render/RenderingRulesStorage.java`、`RenderingRule.java` | `src/map/style_engine.rs`、`src/map/apply_if.rs` 已实现条件与优先级 + P1 #54 StyleRule 加 text_size/text_color/dasharray 字段（XML 解析 textSize/textColor/dasharray 属性）+ stroke_width 应用到 offscreen_map 绘制 | 部分 | 官方 `default.render.xml` 全规则求值一致 | P0 |
 | OBF 矢量进入地图帧 | `OsmAnd/src/net/osmand/plus/render/OsmandRenderer.java` | `src/main.rs` 按需加载/选层/裁剪；`probe-frame` 对官方 `Macao_asia.obf` 输出 PNG 与统计，zoom 15 可见 22,829 对象 / 352,221 绘制像素，zoom 13 切换 root 1 | 已对齐 | 当前视野 OBF 道路/多边形真实绘制；注记与 POI 图标见 P0 #4；证据：`tools/check.py` + `FERRISNAV_OBF` | P0 |
 | 线宽 / 描边 / 抗锯齿 | `OsmandRenderer.java`、`TextRenderer.java` | `src/core/offscreen_map.rs::draw_thick_line_aa`：distance-field 抗锯齿 + casing 描边，已用于道路/多边形/路线 | 部分 | 与官方基准截图可接受差异内一致 | P0 |
 | 文字注记与避让 | `OsmandRenderer.java`、`TextRenderer.java` | `src/map/text.rs`：MapLibre 式 CollisionIndex（像素占据位图 + GridIndex + 优先级 + 可变锚点）+ CrossTileIndex（跨瓦片/跨分块去重 + 锚点 TTL 老化复用）；单进程单视口内避让与跨瓦片/跨帧一致 | 部分 | 中文/英文路名、POI 名、重叠避让可用 | P0 |

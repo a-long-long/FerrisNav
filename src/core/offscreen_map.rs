@@ -173,13 +173,15 @@ pub fn render_to_image(input: &OffscreenMapInput) -> Result<RgbaImage, String> {
                     // P0 #1: 多边形边缘描边 halo，增强可读
                     outline_polygon_aa(&mut img, &obj.points, &proj, (255, 255, 255), 1.0);
                 } else if !obj.points.is_empty() {
+                    // P1 #54：使用样式 stroke_width（默认 2.0）
+                    let stroke_w = style_stroke_width(input.style, &input.style_ctx, obf, obj, zoom8);
                     // P0 #1: 粗线 + 深色 casing 描边
                     let casing_color = if input.night {
                         Some((60, 60, 60))
                     } else {
                         Some((180, 180, 180))
                     };
-                    draw_polyline_styled(&mut img, &obj.points, &proj, color, 2.0, casing_color, 1.0);
+                    draw_polyline_styled(&mut img, &obj.points, &proj, color, stroke_w, casing_color, 1.0);
                 }
             }
         }
@@ -465,6 +467,25 @@ fn object_style_color(style: Option<&RenderStyle>, ctx: &RenderContext,
     ctx.object_tags = Some(object_tags(obf, obj));
     let rule = style.lookup_with(&primary.tag, &primary.value, zoom, &ctx)?;
     rule.color.or(rule.fill_color).map(|c| (c.r, c.g, c.b))
+}
+
+/// P1 #54：从样式规则提取 stroke_width（默认 2.0）
+fn style_stroke_width(style: Option<&RenderStyle>, ctx: &RenderContext,
+                      obf: &ObfFile, obj: &MapObject, zoom: u8) -> f32 {
+    let style = match style { Some(s) => s, None => return 2.0 };
+    let idx = match obf.map_indexes.first() { Some(i) => i, None => return 2.0 };
+    let primary = match obj.types.first()
+        .and_then(|ty| idx.rules.iter().find(|r| r.id == *ty)) {
+        Some(p) => p,
+        None => return 2.0,
+    };
+    if primary.tag.is_empty() || primary.value.is_empty() { return 2.0; }
+    let mut ctx = ctx.clone();
+    ctx.object_tags = Some(object_tags(obf, obj));
+    match style.lookup_with(&primary.tag, &primary.value, zoom, &ctx) {
+        Some(rule) => rule.stroke_width.unwrap_or(2.0),
+        None => 2.0,
+    }
 }
 
 fn bg_color(night: bool) -> (u8, u8, u8) {
