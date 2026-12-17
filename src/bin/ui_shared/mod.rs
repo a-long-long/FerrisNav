@@ -905,6 +905,18 @@ fn toggle_night() -> ActionOutcome {
     ActionOutcome::redraw(format!("昼夜模式：{}", if next == "night" { "夜间" } else { "白天" }))
 }
 
+/// P1 #58：语言循环切换（zh-CN ↔ en-US）
+pub fn language_cycle() -> ActionOutcome {
+    const KEY: &str = "ui.language";
+    let mut s = Settings::load();
+    let cur = s.get(KEY, "zh-CN");
+    let next = if cur == "zh-CN" { "en-US" } else { "zh-CN" };
+    s.put(KEY, next);
+    s.save();
+    let label = if next == "en-US" { "English (US)" } else { "中文（简体）" };
+    ActionOutcome::redraw(format!("语言：{}", label))
+}
+
 fn toggle_layer(key: &str) -> ActionOutcome {
     let mut s = Settings::load();
     let mut layers = LayerSet::from_settings(&s);

@@ -598,6 +598,8 @@ fn build_tab(st: &mut PanelState, tab: &str) -> PanelView {
                 format!("传感器：{}", super::sensor_status_summary()),
                 // P1 #48：搜索结果计数行
                 super::search_result_summary(),
+                // P1 #58：当前语言行
+                format!("语言：{}", ferrisnav::core::i18n::current_language(&ferrisnav::core::settings::Settings::load())),
             ];
             lines.append(&mut mb_meta_lines);
             // P2 #24：为每个已注册的离线 MBTiles 源生成切换按钮
