@@ -2,9 +2,14 @@
 //
 // 支持语句:
 //   - GGA: 定位质量、卫星数、HDOP、海拔
-//   - RMC: 时间、经纬度、速度(节)、航向、日期
-//   - GSA: 参与解算的卫星列表 (svid)、PDOP/HDOP/VDOP
+//   - RMC: 时间、经纬度、速度(节)、航向、日期、导航模式
+//   - GSA: 参与解算的卫星列表 (svid)、PDOP/HDOP/VDOP、2D/3D 模式
 //   - GSV: 卫星详细信息 (仰角/方位角/SNR)
+//   - VTG: 真北/磁北航向、地面速度
+//   - GLL: 地理定位 + UTC 时间 + A/V 状态
+//   - ZDA: UTC 日期时间
+//   - GST: 定位误差标准差 (lat/lon)
+//   - GBS: GNSS 故障检测 (可疑故障卫星 svid)
 
 #[derive(Clone, Default, Debug)]
 pub struct GpsInfo {
@@ -27,6 +32,7 @@ pub struct GpsInfo {
     pub nav_mode: String,      // RMC/VTG mode: A=自主, D=差分, E=估算, N=无效
     pub lat_stddev: f64,       // GST: 纬度标准差（米）
     pub lon_stddev: f64,       // GST: 经度标准差（米）
+    pub faulty_svid: u32,      // GBS: 可疑故障卫星 svid（0=无故障）
     /// 参与解算的卫星 svid 列表 (来自 GSA)
     pub used_sats: Vec<u32>,
     /// 视野内所有卫星详细信息 (来自 GSV)
@@ -98,6 +104,7 @@ pub fn parse_nmea(line: &str, gps: &mut GpsInfo) {
         "GLL" => parse_gll(fields, gps),
         "ZDA" => parse_zda(fields, gps),
         "GST" => parse_gst(fields, gps),
+        "GBS" => parse_gbs(fields, gps),
         _ => { /* 忽略其它语句 */ }
     }
 }
@@ -333,6 +340,16 @@ fn parse_gst<'a>(mut it: impl Iterator<Item = &'a str>, gps: &mut GpsInfo) {
     // alt_stddev 暂不存（GpsInfo 无此字段）
 }
 
+// GBS: $..GBS,time,lat_err,lon_err,alt_err,svid,prob,est_bias,est_bias_dev*cs
+// GNSS 故障检测——报告可疑故障卫星 svid
+fn parse_gbs<'a>(mut it: impl Iterator<Item = &'a str>, gps: &mut GpsInfo) {
+    let _time = next_str(&mut it);
+    let _lat_err = next_f64(&mut it);
+    let _lon_err = next_f64(&mut it);
+    let _alt_err = next_f64(&mut it);
+    gps.faulty_svid = next_u32(&mut it).unwrap_or(0);
+}
+
 /// P1 #38：GPS 状态摘要——一行文本，供设置/GPS 面板显示。
 /// 形如：`GPS：DGPS · 8 卫星 · HDOP 0.9 · 41.5m · 12.5 km/h · 45°`
 pub fn gps_status_line(gps: &GpsInfo) -> String {
@@ -343,6 +360,30 @@ pub fn gps_status_line(gps: &GpsInfo) -> String {
         4 => "RTK Fix",
         5 => "RTK Float",
         _ => "未知",
+    };
+    // P1 #42：2D/3D 定位模式（来自 GSA mode2）
+    let mode = match gps.fix_mode {
+        2 => "2D",
+        3 => "3D",
+        _ => "",
+    };
+    let mode_str = if !mode.is_empty() {
+        format!(" {}", mode)
+    } else {
+        String::new()
+    };
+    // P1 #42：导航模式（自主/差分/估算）
+    let nav = match gps.nav_mode.as_str() {
+        "A" => "自主",
+        "D" => "差分",
+        "E" => "估算",
+        "N" => "无效",
+        _ => "",
+    };
+    let nav_str = if !nav.is_empty() {
+        format!(" · {}", nav)
+    } else {
+        String::new()
     };
     let sat_used = if gps.satellites_used > 0 {
         format!("{} 卫星", gps.satellites_used)
@@ -365,6 +406,12 @@ pub fn gps_status_line(gps: &GpsInfo) -> String {
     } else {
         String::new()
     };
+    // P1 #42：定位误差标准差（来自 GST）
+    let stddev = if gps.lat_stddev > 0.0 && gps.lon_stddev > 0.0 {
+        format!(" · 误差 ±{:.1}m", gps.lat_stddev.max(gps.lon_stddev))
+    } else {
+        String::new()
+    };
     let alt = if gps.altitude != 0.0 {
         format!("{:.0}m", gps.altitude)
     } else {
@@ -380,7 +427,10 @@ pub fn gps_status_line(gps: &GpsInfo) -> String {
     } else {
         "—".into()
     };
-    format!("GPS：{} · {}{}{}{} · {} · {} · {}", fix, sat_used, hdop, pdop, vdop, alt, speed, track)
+    format!(
+        "GPS：{}{}{} · {}{}{}{}{} · {} · {} · {}",
+        fix, mode_str, nav_str, sat_used, hdop, pdop, vdop, stddev, alt, speed, track
+    )
 }
 
 /// P1 #40：卫星 SNR 摘要——一行文本，供设置面板显示。
@@ -706,5 +756,48 @@ mod tests {
         // GSV
         assert_eq!(gps.satellites_in_view, 8);
         assert_eq!(gps.sats.len(), 4);
+    }
+
+    /// P1 #42：GBS 语句解析——可疑故障卫星 svid
+    #[test]
+    fn test_gbs_basic() {
+        let line = "$GNGBS,123519.00,0.8,0.6,1.0,03,0.00,1.5,0.5\r\n";
+        let mut gps = GpsInfo::default();
+        parse_nmea(line, &mut gps);
+        assert_eq!(gps.faulty_svid, 3, "svid=03 应为 3");
+    }
+
+    /// P1 #42：GBS svid 为空时保持默认 0
+    #[test]
+    fn test_gbs_empty_svid() {
+        let line = "$GNGBS,123519.00,0.8,0.6,1.0,,0.00,1.5,0.5\r\n";
+        let mut gps = GpsInfo::default();
+        gps.faulty_svid = 5; // 旧值
+        parse_nmea(line, &mut gps);
+        assert_eq!(gps.faulty_svid, 0, "空 svid 应重置为 0");
+    }
+
+    /// P1 #42：gps_status_line 增强版——2D/3D + 导航模式 + 定位误差
+    #[test]
+    fn test_gps_status_line_full() {
+        let mut gps = GpsInfo::default();
+        gps.fix_quality = 2; // DGPS
+        gps.fix_mode = 3;    // 3D
+        gps.nav_mode = "D".into(); // 差分
+        gps.lat_stddev = 0.8;
+        gps.lon_stddev = 0.6;
+        gps.satellites_used = 8;
+        gps.hdop = 0.9;
+        gps.pdop = 1.2;
+        gps.vdop = 0.8;
+        gps.altitude = 41.5;
+        gps.speed_kmh = 12.5;
+        gps.track_deg = 45.0;
+        let line = gps_status_line(&gps);
+        assert!(line.contains("3D"), "应含 3D 定位模式: {}", line);
+        assert!(line.contains("差分"), "应含差分导航模式: {}", line);
+        assert!(line.contains("误差 ±0.8m"), "应含定位误差: {}", line);
+        assert!(line.contains("PDOP 1.2"), "应含 PDOP: {}", line);
+        assert!(line.contains("VDOP 0.8"), "应含 VDOP: {}", line);
     }
 }
