@@ -86,7 +86,7 @@
 | 三方案 / 避让 / 途经点 | `RoutePlannerFrontEnd.java` | 库层有三方案与避让 + P1 #47 select_alternative(idx) 切换方案（推荐/避开高速/最短距离）+ add_avoid_point(lat,lon) / clear_avoid_points() 避让点管理 + route_status() 显示当前方案名 | 部分 | PC/Android UI 可选择方案/避让/途经 | P1 |
 | OSRM 兜底 | `plus/onlinerouting/engine/OsrmEngine.java` | `src/route/osrm.rs` 库层完整 + MobileEngine.plan() 本地失败自动发起 OSRM 请求 + poll_osrm() 取结果 + P1 #46 route_status() 显示路线来源（"本地 A*" / "在线 OSRM"）+ P1 #43 设置面板显示在线路由引擎状态行 + 切换按钮 | 部分 | A* 失败时自动/手动切换 OSRM | P1 |
 | GraphHopper / ORS | 同目录在线引擎 | `src/route/online_engine.rs` 枚举支持 OSRM/GraphHopper/ORS + build_url() 构造请求 URL（需 API Key） | 部分 | 官方在线引擎协议可用 | P2 |
-| HH 分层路由 | `HHRoutePlanner.java`、`HHRoutingDB.java` | 缺失 | 缺失 | HH 文件可用于跨区域快速规划 | P1 |
+| HH 分层路由 | `HHRoutePlanner.java`、`HHRoutingDB.java` | `src/route/ch.rs` CompactGraph 库层完整（from_road_graph 建压缩图 + route() 双向 Dijkstra）+ P1 #49 MobileEngine.ch_graph 字段（load_obf 时自动建 CH）+ plan_with_ch() 方法（CH 规划 → Route 模型，route_source="本地 CH"） | 部分 | HH 文件可用于跨区域快速规划 | P1 |
 | 公交规划 | `TransportRoutePlanner.java` | `src/route/transit_planner.rs` + GTFS 已接 Slint + P1 #46 plan_route_action() 调 plan_transit() 输出公交方案摘要（段数/换乘次数/步行距离/总时间） | 部分 | 官方 OBF 公交结果对照，GTFS 可叠加 | P1 |
 | turn-by-turn 数据 | `TurnType.java`、`RouteResultPreparation.java` | Navigator 库层简化 + P1 #39 route_status HUD 增强（current_street 当前路名 + dist_to_next 下一转向距离 + 即将转向提示）+ P1 #47 Maneuver.normalize_turn_type() 官方 11 种类型映射（C/TSLL/TLSR/TRLL/TRSR/CXR/RNDB/L/R/KL/KR）+ instruction() 中文播报 | 已对齐 | 官方转向类型、合并、路名播报可用 | P1 |
 

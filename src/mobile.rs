@@ -38,8 +38,10 @@ pub struct MobileEngine {
     pub osrm: Option<crate::route::osrm::OsrmPlanner>,
     /// P1 #7：是否正在等待在线规划结果
     pub osrm_pending: bool,
-    /// P1 #46：当前路线来源（"本地 A*" / "在线 OSRM"）
+    /// P1 #46：当前路线来源（"本地 A*" / "本地 CH" / "在线 OSRM"）
     pub route_source: String,
+    /// P1 #49：CH 压缩图（可选，用于跨区域快速规划）
+    pub ch_graph: Option<crate::route::ch::CompactGraph>,
     /// P2 #5：MBTiles 离线瓦片源（可选）
     pub mbtiles: Option<crate::map::mbtiles::Mbtiles>,
 }
@@ -57,6 +59,7 @@ impl MobileEngine {
             destination: None, off_route_ticks: 0,
             osrm: None, osrm_pending: false,
             route_source: String::new(),
+            ch_graph: None,
             mbtiles: None,
         }
     }
@@ -73,6 +76,11 @@ impl MobileEngine {
         if let Some(t) = &self.transit { info.push(format!(" transit={}/{}", t.stops.len(), t.routes.len())); }
         let ri = read_routing_index(&f, None)?;
         self.graph = Some(RoadGraph::build(&ri.roads));
+        // P1 #49：同时建 CH 压缩图（用于跨区域快速规划）
+        if let Some(g) = &self.graph {
+            self.ch_graph = Some(crate::route::ch::CompactGraph::from_road_graph(g));
+            info.push(format!(" ch_nodes={}", self.ch_graph.as_ref().map(|c| c.coords.len()).unwrap_or(0)));
+        }
         info.push(format!(" roads={}", ri.roads.len()));
         self.obf_path = path.to_string();
         self.route = None;
@@ -160,6 +168,37 @@ impl MobileEngine {
     /// P1 #6：带避让点的路线规划
     pub fn plan_with_avoid(&mut self, from: (f64, f64), to: (f64, f64), avoid: &[(f64, f64)]) -> bool {
         self.plan_with_profile(from, to, "car", avoid)
+    }
+
+    /// P1 #49：CH 分层路由规划（跨区域快速规划）
+    /// CH 双向 Dijkstra 在高速网上跳过低层节点，适合远距离规划
+    pub fn plan_with_ch(&mut self, from: (f64, f64), to: (f64, f64)) -> bool {
+        let Some((ch, graph)) = self.ch_graph.as_ref().zip(self.graph.as_ref()) else {
+            return false;
+        };
+        // 找起终点最近的图节点
+        let Some(from_node) = graph.nearest_node(from.0, from.1) else { return false; };
+        let Some(to_node) = graph.nearest_node(to.0, to.1) else { return false; };
+        let Some(s) = ch.find_id(&from_node) else { return false; };
+        let Some(t) = ch.find_id(&to_node) else { return false; };
+        let Some((path_ids, dist_m, time_s)) = ch.route(s, t) else { return false; };
+        // 把节点 id 序列转回经纬度路径
+        let points: Vec<(f64, f64)> = path_ids.iter()
+            .map(|&id| {
+                let n = &ch.coords[id as usize];
+                (crate::model::proj::y31_to_lat(n.y as f64), crate::model::proj::x31_to_lon(n.x as f64))
+            })
+            .collect();
+        let mut route = crate::model::route::Route::new(points.len(), dist_m, time_s);
+        route.points = points;
+        self.voice_stage = 0;
+        self.voice_queue.clear();
+        self.nav = NavState::default();
+        self.route = Some(route);
+        self.destination = Some(to);
+        self.off_route_ticks = 0;
+        self.route_source = "本地 CH".into();
+        true
     }
 
     /// P1 #8：公交规划（返回公交方案摘要，None 表示无公交可达）
