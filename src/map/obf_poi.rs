@@ -89,9 +89,31 @@ impl PoiIndex {
     }
 
     /// 按名称模糊搜索（对齐 nav-desktop MapPoi.pickName + 中文关键词）
+    /// P1 #50：优先走 nameIndex（官方索引），命中后回退 bigram 扫描
     pub fn search_by_name(&self, query: &str, limit: usize) -> Vec<&Poi> {
         let q = query.trim().to_lowercase();
         if q.is_empty() { return Vec::new(); }
+        // P1 #50：优先走 nameIndex（如果 OBF 包含 nameIndex 字段）
+        if !self.name_index.entries.is_empty() {
+            let ni_hits = self.name_index.search(query, limit);
+            if !ni_hits.is_empty() {
+                // 从 nameIndex 命中的名称反查 POI（按名称匹配，用 id 去重）
+                let mut out: Vec<&Poi> = Vec::new();
+                let mut seen_ids: std::collections::HashSet<u64> = std::collections::HashSet::new();
+                for entry in ni_hits {
+                    for p in &self.pois {
+                        let n = p.display_name().to_lowercase();
+                        if n == entry.name.to_lowercase() && !seen_ids.contains(&p.id) {
+                            seen_ids.insert(p.id);
+                            out.push(p);
+                            if out.len() >= limit { return out; }
+                        }
+                    }
+                }
+                if !out.is_empty() { return out; }
+            }
+        }
+        // 回退：bigram 索引 + 全扫描
         let mut cand: HashSet<usize> = HashSet::new();
         for t in bigrams(&q) {
             if let Some(v) = self.name_bigrams.get(&t) { cand.extend(v.iter().copied()); }
@@ -554,6 +576,33 @@ mod tests {
         let b = idx.search_in_view(39.0, 39.0, 117.0, 117.0, 10);
         assert_eq!(b.len(), 1);
         assert_eq!(b[0].id, 1);
+    }
+
+    /// P1 #50：nameIndex 优先路径（当 nameIndex 有命中时走官方索引）
+    #[test]
+    fn search_prefers_name_index_when_available() {
+        let mut idx = fixture();
+        // 手动塞入 nameIndex 条目（模拟 OBF 解析出的 nameIndex）
+        idx.name_index.entries.push(crate::map::obf_nameindex::NameIndexEntry {
+            name: "中国工商银行".into(),
+            prefix: String::new(),
+            kind: 0,
+            shift: 0,
+        });
+        idx.name_index.entries.push(crate::map::obf_nameindex::NameIndexEntry {
+            name: "麦当劳".into(),
+            prefix: String::new(),
+            kind: 0,
+            shift: 0,
+        });
+        // 搜索 "中国工商银行" 应命中 POI id=1
+        let hits = idx.search_by_name("中国工商银行", 10);
+        assert!(!hits.is_empty(), "nameIndex 命中应返回结果");
+        assert_eq!(hits[0].id, 1, "nameIndex 首条应命中 id=1");
+        // 搜索 "麦当劳" 应命中 POI id=4
+        let hits2 = idx.search_by_name("麦当劳", 10);
+        assert!(!hits2.is_empty());
+        assert_eq!(hits2[0].id, 4, "nameIndex 麦当劳应命中 id=4");
     }
 
     #[test]
