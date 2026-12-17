@@ -115,6 +115,55 @@ struct PanelState {
     mbtiles_out_of_coverage: bool,
     /// P2 #29：是否已在 zoom 越界提示中
     mbtiles_zoom_out_of_range: bool,
+    /// P1 对话框：Some 时 build_tab 渲染确认浮层（确定/取消），点击走 dispatch_dialog。
+    dialog: Option<DialogKind>,
+}
+
+/// P1 对话框种类：复用面板 lines/actions/输入框契约，无需改 Slint。
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum DialogKind {
+    Exit,
+    ClearFavorites,
+    DownloadView,
+    LocateByCoord,
+    RouteParams,
+}
+
+impl DialogKind {
+    /// 把工具页的「对话框·X」动作串解析为种类。
+    fn from_action(act: &str) -> Option<Self> {
+        if !act.starts_with("对话框·") { return None; }
+        Some(match act {
+            "对话框·退出确认" => Self::Exit,
+            "对话框·清空收藏" => Self::ClearFavorites,
+            "对话框·下载当前视野" => Self::DownloadView,
+            "对话框·按坐标定位" => Self::LocateByCoord,
+            "对话框·路线参数" => Self::RouteParams,
+            _ => return None,
+        })
+    }
+
+    fn title(self) -> &'static str {
+        match self {
+            Self::Exit => "退出确认",
+            Self::ClearFavorites => "删除收藏确认",
+            Self::DownloadView => "下载当前视野确认",
+            Self::LocateByCoord => "按坐标定位",
+            Self::RouteParams => "路线参数",
+        }
+    }
+
+    fn body(self) -> Vec<String> {
+        match self {
+            Self::Exit => vec!["退出后将关闭窗口，确定继续？".into()],
+            Self::ClearFavorites => vec!["将删除全部收藏点，此操作不可撤销。".into()],
+            Self::DownloadView => vec!["将当前视野 zoom 10-15 瓦片加入下载队列。".into()],
+            Self::LocateByCoord => vec!["在输入框填写「纬度,经度」（如 22.1987,113.5439）。".into()],
+            Self::RouteParams => vec!["显示当前 routing.xml 的出行参数摘要。".into()],
+        }
+    }
+
+    fn show_input(self) -> bool { self == Self::LocateByCoord }
 }
 
 impl Default for PanelState {
@@ -132,6 +181,7 @@ impl Default for PanelState {
             export_res_idx: 0,
             mbtiles_out_of_coverage: false,
             mbtiles_zoom_out_of_range: false,
+            dialog: None,
         }
     }
 }
@@ -371,6 +421,20 @@ fn tab_title(tab: &str) -> &'static str {
 }
 
 fn build_tab(st: &mut PanelState, tab: &str) -> PanelView {
+    // P1 对话框：有活动对话框时优先渲染确认浮层（确定/取消），复用既有 lines/actions 契约。
+    if let Some(kind) = st.dialog {
+        let mut lines = kind.body();
+        lines.push(format!("当前页：{}", tab_title(tab)));
+        return PanelView::open_view(
+            kind.title(),
+            lines,
+            vec!["确定".into(), "取消".into()],
+            false,
+            kind.show_input(),
+            if kind.show_input() { "纬度,经度" } else { "" },
+            &st.input,
+        );
+    }
     let title = tab_title(tab);
     match tab {
         "favorites" => {
@@ -751,6 +815,12 @@ fn build_tab(st: &mut PanelState, tab: &str) -> PanelView {
                 "清空搜索历史".into(),
                 format!("切换单位制（当前{}）", units_label(units)),
                 "正北朝上（旋转复位）".into(),
+                // P1 对话框入口（点击后 build_tab 渲染确认浮层）
+                "对话框·退出确认".into(),
+                "对话框·清空收藏".into(),
+                "对话框·下载当前视野".into(),
+                "对话框·按坐标定位".into(),
+                "对话框·路线参数".into(),
             ];
             PanelView::open_view(title, lines, actions, false, false, "", &st.input)
         }
@@ -928,6 +998,7 @@ pub fn panel_tab_for_control(text: &str) -> Option<&'static str> {
 /// 打开指定面板并返回视图。
 pub fn panel_open(tab: &str, input: &str) -> PanelView {
     let mut st = state().lock().unwrap();
+    st.dialog = None;
     st.tab = if TAB_KEYS.contains(&tab) { tab.to_string() } else { "favorites".to_string() };
     if st.tab == "downloads" {
         st.input = st.download_filter.clone();
@@ -944,6 +1015,7 @@ pub fn panel_open(tab: &str, input: &str) -> PanelView {
 pub fn panel_tab(idx: usize) -> PanelView {
     let tab = TAB_KEYS.get(idx).copied().unwrap_or("favorites");
     let mut st = state().lock().unwrap();
+    st.dialog = None;
     st.tab = tab.to_string();
     st.input = if tab == "downloads" { st.download_filter.clone() } else { String::new() };
     let mut v = build_tab(&mut st, tab);
@@ -952,12 +1024,25 @@ pub fn panel_tab(idx: usize) -> PanelView {
 }
 
 pub fn panel_close() -> PanelView {
+    let mut st = state().lock().unwrap();
+    st.dialog = None;
     PanelView::closed(None, false, false)
 }
 
 /// 提交输入框文本：按当前页签执行添加/筛选/播报等语义。
 pub fn panel_input(text: &str) -> PanelView {
     let mut st = state().lock().unwrap();
+    // P1：坐标对话框的输入直接作为「纬度,经度」定位，等效于确定。
+    if st.dialog == Some(DialogKind::LocateByCoord) {
+        st.input = text.trim().to_string();
+        let (hint, redraw, _) = confirm_dialog(&mut st);
+        let cur_tab = st.tab.clone();
+        let mut v = build_tab(&mut st, &cur_tab);
+        v.open = true;
+        v.hint = Some(hint);
+        v.redraw = redraw;
+        return v;
+    }
     let tab = st.tab.clone();
     let input = text.trim().to_string();
     match tab.as_str() {
@@ -1434,7 +1519,13 @@ pub fn panel_action(idx: usize) -> PanelView {
         v.hint = Some("动作索引无效".into());
         return v;
     };
-    let (hint, redraw, refresh) = dispatch_action(&mut st, &tab, &act);
+    // P1：对话框入口动作先设置活动对话框；确定/取消交给 dispatch_action 的对话框分支。
+    let (hint, redraw, refresh) = if let Some(kind) = DialogKind::from_action(&act) {
+        st.dialog = Some(kind);
+        (format!("{} · 请确认", kind.title()), false, false)
+    } else {
+        dispatch_action(&mut st, &tab, &act)
+    };
     let mut v = build_tab(&mut st, &tab);
     v.open = true;
     v.hint = Some(hint);
@@ -1444,6 +1535,16 @@ pub fn panel_action(idx: usize) -> PanelView {
 }
 
 fn dispatch_action(st: &mut PanelState, tab: &str, act: &str) -> (String, bool, bool) {
+    // P1：活动对话框的确定/取消优先处理，避免误落到当前页签的普通动作。
+    if st.dialog.is_some() {
+        if act == "取消" {
+            st.dialog = None;
+            return ("已取消".into(), false, false);
+        }
+        if act == "确定" {
+            return confirm_dialog(st);
+        }
+    }
     match tab {
         "favorites" => {
             if act.starts_with("添加当前位置为收藏") {
@@ -2063,6 +2164,58 @@ fn dispatch_tools(st: &mut PanelState, act: &str) -> (String, bool, bool) {
         return ("正北朝上：旋转复位".into(), true, false);
     }
     (format!("已触发：{}", act), false, false)
+}
+
+/// P1 对话框确定：按种类执行真实动作，清除对话框状态并返回 (hint, redraw, refresh)。
+fn confirm_dialog(st: &mut PanelState) -> (String, bool, bool) {
+    let Some(kind) = st.dialog.take() else {
+        return ("无活动对话框".into(), false, false);
+    };
+    match kind {
+        DialogKind::Exit => (
+            "已确认退出：窗口关闭由 UI 入口处理".into(), false, false,
+        ),
+        DialogKind::ClearFavorites => {
+            let mut fav = Favorites::load();
+            let n = fav.entries.len();
+            fav.entries.clear();
+            let _ = fav.save();
+            (format!("已清空 {} 个收藏点", n), true, false)
+        }
+        DialogKind::DownloadView => {
+            let s = Settings::load();
+            let (lat, lon, zoom) = super::current_view();
+            let queued = super::tiles_overlay::preload_area(&s, lat, lon, zoom, 480, 640, 10, 15);
+            (format!("已确认入队 {} 个瓦片下载", queued), false, false)
+        }
+        DialogKind::LocateByCoord => {
+            let parts: Vec<&str> = st.input.split(',').collect();
+            if parts.len() != 2 {
+                return ("坐标格式错误：需「纬度,经度」".into(), false, false);
+            }
+            let (lat, lon) = match (parts[0].trim().parse::<f64>(), parts[1].trim().parse::<f64>()) {
+                (Ok(a), Ok(b)) if (-85.0..=85.0).contains(&a) && (-180.0..=180.0).contains(&b) => (a, b),
+                _ => return ("坐标非法：纬度 ±85 / 经度 ±180".into(), false, false),
+            };
+            let mut s = Settings::load();
+            s.put_f64(K_LAT, lat);
+            s.put_f64(K_LON, lon);
+            s.save();
+            st.input.clear();
+            (format!("已定位到 {:.5}, {:.5}", lat, lon), true, false)
+        }
+        DialogKind::RouteParams => {
+            let params = ferrisnav::route::routing_params::RoutingParams::open_builtin();
+            let hint = match params {
+                Ok(p) => format!(
+                    "路线参数：heuristic {:.1} · speedFactor {:.1}",
+                    p.heuristic_coefficient("car"), p.speed_factor("car")
+                ),
+                Err(_) => "路线参数：未找到内置 routing.xml".into(),
+            };
+            (hint, false, false)
+        }
+    }
 }
 
 fn cycle_units() -> String {
