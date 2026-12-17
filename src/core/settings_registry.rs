@@ -169,6 +169,81 @@ pub fn default_for(key: &str) -> Option<&'static str> {
     find(key).map(|s| s.default_value)
 }
 
+// P0：注册表 → 可编辑设置。注册表用官方语义 key，持久化层用历史 K_* key；
+// 这里显式映射二者，只有映射到真实消费点的项才在 UI 中提供点击切换。
+
+/// 可编辑设置：[注册表 key, Settings 实际存储 key]。存储 key 必须被运行时代理读取，否则不纳入。
+pub const EDITABLE_KEYS: &[(&str, &str)] = &[
+    ("daynight", "map.daynight"),
+    ("map.lang", "map.lang"),
+    ("poi.show", "poi.show"),
+    ("grid", "grid"),
+    ("favorites.show", "fav.show"),
+    ("gpx.show", "track.show"),
+    ("vehicle", "vehicle"),
+    ("voice", "voice"),
+    ("ui.hudLayout", "ui.hudLayout"),
+    ("ui.distance_units", "units"),
+];
+
+/// 注册表 key → 实际存储 key（仅可编辑项）
+pub fn store_key(key: &str) -> Option<&'static str> {
+    EDITABLE_KEYS.iter().find(|(k, _)| *k == key).map(|(_, v)| *v)
+}
+
+/// 可枚举选项；空切片表示该项按 setting_type 处理（Bool 切换 0/1）
+pub fn options(key: &str) -> &'static [&'static str] {
+    match key {
+        "daynight" => &["day", "night", "auto"],
+        "map.lang" => &["zh_CN", "en", "auto"],
+        "vehicle" => &["car", "bicycle", "pedestrian", "public_transport", "truck"],
+        "ui.hudLayout" => &["phone", "desktop"],
+        "ui.distance_units" => &["METRIC", "IMPERIAL"],
+        _ => &[],
+    }
+}
+
+/// 循环切换后的下一个值：枚举按 options 轮转，Bool 在 0/1 间切换。
+pub fn next_value(key: &str, raw: &str) -> String {
+    let opts = options(key);
+    if !opts.is_empty() {
+        let idx = opts.iter().position(|v| *v == raw).unwrap_or(0);
+        return opts[(idx + 1) % opts.len()].to_string();
+    }
+    if store_key(key).is_some() {
+        return if raw == "1" { "0" } else { "1" }.to_string();
+    }
+    raw.to_string()
+}
+
+/// 面向 UI 的当前值展示：布尔→开/关，枚举取中文标签，其余原值。
+pub fn display_value(key: &str, raw: &str) -> String {
+    if let Some(def) = find(key) {
+        if def.setting_type == SettingType::Bool {
+            return if raw == "1" { "开" } else { "关" }.into();
+        }
+    }
+    let label = match (key, raw) {
+        ("daynight", "day") => "白天",
+        ("daynight", "night") => "夜间",
+        ("daynight", "auto") => "自动",
+        ("vehicle", "car") => "汽车",
+        ("vehicle", "bicycle") => "自行车",
+        ("vehicle", "pedestrian") => "步行",
+        ("vehicle", "public_transport") => "公共交通",
+        ("vehicle", "truck") => "卡车",
+        ("ui.hudLayout", "phone") => "手机四角",
+        ("ui.hudLayout", "desktop") => "桌面竖排",
+        ("ui.distance_units", "METRIC") => "公制",
+        ("ui.distance_units", "IMPERIAL") => "英制",
+        ("map.lang", "zh_CN") => "中文",
+        ("map.lang", "en") => "英文",
+        ("map.lang", "auto") => "自动",
+        _ => raw,
+    };
+    label.to_string()
+}
+
 // ---------- 测试 ----------
 
 #[cfg(test)]
@@ -213,5 +288,34 @@ mod tests {
                     "{} 布尔默认值应为 0/1", s.key);
             }
         }
+    }
+
+    #[test]
+    fn editable_keys_map_to_registry_and_store() {
+        // 每个可编辑项的注册表 key 必须在注册表内，存储 key 必须非空。
+        for (reg_key, store) in EDITABLE_KEYS {
+            assert!(find(reg_key).is_some(), "注册表缺 key: {}", reg_key);
+            assert!(!store.is_empty(), "存储 key 为空: {}", reg_key);
+            assert_eq!(store_key(reg_key), Some(*store));
+        }
+    }
+
+    #[test]
+    fn next_value_cycles_bool_and_enum() {
+        assert_eq!(next_value("poi.show", "1"), "0");
+        assert_eq!(next_value("poi.show", "0"), "1");
+        assert_eq!(next_value("daynight", "day"), "night");
+        assert_eq!(next_value("daynight", "night"), "auto");
+        assert_eq!(next_value("daynight", "auto"), "day");
+        // 非法当前值回退到选项首项的下一项（auto 之后再回 day）
+        assert_eq!(next_value("daynight", "bogus"), "night");
+    }
+
+    #[test]
+    fn display_value_maps_labels() {
+        assert_eq!(display_value("poi.show", "1"), "开");
+        assert_eq!(display_value("poi.show", "0"), "关");
+        assert_eq!(display_value("vehicle", "bicycle"), "自行车");
+        assert_eq!(display_value("ui.distance_units", "IMPERIAL"), "英制");
     }
 }

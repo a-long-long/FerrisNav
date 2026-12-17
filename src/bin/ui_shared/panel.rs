@@ -527,6 +527,16 @@ fn build_tab(st: &mut PanelState, tab: &str) -> PanelView {
         }
         "settings" => {
             let s = Settings::load();
+            // P0：注册表驱动的可点击设置行，显示在列表最前（idx 0..N 由 panel_row_activated 处理）。
+            let editable: Vec<String> = ferrisnav::core::settings_registry::EDITABLE_KEYS
+                .iter()
+                .map(|(reg_key, store)| {
+                    let def = ferrisnav::core::settings_registry::find(reg_key).unwrap();
+                    let cur = s.get(store, def.default_value);
+                    let shown = ferrisnav::core::settings_registry::display_value(reg_key, &cur);
+                    format!("[切换] {}：{}", def.name_zh, shown)
+                })
+                .collect();
             let units = Units::from_str(&s.get(K_UNITS, "METRIC"));
             let lang = i18n::current_language(&s);
             let dn = s.get(K_DAYNIGHT, "day");
@@ -604,6 +614,10 @@ fn build_tab(st: &mut PanelState, tab: &str) -> PanelView {
                 ferrisnav::core::plugins::plugin_summary(),
             ];
             lines.append(&mut mb_meta_lines);
+            // P0：可编辑设置行置于最前，保证 idx 与 EDITABLE_KEYS 对齐。
+            for (i, row) in editable.into_iter().enumerate() {
+                lines.insert(i, row);
+            }
             // P2 #24：为每个已注册的离线 MBTiles 源生成切换按钮
             let mut actions = vec![
                 format!("出行方式：{}（点击切换）", vehicle),
@@ -1138,6 +1152,26 @@ pub fn panel_row_activated(idx: usize) -> PanelView {
             }
         }
         "downloads" => activate_download_row(&mut st, idx),
+        "settings" => {
+            // P0：点击注册表设置行（idx 0..N）循环切换并写入真实 Settings key。
+            if let Some(&(reg_key, store)) = ferrisnav::core::settings_registry::EDITABLE_KEYS.get(idx) {
+                let def = ferrisnav::core::settings_registry::find(reg_key).unwrap();
+                let mut s = Settings::load();
+                let cur = s.get(store, def.default_value);
+                let next = ferrisnav::core::settings_registry::next_value(reg_key, &cur);
+                s.put(store, &next);
+                s.save();
+                let shown = ferrisnav::core::settings_registry::display_value(reg_key, &next);
+                RowOutcome {
+                    hint: format!("{}：{}", def.name_zh, shown),
+                    redraw: true,
+                    refresh_results: false,
+                    keep_open: true,
+                }
+            } else {
+                RowOutcome::none("设置项：索引超出范围")
+            }
+        }
         _ => RowOutcome::none(""),
     };
     finish_row(&mut st, tab, outcome)
