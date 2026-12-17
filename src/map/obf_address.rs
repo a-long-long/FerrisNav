@@ -25,6 +25,38 @@ impl AddrKind {
     }
 }
 
+impl AddressEntry {
+    /// P1 #51：完整地址格式化（用于 UI 显示）
+    /// 城市：「城市名」
+    /// 街道：「城市名 · 街道名」
+    /// 门牌：「城市名 · 街道名 · 门牌号」
+    pub fn full_name(&self) -> String {
+        match self.kind {
+            AddrKind::City | AddrKind::Town | AddrKind::Village | AddrKind::Postcode => {
+                self.name.clone()
+            }
+            AddrKind::Street => {
+                if self.city.is_empty() {
+                    self.name.clone()
+                } else {
+                    format!("{} · {}", self.city, self.name)
+                }
+            }
+            AddrKind::Building => {
+                if self.street.is_empty() && self.city.is_empty() {
+                    self.name.clone()
+                } else if self.street.is_empty() {
+                    format!("{} · {}", self.city, self.name)
+                } else if self.city.is_empty() {
+                    format!("{} · {}", self.street, self.name)
+                } else {
+                    format!("{} · {} · {}", self.city, self.street, self.name)
+                }
+            }
+        }
+    }
+}
+
 /// 一条地址记录（城市/街道/建筑统一表示）
 #[derive(Clone, Debug, Default)]
 pub struct AddressEntry {
@@ -374,5 +406,27 @@ mod tests {
         assert_eq!(c.y31, 512);
         b[1] = 2; // village
         assert_eq!(parse_city_header(&b).unwrap().kind, AddrKind::Village);
+    }
+
+    /// P1 #51：full_name 格式化测试
+    #[test]
+    fn full_name_formatting() {
+        // 城市：直接返回名称
+        let city = AddressEntry { name: "北京市".into(), kind: AddrKind::City, ..Default::default() };
+        assert_eq!(city.full_name(), "北京市");
+        // 街道：城市 · 街道
+        let street = AddressEntry {
+            name: "南京路".into(), city: "上海市".into(), kind: AddrKind::Street, ..Default::default()
+        };
+        assert_eq!(street.full_name(), "上海市 · 南京路");
+        // 门牌：城市 · 街道 · 门牌号
+        let building = AddressEntry {
+            name: "100".into(), city: "北京市".into(), street: "长安街".into(),
+            kind: AddrKind::Building, ..Default::default()
+        };
+        assert_eq!(building.full_name(), "北京市 · 长安街 · 100");
+        // 街道无城市：直接返回名称
+        let bare_street = AddressEntry { name: "无名路".into(), kind: AddrKind::Street, ..Default::default() };
+        assert_eq!(bare_street.full_name(), "无名路");
     }
 }
