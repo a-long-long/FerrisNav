@@ -23,6 +23,10 @@ pub struct GpsInfo {
     pub pdop: f64,
     pub vdop: f64,
     pub mag_var_deg: f64,      // VTG/RMC: 磁偏角（真北 vs 磁北）
+    pub fix_mode: u32,         // GSA mode2: 1=无定位, 2=2D, 3=3D
+    pub nav_mode: String,      // RMC/VTG mode: A=自主, D=差分, E=估算, N=无效
+    pub lat_stddev: f64,       // GST: 纬度标准差（米）
+    pub lon_stddev: f64,       // GST: 经度标准差（米）
     /// 参与解算的卫星 svid 列表 (来自 GSA)
     pub used_sats: Vec<u32>,
     /// 视野内所有卫星详细信息 (来自 GSV)
@@ -93,6 +97,7 @@ pub fn parse_nmea(line: &str, gps: &mut GpsInfo) {
         "VTG" => parse_vtg(fields, gps),
         "GLL" => parse_gll(fields, gps),
         "ZDA" => parse_zda(fields, gps),
+        "GST" => parse_gst(fields, gps),
         _ => { /* 忽略其它语句 */ }
     }
 }
@@ -193,6 +198,15 @@ fn parse_rmc<'a>(mut it: impl Iterator<Item = &'a str>, gps: &mut GpsInfo) {
     if !date.is_empty() {
         gps.date = date.to_string();
     }
+    // P1 #41：RMC 末尾 mode 字段（A=自主, D=差分, E=估算, N=无效）
+    let _magvar = next_f64(&mut it);
+    let _magvar_ew = next_str(&mut it);
+    let mode = next_str(&mut it);
+    if !mode.is_empty() && mode != "A" {
+        gps.nav_mode = mode.to_string();
+    } else if mode == "A" {
+        gps.nav_mode = "A".into();
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -201,7 +215,12 @@ fn parse_rmc<'a>(mut it: impl Iterator<Item = &'a str>, gps: &mut GpsInfo) {
 
 fn parse_gsa<'a>(mut it: impl Iterator<Item = &'a str>, gps: &mut GpsInfo) {
     let _mode1 = next_str(&mut it);
-    let _mode2 = next_str(&mut it);
+    let mode2 = next_str(&mut it); // 1=无, 2=2D, 3=3D
+    gps.fix_mode = match mode2 {
+        "2" => 2,
+        "3" => 3,
+        _ => 1,
+    };
 
     let mut sats = Vec::with_capacity(12);
     for _ in 0..12 {
@@ -299,6 +318,19 @@ fn parse_zda<'a>(mut it: impl Iterator<Item = &'a str>, gps: &mut GpsInfo) {
     if !day.is_empty() && !month.is_empty() && !year.is_empty() {
         gps.date = format!("{}-{}-{}", year, month, day);
     }
+}
+
+// GST: $..GST,time,rms,semiaxis_major,semiaxis_minor,orientation,lat_stddev,lon_stddev,alt_stddev*cs
+// 定位误差统计（标准差）
+fn parse_gst<'a>(mut it: impl Iterator<Item = &'a str>, gps: &mut GpsInfo) {
+    let _time = next_str(&mut it);
+    let _rms = next_f64(&mut it);
+    let _major = next_f64(&mut it);
+    let _minor = next_f64(&mut it);
+    let _orientation = next_f64(&mut it);
+    gps.lat_stddev = next_f64(&mut it).unwrap_or(0.0);
+    gps.lon_stddev = next_f64(&mut it).unwrap_or(0.0);
+    // alt_stddev 暂不存（GpsInfo 无此字段）
 }
 
 /// P1 #38：GPS 状态摘要——一行文本，供设置/GPS 面板显示。
@@ -619,6 +651,36 @@ mod tests {
         let gps = GpsInfo::default();
         let summary = satellite_summary(&gps);
         assert!(summary.contains("无卫星数据"), "应含无卫星数据: {}", summary);
+    }
+
+    /// P1 #41：GSA 3D 定位模式
+    #[test]
+    fn test_gsa_3d_mode() {
+        let line = "$GNGSA,A,3,01,02,03,04,05,06,07,08,09,10,11,12,1.2,0.9,0.8\r\n";
+        let mut gps = GpsInfo::default();
+        parse_nmea(line, &mut gps);
+        assert_eq!(gps.fix_mode, 3, "mode2=3 应为 3D");
+        assert_eq!(gps.used_sats.len(), 12);
+        assert!((gps.pdop - 1.2).abs() < 1e-6);
+    }
+
+    /// P1 #41：RMC mode 字段（差分模式）
+    #[test]
+    fn test_rmc_dgps_mode() {
+        let line = "$GNRMC,123519.00,A,3110.100,N,12130.500,E,5.5,45.0,051226,,,D\r\n";
+        let mut gps = GpsInfo::default();
+        parse_nmea(line, &mut gps);
+        assert_eq!(gps.nav_mode, "D", "mode=D 应为差分");
+    }
+
+    /// P1 #41：GST 定位误差统计
+    #[test]
+    fn test_gst_basic() {
+        let line = "$GNGST,123519.00,1.2,1.5,1.0,30.0,0.8,0.6,1.0\r\n";
+        let mut gps = GpsInfo::default();
+        parse_nmea(line, &mut gps);
+        assert!((gps.lat_stddev - 0.8).abs() < 1e-6, "lat_stddev=0.8m");
+        assert!((gps.lon_stddev - 0.6).abs() < 1e-6, "lon_stddev=0.6m");
     }
 
     /// P1 #10：完整 NMEA 句子流（GGA+RMC+GSA+GSV 组合）应正确合并
