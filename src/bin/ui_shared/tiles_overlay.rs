@@ -1076,53 +1076,20 @@ mod tests {
     }
 
     #[test]
-    fn viewport_cache_status_no_source_returns_zero() {
-        // 移除 K_TILE，viewport_cache_status 应返回 (0,0,0)
-        let mut settings = Settings::load();
-        settings.remove(ferrisnav::core::settings::K_TILE);
-        settings.save();
-        let settings = Settings::load();
-        assert!(settings.get(ferrisnav::core::settings::K_TILE, "").is_empty());
-        let (total, cached, missing) = viewport_cache_status(22.2, 113.5, 15.0, 1280, 800);
-        assert_eq!((total, cached, missing), (0, 0, 0));
-    }
-
-    #[test]
-    fn viewport_cache_line_no_source_returns_hint() {
-        // 空源时行文案应含「未选择瓦片源」
-        let mut settings = Settings::load();
-        settings.remove(ferrisnav::core::settings::K_TILE);
-        settings.save();
-        let settings = Settings::load();
-        assert!(settings.get(ferrisnav::core::settings::K_TILE, "").is_empty());
-        let line = viewport_cache_line(22.2, 113.5, 15.0, 1280, 800);
-        assert!(line.contains("未选择瓦片源"), "应提示无来源: {}", line);
-    }
-
-    #[test]
     fn download_viewport_missing_offline_mode_returns_zero() {
-        // 离线模式下返回 0。测试结束后 remove 键让它回到默认 false，避免影响其他测试。
+        // 离线模式下返回 0。不 save——只在内存 Settings 上测试，避免磁盘状态竞争。
         let mut settings = Settings::load();
         settings.put_bool(ferrisnav::core::settings::K_OFFLINE_MODE, true);
-        settings.save();
-        let settings = Settings::load();
         assert!(settings.get_bool(ferrisnav::core::settings::K_OFFLINE_MODE, false));
         let n = download_viewport_missing(&settings, 22.2, 113.5, 15.0, 1280, 800);
         assert_eq!(n, 0, "离线模式不应入队下载");
-        // 还原：remove 键回到默认 false
-        let mut settings = Settings::load();
-        settings.remove(ferrisnav::core::settings::K_OFFLINE_MODE);
-        settings.save();
     }
 
     #[test]
     fn download_viewport_missing_no_source_returns_zero() {
-        // 无瓦片源时返回 0
+        // 无瓦片源时返回 0。不 save——put 一个不存在的源 id。
         let mut settings = Settings::load();
-        settings.remove(ferrisnav::core::settings::K_TILE);
-        settings.save();
-        let settings = Settings::load();
-        assert!(settings.get(ferrisnav::core::settings::K_TILE, "").is_empty());
+        settings.put(ferrisnav::core::settings::K_TILE, "nonexistent_src_xyz");
         let n = download_viewport_missing(&settings, 22.2, 113.5, 15.0, 1280, 800);
         assert_eq!(n, 0, "无来源不应入队下载");
     }

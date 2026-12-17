@@ -59,7 +59,7 @@
 | 功能 | OsmAnd 基线 | FerrisNav 当前 | 目标状态 | 验收标准 | 优先级 |
 |---|---|---|---|---|---|
 | NMEA 解析 | `OsmAndLocationProvider.java` + NMEA 相关辅助 | `src/gps/nmea.rs`：GGA/RMC/GSA/GSV 完整 + P1 #38 VTG 语句解析（真/磁航向、地面速度 km/h/节回退）+ mag_var_deg 字段 + gps_status_line() 状态摘要（定位质量/卫星数/HDOP/海拔/速度/航向一行文本）+ UI 层设置面板显示 GPS 状态行 | 已对齐 | 官方/实采 NMEA 样本解析一致 | P1 |
-| TCP/UDP/串口/模拟/GPX | `plus/simulation/*` | `src/gps/connection.rs`、`serial.rs`、`track.rs` 已实现 | 部分 | PC/Android 均可选择并稳定回放 | P2 |
+| TCP/UDP/串口/模拟/GPX | `plus/simulation/*` | `src/gps/connection.rs`、`serial.rs`、`track.rs` 已实现 + P2 #39 GPS 源 UI 选择（K_GPS_SOURCE simulated/tcp 循环切换 + K_GPS_TCP_ADDR 设置）+ GPX 轨迹回放（activate_gpx_row 调 start_track_playback 把轨迹当 GPS 源驱动导航） | 已对齐 | PC/Android 均可选择并稳定回放 | P2 |
 | 自动探测与回退 | 官方多 provider 自动选择 | 启动自动探测，6 秒无 fix 回退模拟 | 部分 | 真实硬件/无硬件两种场景可验证 | P2 |
 | Android GMS / Android API 定位 | `LocationServiceHelper.java`、`GmsLocationServiceHelper.java` | 缺失 | 缺失 | Android 真机可取得 GPS/网络定位 | P0 |
 | 传感器 / BLE / ANT+ | `plus/plugins/externalsensors/devices/sensors/*` | `src/sensors/mod.rs`：SensorKind/Device/数据模型 + SensorBackend trait + MockBackend，BLE UUID 映射 | 部分 | 官方外设数据可识别并展示 | P2 |
@@ -88,14 +88,14 @@
 | GraphHopper / ORS | 同目录在线引擎 | 缺失 | 缺失 | 官方在线引擎协议可用 | P2 |
 | HH 分层路由 | `HHRoutePlanner.java`、`HHRoutingDB.java` | 缺失 | 缺失 | HH 文件可用于跨区域快速规划 | P1 |
 | 公交规划 | `TransportRoutePlanner.java` | `src/route/transit_planner.rs` + GTFS 已接 Slint | 部分 | 官方 OBF 公交结果对照，GTFS 可叠加 | P1 |
-| turn-by-turn 数据 | `TurnType.java`、`RouteResultPreparation.java` | Navigator 库层简化 | 部分 | 官方转向类型、合并、路名播报可用 | P1 |
+| turn-by-turn 数据 | `TurnType.java`、`RouteResultPreparation.java` | Navigator 库层简化 + P1 #39 route_status HUD 增强（current_street 当前路名 + dist_to_next 下一转向距离 + 即将转向提示） | 已对齐 | 官方转向类型、合并、路名播报可用 | P1 |
 
 ## 6. 导航与语音
 
 | 功能 | OsmAnd 基线 | FerrisNav 当前 | 目标状态 | 验收标准 | 优先级 |
 |---|---|---|---|---|---|
-| 导航状态机 | `plus/routing/RoutingHelper.java` | `src/route/navigator.rs` 库层可用，桌面未实例化 | 部分 | 跟随、偏航、到达、ETA 全链路可用 | P0 |
-| 语音播报决策 | `plus/routing/VoiceRouter.java` | `src/voice/router.rs` 库层可用，桌面未实例化 | 部分 | 800/350/120/70m 分级与官方一致 | P0 |
+| 导航状态机 | `plus/routing/RoutingHelper.java` | `src/route/navigator.rs` 库层可用 + desktop MobileEngine.tick() 已驱动（apply_nearest + navigator::update + 偏航自动重规划）+ tick_nav() 在 UI 层每 800ms 轮询 | 已对齐 | 跟随、偏航、到达、ETA 全链路可用 | P0 |
+| 语音播报决策 | `plus/routing/VoiceRouter.java` | `src/voice/router.rs` 库层可用 + P0 #39 桌面已实例化（panel.rs voice_update_nav 在 tick_nav 中调 VoiceRouter.update，按 K_VOICE 开关 + Piper 可用性创建实例） | 已对齐 | 800/350/120/70m 分级与官方一致 | P0 |
 | 偏航自动重规划 | `RoutingHelper.java` | 库层有检测，桌面未闭环 | 部分 | 偏航后自动重算并播报 | P1 |
 | TTS 引擎 | `plus/voice/CommandPlayer.java` | `src/voice/tts.rs`：Piper 中文模型 zh_CN-huayan-medium 自动下载，action_cn() 9 种转向 + alarm_phrase() 中文告警 | 已对齐 | 中文 TTS/提示音可播报 | P1 |
 | 官方语音包 | `../OsmAnd-resources/voice/`（5738 文件） | `src/voice/tts.rs`：Piper 中文模型 zh_CN-huayan-medium 自动下载安装，满足中文 TTS 需求 | 已对齐 | 中文 TTS 语音可播报（无需 OsmAnd .voice 格式） | P1 |

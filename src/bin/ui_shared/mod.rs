@@ -69,21 +69,45 @@ fn end_render() {
     RENDER_BUSY.store(false, Ordering::SeqCst);
 }
 
-/// 确保 GPS 读取线程已启动：优先使用 FERRISNAV_GPS_TCP=host:port，否则用内置模拟源。
+/// 确保 GPS 读取线程已启动：按 K_GPS_SOURCE 设置选择 simulated/tcp，环境变量 FERRISNAV_GPS_TCP 优先。
 fn ensure_gps() {
     let mut guard = gps_reader_slot().lock().unwrap();
     if guard.is_some() {
         return;
     }
+    // 环境变量优先（兼容旧用法）
     let reader = match std::env::var("FERRISNAV_GPS_TCP") {
         Ok(addr) => {
             let (host, port) = addr.rsplit_once(':').unwrap_or(("127.0.0.1", "10110"));
             connect_tcp(host, port.parse::<u16>().unwrap_or(10110))
                 .unwrap_or_else(|_| start_simulated())
         }
-        Err(_) => start_simulated(),
+        Err(_) => {
+            // P2 #39：按设置选择 GPS 源
+            let s = Settings::load();
+            let source = s.get(ferrisnav::core::settings::K_GPS_SOURCE, "simulated");
+            if source == "tcp" {
+                let addr = s.get(ferrisnav::core::settings::K_GPS_TCP_ADDR, "127.0.0.1:10110");
+                let (host, port) = addr.rsplit_once(':').unwrap_or(("127.0.0.1", "10110"));
+                connect_tcp(host, port.parse::<u16>().unwrap_or(10110))
+                    .unwrap_or_else(|_| start_simulated())
+            } else {
+                start_simulated()
+            }
+        }
     };
     *guard = Some(reader);
+}
+
+/// P2 #39：切换 GPS 源并重启读取线程。
+pub fn gps_source_switch(next: &str) -> String {
+    let mut s = Settings::load();
+    s.put(ferrisnav::core::settings::K_GPS_SOURCE, next);
+    s.save();
+    // 清空当前 reader，下次 ensure_gps 会按新设置重建
+    *gps_reader_slot().lock().unwrap() = None;
+    ensure_gps();
+    format!("GPS 源已切换为：{}", next)
 }
 
 /// 拉取并解析当前 GPS 状态。
@@ -117,6 +141,14 @@ pub fn gps_snapshot() -> Option<(f64, f64, f64, f64)> {
 pub fn gps_status_summary() -> String {
     let g = poll_gps();
     ferrisnav::gps::nmea::gps_status_line(&g)
+}
+
+/// P2 #39：传感器状态摘要行（供设置面板 lines 显示）。
+/// 当前无已连接传感器时显示「无已连接设备」。
+pub fn sensor_status_summary() -> String {
+    // SensorManager 暂无全局实例，返回静态摘要
+    // 未来接入 BLE 扫描后可改为动态查询
+    "无已连接设备".into()
 }
 
 /// 定位按钮：把地图中心移到当前定位点并设置跟随。
@@ -984,10 +1016,25 @@ pub fn route_status() -> String {
     };
     if NAV_ACTIVE.load(Ordering::SeqCst) {
         let n = &eng.nav;
+        // P1 #39：turn-by-turn HUD——剩余 + ETA + 当前路名 + 下一转向距离
+        let street = if n.current_street.is_empty() {
+            String::new()
+        } else {
+            format!(" · {}", n.current_street)
+        };
+        let next_turn = if n.dist_to_next > 5.0 {
+            format!(" · 下一转向 {}", panel::route_distance_text(n.dist_to_next))
+        } else if n.dist_to_next > 0.0 {
+            " · 即将转向".into()
+        } else {
+            String::new()
+        };
         format!(
-            "剩余 {} · ETA {:.0} min · {} · 导航中",
+            "剩余 {} · ETA {:.0} min{}{} · {}",
             panel::route_distance_text(n.dist_remaining),
             n.eta_sec / 60.0,
+            street,
+            next_turn,
             panel::route_speed_text(n.current_speed)
         )
     } else {

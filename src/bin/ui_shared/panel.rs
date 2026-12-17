@@ -583,6 +583,8 @@ fn build_tab(st: &mut PanelState, tab: &str) -> PanelView {
                 },
                 // P1 #38：GPS 状态摘要（定位质量/卫星数/HDOP/海拔/速度/航向）
                 super::gps_status_summary(),
+                // P2 #39：传感器状态行
+                format!("传感器：{}", super::sensor_status_summary()),
             ];
             lines.append(&mut mb_meta_lines);
             // P2 #24：为每个已注册的离线 MBTiles 源生成切换按钮
@@ -614,6 +616,7 @@ fn build_tab(st: &mut PanelState, tab: &str) -> PanelView {
                 format!("在线路由：{}（点击切换）", onoff(online_route_on(&s))),
                 format!("语音播报：{}（点击切换）", onoff(s.get_bool(K_VOICE, true))),
                 "语音测试播报".into(),
+                format!("GPS 源：{}（点击切换）", s.get(ferrisnav::core::settings::K_GPS_SOURCE, "simulated")),
                 format!("收藏叠加：{}（点击切换）", onoff(s.get_bool(K_FAV_SHOW, true))),
                 format!("标记叠加：{}（点击切换）", onoff(s.get_bool(K_MARKERS_SHOW, true))),
                 format!("GPX 叠加：{}（点击切换）", onoff(s.get_bool(K_GPX_SHOW, true))),
@@ -1165,6 +1168,13 @@ fn activate_gpx_row(st: &PanelState, idx: usize) -> RowOutcome {
         Ok(g) if !g.points.is_empty() => {
             let pts: Vec<(f64, f64)> = g.points.iter().map(|p| (p.lat, p.lon)).collect();
             *gpx_overlay_slot().lock().unwrap() = pts.clone();
+            // P2 #39：启动 GPX 轨迹回放——把轨迹当 GPS 源驱动导航
+            let track_pts: Vec<ferrisnav::data::gpx::GpxPoint> = g.points.clone();
+            let reader = ferrisnav::gps::track::start_track_playback(
+                track_pts,
+                ferrisnav::gps::track::TrackPlayOptions::default(),
+            );
+            *super::gps_reader_slot().lock().unwrap() = Some(reader);
             let mut s = Settings::load();
             s.put_bool(K_GPX_SHOW, true);
             let mut layers = LayerSet::from_settings(&s);
@@ -1181,7 +1191,7 @@ fn activate_gpx_row(st: &PanelState, idx: usize) -> RowOutcome {
             s.save();
             RowOutcome {
                 hint: format!(
-                    "已加载 GPX：{} 点 · {} · 叠加已开启",
+                    "已加载 GPX：{} 点 · {} · 叠加已开启 · 回放已启动",
                     g.points.len(),
                     format_distance(g.stats.distance, Units::Metric)
                 ),
@@ -1638,6 +1648,14 @@ fn dispatch_settings(st: &mut PanelState, act: &str) -> (String, bool, bool) {
     if act == "语音测试播报" {
         let hint = voice_say("FerrisNav 语音播报测试");
         return (hint, false, false);
+    }
+    if act.starts_with("GPS 源：") {
+        // P2 #39：循环切换 simulated → tcp → simulated
+        let s = Settings::load();
+        let cur = s.get(ferrisnav::core::settings::K_GPS_SOURCE, "simulated");
+        let next = if cur == "simulated" { "tcp" } else { "simulated" };
+        let hint = super::gps_source_switch(next);
+        return (hint, true, false);
     }
     if act.starts_with("收藏叠加：") {
         let mut s = Settings::load();
