@@ -32,6 +32,8 @@ pub struct SearchHit {
     pub name: String,
     pub lat: f64,
     pub lon: f64,
+    /// P1 #43：结果来源标签（"POI" / "地址" / "公交" / "在线"）
+    pub source: String,
 }
 
 fn results() -> &'static Mutex<Vec<SearchHit>> {
@@ -946,15 +948,24 @@ fn fill_results(hits: &[&ferrisnav::map::obf_poi::Poi]) {
         .map(|p| {
             let n = p.display_name();
             let name = if n.is_empty() { p.kind() } else { n.to_string() };
-            SearchHit { name, lat: p.lat, lon: p.lon }
+            SearchHit { name, lat: p.lat, lon: p.lon, source: "POI".into() }
         })
         .collect();
     *results().lock().unwrap() = items;
 }
 
 /// 搜索结果文本（供 Slint 结果列表消费）。
+/// P1 #43：结果行带来源标签前缀。
 pub fn search_result_labels() -> Vec<String> {
-    results().lock().unwrap().iter().map(|h| h.name.clone()).collect()
+    results().lock().unwrap().iter()
+        .map(|h| {
+            if h.source.is_empty() {
+                h.name.clone()
+            } else {
+                format!("[{}] {}", h.source, h.name)
+            }
+        })
+        .collect()
 }
 
 /// 搜索结果模型（Slint `for` 列表消费，须在 UI 线程构造）。
@@ -1022,6 +1033,8 @@ pub fn route_status() -> String {
     };
     if NAV_ACTIVE.load(Ordering::SeqCst) {
         let n = &eng.nav;
+        // P1 #43：状态前缀——到达 / 偏航 / 超速
+        let prefix = ferrisnav::route::navigator::status_prefix(n);
         // P1 #39：turn-by-turn HUD——剩余 + ETA + 当前路名 + 下一转向距离
         let street = if n.current_street.is_empty() {
             String::new()
@@ -1036,7 +1049,8 @@ pub fn route_status() -> String {
             String::new()
         };
         format!(
-            "剩余 {} · ETA {:.0} min{}{} · {}",
+            "{}剩余 {} · ETA {:.0} min{}{} · {}",
+            prefix,
             panel::route_distance_text(n.dist_remaining),
             n.eta_sec / 60.0,
             street,

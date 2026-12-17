@@ -47,6 +47,19 @@ pub fn apply_nearest(r: &mut Route, lat: f64, lon: f64) {
     }
 }
 
+/// P1 #43：导航状态前缀——到达 / 偏航 / 超速（供 UI 状态行拼接）
+pub fn status_prefix(st: &NavState) -> &'static str {
+    if st.arrived {
+        "已到达 · "
+    } else if st.off_route {
+        "⚠ 偏航 · "
+    } else if st.over_speed {
+        "⚠ 超速 · "
+    } else {
+        ""
+    }
+}
+
 /// points 与 cum 长度不一致时按 cum 收口
 fn point_count(r: &Route) -> usize { r.points.len().min(r.cum.len()) }
 
@@ -259,6 +272,28 @@ mod tests {
         let off_route = min_dist_polyline(39.005, 117.001, &pts);
         assert!(off_route > OFF_ROUTE_M, "偏航应 > {}m，实际 {}", OFF_ROUTE_M, off_route);
         assert!(off_route < 200.0, "偏航应 < 200m，实际 {}", off_route);
+    }
+
+    /// P1 #43：status_prefix 状态前缀优先级（到达 > 偏航 > 超速）
+    #[test]
+    fn status_prefix_priority() {
+        // 正常状态 → 空前缀
+        let st = NavState::default();
+        assert_eq!(status_prefix(&st), "");
+        // 超速 → "⚠ 超速 · "
+        let mut st = NavState::default();
+        st.over_speed = true;
+        assert_eq!(status_prefix(&st), "⚠ 超速 · ");
+        // 偏航 + 超速 → 偏航优先
+        let mut st = NavState::default();
+        st.off_route = true;
+        st.over_speed = true;
+        assert_eq!(status_prefix(&st), "⚠ 偏航 · ");
+        // 到达 + 偏航 → 到达优先
+        let mut st = NavState::default();
+        st.arrived = true;
+        st.off_route = true;
+        assert_eq!(status_prefix(&st), "已到达 · ");
     }
 }
 

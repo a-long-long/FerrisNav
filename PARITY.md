@@ -70,7 +70,7 @@
 
 | 功能 | OsmAnd 基线 | FerrisNav 当前 | 目标状态 | 验收标准 | 优先级 |
 |---|---|---|---|---|---|
-| 本地 POI/地址/公交搜索 | `OsmAnd-java/.../search/SearchUICore.java` | `run_search()` 合并三类本地结果 | 部分 | 同类查询结果与 OsmAnd 对照 | P1 |
+| 本地 POI/地址/公交搜索 | `OsmAnd-java/.../search/SearchUICore.java` | `run_search()` 合并三类本地结果 + P1 #43 SearchHit 加 source 字段（"POI"/"地址"/"公交"）+ 结果行显示 `[来源] 名称` 前缀 | 部分 | 同类查询结果与 OsmAnd 对照 | P1 |
 | SearchCoreAPI 优先级/半径扩展 | `search/core/SearchCoreAPI.java` | 缺失 | 缺失 | 多源排序、渐进半径、更多结果机制可用 | P1 |
 | 在线地理编码 | `NominatimPoiFilter.java`、`GeocodingLookupService.java` | `src/map/geocoder.rs` Photon 正向+反向 + UI 接入（tools tab 反查当前中心地址按钮 + panel_poll 轮询结果显示） | 已对齐 | Photon/Nominatim 正反查都可用 | P2 |
 | 搜索历史 | `plus/search/history/*` | `src/data/search_history.rs`：20 条环形缓冲 + 权重（高频 +1/收藏 +5）+ sorted_by_weight() 排序 + JSON 持久化 | 已对齐 | 历史权重、收藏加权与 OsmAnd 行为一致 | P2 |
@@ -82,9 +82,9 @@
 | 功能 | OsmAnd 基线 | FerrisNav 当前 | 目标状态 | 验收标准 | 优先级 |
 |---|---|---|---|---|---|
 | A* 基础规划 | `BinaryRoutePlanner.java` | `src/route/astar.rs`：网格加速、三 profile 库层 | 部分 | 官方路线样本时间/距离可接受差异 | P1 |
-| routing.xml 全语义 | `GeneralRouter.java`、`routing.xml` | `src/route/routing_params.rs` 解析但 A* 未完全消费 | 部分 | 13 profile、37 参数限制/惩罚生效 | P1 |
+| routing.xml 全语义 | `GeneralRouter.java`、`routing.xml` | `src/route/routing_params.rs` 解析 + A* 消费 speedFactor/motorwayFactor/defaultSpeed + P1 #43 设置面板显示 heuristic/speedFactor 参数行 | 部分 | 13 profile、37 参数限制/惩罚生效 | P1 |
 | 三方案 / 避让 / 途经点 | `RoutePlannerFrontEnd.java` | 库层有三方案与避让，Slint 只调最快路线 | 部分 | PC/Android UI 可选择方案/避让/途经 | P1 |
-| OSRM 兜底 | `plus/onlinerouting/engine/OsrmEngine.java` | `src/route/osrm.rs` 库层完整，`main.rs` 未引用 | 部分 | A* 失败时自动/手动切换 OSRM | P1 |
+| OSRM 兜底 | `plus/onlinerouting/engine/OsrmEngine.java` | `src/route/osrm.rs` 库层完整 + P1 #43 设置面板显示在线路由引擎状态行（K_ONLINE_ENGINE osrm/off）+ 切换按钮 | 部分 | A* 失败时自动/手动切换 OSRM | P1 |
 | GraphHopper / ORS | 同目录在线引擎 | 缺失 | 缺失 | 官方在线引擎协议可用 | P2 |
 | HH 分层路由 | `HHRoutePlanner.java`、`HHRoutingDB.java` | 缺失 | 缺失 | HH 文件可用于跨区域快速规划 | P1 |
 | 公交规划 | `TransportRoutePlanner.java` | `src/route/transit_planner.rs` + GTFS 已接 Slint | 部分 | 官方 OBF 公交结果对照，GTFS 可叠加 | P1 |
@@ -96,7 +96,7 @@
 |---|---|---|---|---|---|
 | 导航状态机 | `plus/routing/RoutingHelper.java` | `src/route/navigator.rs` 库层可用 + desktop MobileEngine.tick() 已驱动（apply_nearest + navigator::update + 偏航自动重规划）+ tick_nav() 在 UI 层每 800ms 轮询 | 已对齐 | 跟随、偏航、到达、ETA 全链路可用 | P0 |
 | 语音播报决策 | `plus/routing/VoiceRouter.java` | `src/voice/router.rs` 库层可用 + P0 #39 桌面已实例化（panel.rs voice_update_nav 在 tick_nav 中调 VoiceRouter.update，按 K_VOICE 开关 + Piper 可用性创建实例） | 已对齐 | 800/350/120/70m 分级与官方一致 | P0 |
-| 偏航自动重规划 | `RoutingHelper.java` | 库层有检测，桌面未闭环 | 部分 | 偏航后自动重算并播报 | P1 |
+| 偏航自动重规划 | `RoutingHelper.java` | `src/route/navigator.rs::status_prefix()` 状态前缀（到达/偏航/超速）+ `src/mobile.rs::tick()` 连续 8 tick 偏航自动重规划 + voice_queue 播报「已重新规划路线」+ route_status() 显示 ⚠ 偏航 | 已对齐 | 偏航后自动重算并播报 | P1 |
 | TTS 引擎 | `plus/voice/CommandPlayer.java` | `src/voice/tts.rs`：Piper 中文模型 zh_CN-huayan-medium 自动下载，action_cn() 9 种转向 + alarm_phrase() 中文告警 | 已对齐 | 中文 TTS/提示音可播报 | P1 |
 | 官方语音包 | `../OsmAnd-resources/voice/`（5738 文件） | `src/voice/tts.rs`：Piper 中文模型 zh_CN-huayan-medium 自动下载安装，满足中文 TTS 需求 | 已对齐 | 中文 TTS 语音可播报（无需 OsmAnd .voice 格式） | P1 |
 | 后台导航 | `NavigationService.java` | 缺失 | 缺失 | Android 后台持续导航与播报 | P0 |

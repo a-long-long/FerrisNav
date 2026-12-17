@@ -574,6 +574,15 @@ fn build_tab(st: &mut PanelState, tab: &str) -> PanelView {
                     onoff(s.get_bool(K_ONLINESEARCH, false)),
                     onoff(online_route_on(&s))
                 ),
+                // P1 #43：在线路由引擎详情 + routing profile 参数
+                format!(
+                    "在线路由引擎：{} · 出行参数：heuristic {:.1} · speedFactor {:.1}",
+                    s.get(K_ONLINE_ENGINE, "off"),
+                    ferrisnav::route::routing_params::RoutingParams::open_builtin()
+                        .map(|p| p.heuristic_coefficient("car")).unwrap_or(1.0),
+                    ferrisnav::route::routing_params::RoutingParams::open_builtin()
+                        .map(|p| p.speed_factor("car")).unwrap_or(1.0)
+                ),
                 mb_line,
                 super::tiles_overlay::cache_stats_line(),
                 {
