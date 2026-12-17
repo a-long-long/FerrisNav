@@ -476,9 +476,21 @@ pub fn gps_status_line(gps: &GpsInfo) -> String {
     } else {
         "—".into()
     };
+    // P1 #45：累计里程（VLW）
+    let trip = if gps.trip_km > 0.0 {
+        format!(" · 里程 {:.1} km", gps.trip_km)
+    } else {
+        String::new()
+    };
+    // P1 #45：气温（MDA）——排除默认 0 和明显异常值
+    let temp = if gps.temp_c != 0.0 && gps.temp_c > -50.0 && gps.temp_c < 60.0 {
+        format!(" · {:.0}°C", gps.temp_c)
+    } else {
+        String::new()
+    };
     format!(
-        "GPS：{}{}{} · {}{}{}{}{} · {} · {} · {}",
-        fix, mode_str, nav_str, sat_used, hdop, pdop, vdop, stddev, alt, speed, track
+        "GPS：{}{}{} · {}{}{}{}{} · {} · {} · {}{}{}",
+        fix, mode_str, nav_str, sat_used, hdop, pdop, vdop, stddev, alt, speed, track, trip, temp
     )
 }
 
@@ -897,5 +909,38 @@ mod tests {
         parse_nmea(line, &mut gps);
         assert!((gps.pressure_hpa - 29.92 * 33.8639).abs() < 1.0, "inHg → hPa 换算");
         assert!((gps.temp_c - 25.0).abs() < 1e-6);
+    }
+
+    /// P1 #45：gps_status_line 显示里程和气温
+    #[test]
+    fn test_gps_status_line_trip_temp() {
+        let mut gps = GpsInfo::default();
+        gps.fix_quality = 1; // GPS
+        gps.satellites_used = 8;
+        gps.hdop = 0.9;
+        gps.altitude = 41.5;
+        gps.speed_kmh = 12.5;
+        gps.track_deg = 45.0;
+        gps.trip_km = 18.52;  // VLW
+        gps.temp_c = 25.0;     // MDA
+        let line = gps_status_line(&gps);
+        assert!(line.contains("里程 18.5 km"), "应含里程: {}", line);
+        assert!(line.contains("25°C"), "应含气温: {}", line);
+    }
+
+    /// P1 #45：gps_status_line 无里程/气温时不显示
+    #[test]
+    fn test_gps_status_line_no_trip_temp() {
+        let mut gps = GpsInfo::default();
+        gps.fix_quality = 1;
+        gps.satellites_used = 8;
+        gps.hdop = 0.9;
+        gps.altitude = 41.5;
+        gps.speed_kmh = 12.5;
+        gps.track_deg = 45.0;
+        // trip_km = 0, temp_c = 0（默认）
+        let line = gps_status_line(&gps);
+        assert!(!line.contains("里程"), "不应含里程: {}", line);
+        assert!(!line.contains("°C"), "不应含气温: {}", line);
     }
 }
