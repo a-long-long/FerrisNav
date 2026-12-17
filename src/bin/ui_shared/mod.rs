@@ -3,7 +3,7 @@ use ferrisnav::core::grid::{format_label, GridMode};
 use ferrisnav::core::offscreen_map::{render_to_rgba, set_view_rotate, OffscreenMapInput};
 use ferrisnav::core::settings::{
     Settings, K_APPLY_IF, K_DAYNIGHT, K_FAV_SHOW, K_GPX_SHOW, K_GRID, K_GRID_MODE, K_LAT, K_LON,
-    K_MAPDIR, K_MARKERS_SHOW, K_OBF_MAP, K_STYLE, K_VEHICLE, K_VOICE, K_ZOOM,
+    K_MAPDIR, K_MARKERS_SHOW, K_OBF_MAP, K_PITCH, K_STYLE, K_VEHICLE, K_VOICE, K_ZOOM,
 };
 use ferrisnav::data::favorites::Favorites;
 use ferrisnav::data::search_history::SearchHistory;
@@ -1283,6 +1283,22 @@ fn zoom_by(delta: f64) -> ActionOutcome {
         return ActionOutcome::hint_only(format!("缩放已达边界：{:.0}", zoom));
     }
     ActionOutcome::redraw(format!("缩放：{:.0} → {:.0}", zoom, next))
+}
+
+/// P1 #57：pitch 循环切换（90°=正射 2D / 75° / 60° / 45°）
+pub fn pitch_cycle() -> ActionOutcome {
+    const ORDER: [f64; 4] = [90.0, 75.0, 60.0, 45.0];
+    let mut s = Settings::load();
+    let current = s.get_f64(K_PITCH, 90.0);
+    let idx = ORDER.iter().position(|&p| (p - current).abs() < 1.0).unwrap_or(0);
+    let next = ORDER[(idx + 1) % ORDER.len()];
+    s.put_f64(K_PITCH, next);
+    s.save();
+    if next >= 89.9 {
+        ActionOutcome::redraw(format!("视角：正射 2D（{}°）", next))
+    } else {
+        ActionOutcome::redraw(format!("视角：3D 倾斜 {}°", next))
+    }
 }
 
 fn cycle_grid() -> ActionOutcome {
