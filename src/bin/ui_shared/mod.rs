@@ -27,6 +27,19 @@ pub use panel::{
 /// 重渲染防重入：大帧渲染放后台线程，渲染中再次触发动作直接提示。
 static RENDER_BUSY: AtomicBool = AtomicBool::new(false);
 
+/// P7：退出请求标志。面板/控件在 UI 线程发出，由各 UI 入口消费并真正关闭窗口。
+static EXIT_REQUESTED: AtomicBool = AtomicBool::new(false);
+
+/// 请求退出；由 UI 入口在回调线程消费（见 take_exit_request）。
+pub fn request_exit() {
+    EXIT_REQUESTED.store(true, Ordering::SeqCst);
+}
+
+/// 取出并清除退出请求（swap 保证一次请求只消费一次）。
+pub fn take_exit_request() -> bool {
+    EXIT_REQUESTED.swap(false, Ordering::SeqCst)
+}
+
 #[derive(Clone, Debug)]
 pub struct SearchHit {
     pub name: String,
@@ -1503,6 +1516,10 @@ pub fn submit_search(text: &str) -> String {
     use ferrisnav::map::obf_poi::read_poi_index;
     let (vlat, vlon, _) = current_view();
     let mut last_err = "无可用 OBF".to_string();
+    // P7：跨所有候选 OBF 汇总三类本地命中，替换硬编码的"地址 0 · 公交 0"。
+    let mut all_poi: Vec<ferrisnav::map::obf_poi::Poi> = Vec::new();
+    let mut addr_count = 0usize;
+    let mut transit_count = 0usize;
     for (path, _, _) in candidate_obfs() {
         let file = match ObfFile::open(&path) {
             Ok(f) => f,
@@ -1511,39 +1528,46 @@ pub fn submit_search(text: &str) -> String {
                 continue;
             }
         };
-        let idx = match read_poi_index(&file, None) {
-            Ok(i) => i,
-            Err(e) => {
-                last_err = e;
-                continue;
-            }
-        };
-        let mut hits = idx.search_by_name(q, 20);
-        if hits.is_empty() {
-            last_err = format!("{} 无「{}」结果", path, q);
-            continue;
+        // POI 名称索引
+        if let Ok(idx) = read_poi_index(&file, None) {
+            all_poi.extend(idx.search_by_name(q, 20).into_iter().cloned());
         }
-        // P1 #48：按距离排序（替代原来的经纬度近似）
-        hits.sort_by(|a, b| {
-            let da = (a.lat - vlat).powi(2) + (a.lon - vlon).powi(2);
-            let db = (b.lat - vlat).powi(2) + (b.lon - vlon).powi(2);
-            da.partial_cmp(&db).unwrap_or(std::cmp::Ordering::Equal)
-        });
-        fill_results(&hits);
-        let names: Vec<String> = hits
-            .iter()
-            .take(3)
-            .map(|p| {
-                let n = p.display_name();
-                if n.is_empty() { p.kind() } else { n.to_string() }
-            })
-            .collect();
-        // P1 #62：搜索结果显示来源计数（POI / 地址 / 公交）
-        let poi_count = hits.len();
-        return format!("搜索「{}」：{} 条（POI {} · 地址 0 · 公交 0），最近：{}",
-            q, poi_count, poi_count, names.join("、"));
+        // 地址索引（城市/街道/门牌）——无该索引的 OBF 直接跳过，不计错。
+        if let Ok(addr) = ferrisnav::map::obf_address::read_address_index(&file, None) {
+            addr_count += addr.search(q, 20).len();
+        }
+        // 公交索引（站点/线路）
+        if let Ok(t) = ferrisnav::map::obf_transport::read_transport_index(&file, None) {
+            transit_count += t.search_stops(q, 20).len() + t.search_routes(q, 20).len();
+        }
     }
-    format!("搜索「{}」：未找到（{}）", q, last_err)
+    if all_poi.is_empty() && addr_count == 0 && transit_count == 0 {
+        return format!("搜索「{}」：未找到（{}）", q, last_err);
+    }
+    // P1 #48：按距离排序（替代原来的经纬度近似）
+    all_poi.sort_by(|a, b| {
+        let da = (a.lat - vlat).powi(2) + (a.lon - vlon).powi(2);
+        let db = (b.lat - vlat).powi(2) + (b.lon - vlon).powi(2);
+        da.partial_cmp(&db).unwrap_or(std::cmp::Ordering::Equal)
+    });
+    all_poi.truncate(20);
+    let poi_count = all_poi.len();
+    let names: Vec<String> = all_poi
+        .iter()
+        .take(3)
+        .map(|p| {
+            let n = p.display_name();
+            if n.is_empty() { p.kind() } else { n.to_string() }
+        })
+        .collect();
+    let poi_refs: Vec<&ferrisnav::map::obf_poi::Poi> = all_poi.iter().collect();
+    fill_results(&poi_refs);
+    // P7：三类来源均为真实本地索引命中数。
+    format!(
+        "搜索「{}」：{} 条（POI {} · 地址 {} · 公交 {}），最近：{}",
+        q, poi_count + addr_count + transit_count,
+        poi_count, addr_count, transit_count, names.join("、")
+    )
 }
 
 /// 每个生成控件触发的统一入口。按文案分派到核心库，无法安全执行的动作给出明确提示。
@@ -1625,8 +1649,11 @@ pub fn activate(text: &str) -> String {
             settings.keys("").len()
         );
     }
-    if text.contains("退出") {
-        return "退出动作已收到；Slint 窗口关闭由各 UI 入口处理".to_string();
+    // P7：只有明确的"退出程序"类控件才真正请求退出；避免误伤"退出测量"等文案。
+    if matches!(text.trim(), "退出" | "退出程序" | "退出（Esc）" | "Esc=退出程序") {
+        request_exit();
+        return "正在退出…".to_string();
     }
-    format!("已触发：{}", text)
+    // P7：其余未识别控件给出明确提示，不再假装"已触发"。
+    format!("无对应可执行动作：{}", text)
 }

@@ -1846,7 +1846,7 @@ fn dispatch_action(st: &mut PanelState, tab: &str, act: &str) -> (String, bool, 
         _ => {}
     }
     let _ = act;
-    (format!("已触发：{}", act), false, false)
+    (format!("无对应可执行动作：{}", act), false, false)
 }
 
 fn dispatch_settings(st: &mut PanelState, act: &str) -> (String, bool, bool) {
@@ -2157,7 +2157,7 @@ fn dispatch_settings(st: &mut PanelState, act: &str) -> (String, bool, bool) {
         let mode = if next >= 89.9 { "正射 2D" } else { "3D 透视" };
         return (format!("倾斜角度：{:.0}°（{}）", next, mode), true, false);
     }
-    (format!("已触发：{}", act), false, false)
+    (format!("无对应可执行动作：{}", act), false, false)
 }
 
 fn dispatch_downloads(st: &mut PanelState, act: &str) -> (String, bool, bool) {
@@ -2246,7 +2246,7 @@ fn dispatch_downloads(st: &mut PanelState, act: &str) -> (String, bool, bool) {
         st.input.clear();
         return ("下载筛选已清除".into(), false, false);
     }
-    (format!("已触发：{}", act), false, false)
+    (format!("无对应可执行动作：{}", act), false, false)
 }
 
 fn dispatch_tools(st: &mut PanelState, act: &str) -> (String, bool, bool) {
@@ -2315,7 +2315,7 @@ fn dispatch_tools(st: &mut PanelState, act: &str) -> (String, bool, bool) {
         super::set_view_rotate(0.0);
         return ("正北朝上：旋转复位".into(), true, false);
     }
-    (format!("已触发：{}", act), false, false)
+    (format!("无对应可执行动作：{}", act), false, false)
 }
 
 /// P1 对话框确定：按种类执行真实动作，清除对话框状态并返回 (hint, redraw, refresh)。
@@ -2324,9 +2324,11 @@ fn confirm_dialog(st: &mut PanelState) -> (String, bool, bool) {
         return ("无活动对话框".into(), false, false);
     };
     match kind {
-        DialogKind::Exit => (
-            "已确认退出：窗口关闭由 UI 入口处理".into(), false, false,
-        ),
+        DialogKind::Exit => {
+            // P7：发出退出请求（UI 入口在回调线程消费并真正 hide 窗口）。
+            super::request_exit();
+            ("正在退出…".into(), false, false)
+        }
         DialogKind::ClearFavorites => {
             let mut fav = Favorites::load();
             let n = fav.entries.len();

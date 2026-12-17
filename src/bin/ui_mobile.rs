@@ -33,6 +33,14 @@ fn apply_outcome(ui: &MobileApp, out: ui_shared::ActionOutcome) {
     }
 }
 
+/// P7：消费退出请求，在 UI 线程真正关闭窗口。
+fn finish_exit_if_requested(ui: &MobileApp) {
+    if ui_shared::take_exit_request() {
+        let _ = ui.hide();
+        let _ = slint::quit_event_loop();
+    }
+}
+
 fn apply_panel(ui: &MobileApp, view: ui_shared::PanelView) {
     ui.set_panel_open(view.open);
     ui.set_panel_title(view.title.into());
@@ -53,6 +61,7 @@ fn apply_panel(ui: &MobileApp, view: ui_shared::PanelView) {
         let hint = ui.get_hint();
         ui.set_hint(format!("{}（渲染进行中）", hint).into());
     }
+    finish_exit_if_requested(ui);
 }
 
 fn main() -> Result<(), slint::PlatformError> {
@@ -89,6 +98,7 @@ fn main() -> Result<(), slint::PlatformError> {
             return;
         }
         ui.set_hint(ui_shared::activate(t).into());
+        finish_exit_if_requested(&ui);
     });
 
     // P1 管理面板：打开/切页/动作/行/删除/输入/轮询。
