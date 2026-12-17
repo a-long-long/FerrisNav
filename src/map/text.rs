@@ -16,6 +16,7 @@ use ab_glyph::{Font as _, FontRef, PxScale, point};
 use image::{Rgba, RgbaImage};
 use std::collections::{HashMap, HashSet};
 use std::sync::{Mutex, OnceLock};
+use crate::map::style_engine::{RenderStyle, RenderContext};
 
 /// 标签稳定标识：由地理锚点（量化）+ 名称派生，跨帧/跨缩放保持不变
 pub type LabelKey = u64;
@@ -554,18 +555,43 @@ pub fn unique_feature_indices(objects: &[MapObject]) -> Vec<usize> {
 pub fn draw_labels(
     img: &mut RgbaImage,
     objects: &[MapObject],
-    _obf: &ObfFile,
+    obf: &ObfFile,
     proj: &Proj,
     night: bool,
+    style: Option<&RenderStyle>,
 ) {
     let font_path = "res/fonts/DroidSansFallback.ttf";
     let tr = match TextRenderer::from_ttf_path(font_path) {
         Some(t) => t,
         None => return,
     };
-    let text_color = if night { (220, 220, 220) } else { (40, 40, 40) };
-    let halo_color = if night { (20, 20, 20) } else { (255, 255, 255) };
-    const PX: f32 = 11.0;
+    // P1 #56：样式 text_size/text_color 替代硬编码（有样式规则时）
+    let mut base_text_color = if night { (220, 220, 220) } else { (40, 40, 40) };
+    let mut base_px: f32 = 11.0;
+    let mut halo_color = if night { (20, 20, 20) } else { (255, 255, 255) };
+    // 尝试从样式提取文字规则（取第一个匹配的 text 规则）
+    if let Some(st) = style {
+        if let Some(idx) = obf.map_indexes.first() {
+            for obj in objects.iter().take(50) {
+                if let Some(primary) = obj.types.first()
+                    .and_then(|ty| idx.rules.iter().find(|r| r.id == *ty)) {
+                    if primary.tag.is_empty() { continue; }
+                    let ctx = RenderContext { night, ..Default::default() };
+                    if let Some(rule) = st.lookup_with(&primary.tag, &primary.value, 15, &ctx) {
+                        if let Some(tc) = rule.text_color {
+                            base_text_color = (tc.r, tc.g, tc.b);
+                        }
+                        if let Some(ts) = rule.text_size {
+                            base_px = ts;
+                        }
+                        break;
+                    }
+                }
+            }
+        }
+    }
+    let text_color = base_text_color;
+    let px = base_px;
 
     // 1. 跨瓦片去重 + 构造带稳定 key / 尺寸 / 优先级的候选
     let mut candidates: Vec<LabelCandidate> = Vec::new();
@@ -586,7 +612,7 @@ pub fn draw_labels(
         if sp.0 < 0.0 || sp.1 < 0.0 || sp.0 > img.width() as f32 || sp.1 > img.height() as f32 {
             continue;
         }
-        let (w, h) = tr.measure(name, PX);
+        let (w, h) = tr.measure(name, px);
         candidates.push(LabelCandidate {
             key: feature_key(obj),
             text: name.to_string(),
@@ -610,7 +636,7 @@ pub fn draw_labels(
         let c = &candidates[placement.index];
         let r = placement.rect;
         let baseline = r.y + r.h - 2.0;
-        tr.draw(img, &c.text, r.x, baseline, PX, c.color, Some(halo_color));
+        tr.draw(img, &c.text, r.x, baseline, px, c.color, Some(halo_color));
     }
 }
 

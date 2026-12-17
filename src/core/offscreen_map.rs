@@ -197,7 +197,7 @@ pub fn render_to_image(input: &OffscreenMapInput) -> Result<RgbaImage, String> {
     if layer_on("labels") {
         if let Some(obf) = input.obf_file {
             crate::map::text::draw_labels(
-                &mut img, input.obf_objects, obf, &proj, input.night,
+                &mut img, input.obf_objects, obf, &proj, input.night, input.style,
             );
         }
     }
