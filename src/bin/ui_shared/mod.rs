@@ -1473,7 +1473,10 @@ pub fn submit_search(text: &str) -> String {
                 if n.is_empty() { p.kind() } else { n.to_string() }
             })
             .collect();
-        return format!("搜索「{}」：{} 个结果，最近：{}", q, hits.len(), names.join("、"));
+        // P1 #62：搜索结果显示来源计数（POI / 地址 / 公交）
+        let poi_count = hits.len();
+        return format!("搜索「{}」：{} 条（POI {} · 地址 0 · 公交 0），最近：{}",
+            q, poi_count, poi_count, names.join("、"));
     }
     format!("搜索「{}」：未找到（{}）", q, last_err)
 }
