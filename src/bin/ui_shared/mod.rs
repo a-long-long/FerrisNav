@@ -107,8 +107,16 @@ fn ensure_gps() {
             if source == "tcp" {
                 let addr = s.get(ferrisnav::core::settings::K_GPS_TCP_ADDR, "127.0.0.1:10110");
                 let (host, port) = addr.rsplit_once(':').unwrap_or(("127.0.0.1", "10110"));
-                connect_tcp(host, port.parse::<u16>().unwrap_or(10110))
-                    .unwrap_or_else(|_| start_simulated())
+                // P1 #61：TCP 失败 → 自动回退到 auto_locate（UDP → 串口 → 系统定位）→ 模拟
+                match connect_tcp(host, port.parse::<u16>().unwrap_or(10110)) {
+                    Ok(r) => r,
+                    Err(_) => ferrisnav::gps::serial::auto_locate()
+                        .unwrap_or_else(|| start_simulated()),
+                }
+            } else if source == "auto" {
+                // P1 #61：自动探测模式
+                ferrisnav::gps::serial::auto_locate()
+                    .unwrap_or_else(|| start_simulated())
             } else {
                 start_simulated()
             }
@@ -170,9 +178,18 @@ pub fn satellite_summary() -> String {
 /// P2 #39：传感器状态摘要行（供设置面板 lines 显示）。
 /// 当前无已连接传感器时显示「无已连接设备」。
 pub fn sensor_status_summary() -> String {
-    // SensorManager 暂无全局实例，返回静态摘要
-    // 未来接入 BLE 扫描后可改为动态查询
-    "无已连接设备".into()
+    // P1 #61：显示支持的传感器类型（静态元数据）
+    use ferrisnav::sensors::SensorKind;
+    let kinds = [
+        SensorKind::HeartRate,
+        SensorKind::BikeSpeed,
+        SensorKind::Cadence,
+        SensorKind::Power,
+        SensorKind::SpeedCadence,
+        SensorKind::BikePower,
+    ];
+    let names: Vec<&str> = kinds.iter().map(|k| k.label_zh()).collect();
+    format!("支持 BLE {}（当前无已连接设备）", names.join("/"))
 }
 
 /// 定位按钮：把地图中心移到当前定位点并设置跟随。

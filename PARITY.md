@@ -60,9 +60,9 @@
 |---|---|---|---|---|---|
 | NMEA 解析 | `OsmAndLocationProvider.java` + NMEA 相关辅助 | `src/gps/nmea.rs`：GGA/RMC/GSA/GSV/VTG/GLL/ZDA/GST/GBS/HDT/VLW/MDA 12 种语句完整 + P1 #41 GSA mode2 存 fix_mode（2D/3D）+ RMC mode 字段存 nav_mode（自主/差分/估算）+ GST 定位误差标准差（lat/lon stddev）+ P1 #42 GBS 故障卫星检测（faulty_svid）+ P1 #44 HDT 真航向 / VLW 累计里程（海里→公里换算）/ MDA 气象数据（气压 hPa / 气温 °C）+ P1 #45 gps_status_line 追加里程（VLW trip_km）和气温（MDA temp_c）展示 + satellite_summary() 卫星 SNR 摘要 + UI 层设置面板 GPS 状态行 + 卫星 SNR 行 | 已对齐 | 官方/实采 NMEA 样本解析一致 | P1 |
 | TCP/UDP/串口/模拟/GPX | `plus/simulation/*` | `src/gps/connection.rs`、`serial.rs`、`track.rs` 已实现 + P2 #39 GPS 源 UI 选择（K_GPS_SOURCE simulated/tcp 循环切换 + K_GPS_TCP_ADDR 设置）+ GPX 轨迹回放（activate_gpx_row 调 start_track_playback 把轨迹当 GPS 源驱动导航） | 已对齐 | PC/Android 均可选择并稳定回放 | P2 |
-| 自动探测与回退 | 官方多 provider 自动选择 | 启动自动探测，6 秒无 fix 回退模拟 | 部分 | 真实硬件/无硬件两种场景可验证 | P2 |
+| 自动探测与回退 | 官方多 provider 自动选择 | 启动自动探测，6 秒无 fix 回退模拟 + P1 #61 GPS 源自动回退（TCP 失败 → auto_locate（UDP→串口→系统定位）→ 模拟）+ K_GPS_SOURCE=auto 自动探测模式 | 部分 | 真实硬件/无硬件两种场景可验证 | P2 |
 | Android GMS / Android API 定位 | `LocationServiceHelper.java`、`GmsLocationServiceHelper.java` | 缺失 | 缺失 | Android 真机可取得 GPS/网络定位 | P0 |
-| 传感器 / BLE / ANT+ | `plus/plugins/externalsensors/devices/sensors/*` | `src/sensors/mod.rs`：SensorKind/Device/数据模型 + SensorBackend trait + MockBackend，BLE UUID 映射 | 部分 | 官方外设数据可识别并展示 | P2 |
+| 传感器 / BLE / ANT+ | `plus/plugins/externalsensors/devices/sensors/*` | `src/sensors/mod.rs`：SensorKind/Device/数据模型 + SensorBackend trait + MockBackend，BLE UUID 映射 + P1 #61 sensor_status_summary() 显示支持的 BLE 传感器类型（心率带/速度传感器/踏频/功率计/CSC/功率踏板） | 部分 | 官方外设数据可识别并展示 | P2 |
 | 前台导航服务 / 通知 | `OsmAnd/src/net/osmand/plus/NavigationService.java` | 缺失 | 缺失 | Android 后台导航不被杀，通知常驻 | P0 |
 | 权限与存储 | Android 权限/SAF 体系 | 缺失 | 缺失 | 定位、通知、存储权限与 SAF 完整可用 | P0 |
 
