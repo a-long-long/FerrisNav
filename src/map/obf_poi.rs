@@ -9,7 +9,7 @@
 //   4. Atom 坐标 = (sint32 delta + boxTile << (24 - zoom)) << 7（升到 31 级）
 
 use crate::map::obf::{Cursor, ObfFile, WT_FIXED32_LEN};
-use crate::map::obf_nameindex::{parse_name_index, NameIndex};
+use crate::map::obf_nameindex::{parse_poi_name_index, NameIndex};
 use crate::model::proj::{lat_to_y31, lon_to_x31, x31_to_lon, y31_to_lat};
 use std::collections::{HashMap, HashSet};
 
@@ -264,7 +264,7 @@ fn parse_poi_region(buf: &[u8], bbox: Option<(i32, i32, i32, i32)>, out: &mut Po
             4 if wire == WT_FIXED32_LEN => { // nameIndex（P0 #3: 接入解析）
                 let n = c.obf_len().ok_or("nameIndex 长度错误")?;
                 let block = c.take(n).ok_or("nameIndex 越界")?;
-                if let Err(e) = parse_name_index(block, &mut out.name_index) {
+                if let Err(e) = parse_poi_name_index(block, &mut out.name_index) {
                     // nameIndex 损坏不阻断 POI 主体解析，仅记录
                     eprintln!("warn: poi name_index parse failed: {}", e);
                 }
@@ -413,7 +413,9 @@ fn parse_poi_box_tree(
     }
 
     if let Some(s) = shift {
-        let off = box_abs + s; // Java: offset + indexOffset（poiIndex 消息体起点）
+        // P1-8：shiftToData 相对 OsmAndPoiIndex 消息体起点（Java: offsets[j] + indexOffset），
+        // 本函数 `full` 正是 poiIndex 消息体，故偏移就是 s 本身，不能再加当前 box_abs。
+        let off = s;
         if off < full.len() {
             let mut outer = Cursor::new(&full[off..]);
             if let Some(block) = outer.varint().and_then(|n| outer.take(n as usize)) {

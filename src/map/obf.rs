@@ -81,7 +81,10 @@ impl<'a> Cursor<'a> {
 #[derive(Clone, Debug)]
 pub struct MapObject {
     pub points: Vec<(f64, f64)>, // (lat, lon)
+    /// 主类型规则 id（OBF field 7）
     pub types: Vec<u32>,
+    /// 附加类型规则 id（OBF field 6 additionalTypes）；P1-7：与主类型分开，不混入 types
+    pub additional_types: Vec<u32>,
     pub names: Vec<(u32, String)>,
     pub area: bool,
     pub id: i64,
@@ -381,11 +384,20 @@ fn parse_map_object(slice: &[u8], left: i32, top: i32, string_table_len: usize) 
     }
 
     let mut types = Vec::new();
+    let mut additional_types = Vec::new();
     let mut names = Vec::new();
     let mut id = 0i64;
     while let Some((f, w)) = c.tag() {
         match f {
-            6 | 7 if w == 2 => {
+            6 if w == 2 => {
+                // P1-7：field 6 是 additionalTypes（附加标签），不能混入主类型 types。
+                let n = c.varint()? as usize;
+                let s = c.take(n)?;
+                let mut tc = Cursor::new(s);
+                while let Some(v) = tc.varint() { additional_types.push(v as u32); }
+            }
+            7 if w == 2 => {
+                // field 7 才是主类型 types
                 let n = c.varint()? as usize;
                 let s = c.take(n)?;
                 let mut tc = Cursor::new(s);
@@ -409,5 +421,5 @@ fn parse_map_object(slice: &[u8], left: i32, top: i32, string_table_len: usize) 
     let points: Vec<(f64, f64)> = points31.iter()
         .map(|&(x, y)| (y31_to_lat(y), x31_to_lon(x)))
         .collect();
-    Some(MapObject { points, types, names, area, id })
+    Some(MapObject { points, types, additional_types, names, area, id })
 }

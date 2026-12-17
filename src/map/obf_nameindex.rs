@@ -1,6 +1,6 @@
 // OBF nameIndex 解析：对齐 OsmAnd NameIndexReader / SearchAlgorithms
 // 结构：prefix key 表(IndexedStringTable) + 后缀 delta 字典 + atom 位集 → 还原完整名称。
-// 地址索引顶层 field 7 内的 field 7；POI 索引亦有同类结构（首版只接地址索引）。
+// 地址索引（顶层 field 7 内的 field 7）与 POI 索引（顶层 field 4）字段号不同，见 NameIndexKind。
 
 use crate::map::obf::{Cursor, ObfFile, WT_FIXED32_LEN};
 use std::collections::HashMap;
@@ -67,31 +67,54 @@ pub fn read_address_name_index(file: &ObfFile) -> Result<NameIndex, String> {
     Ok(out)
 }
 
-/// 通用 nameIndex 解析（addressIndex / poiIndex 共用）
+/// nameIndex 布局变体：POI 与地址索引的同义字段号不同
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum NameIndexKind {
+    /// OsmAndAddressNameIndexData / AddressNameIndexData / AddressNameIndexDataAtom
+    Address,
+    /// OsmAndPoiNameIndex / OsmAndPoiNameIndexData / OsmAndPoiNameIndexDataAtom
+    Poi,
+}
+
+/// 通用 nameIndex 解析入口（地址索引变体）
 pub fn parse_name_index(buf: &[u8], out: &mut NameIndex) -> Result<(), String> {
+    parse_name_index_impl(buf, NameIndexKind::Address, out)
+}
+
+/// 解析 POI nameIndex（OsmAndPoiIndex field 4）：
+/// table=3 / commonStats=4 / data=5（地址索引为 4/6/7）
+pub fn parse_poi_name_index(buf: &[u8], out: &mut NameIndex) -> Result<(), String> {
+    parse_name_index_impl(buf, NameIndexKind::Poi, out)
+}
+
+fn parse_name_index_impl(buf: &[u8], kind: NameIndexKind, out: &mut NameIndex) -> Result<(), String> {
     let mut c = Cursor::new(buf);
     let mut keys: HashMap<usize, String> = HashMap::new();
+    let (table_field, common_field, data_field) = match kind {
+        NameIndexKind::Address => (4u32, 6u32, 7u32),
+        NameIndexKind::Poi => (3, 4, 5),
+    };
     while let Some((field, wire)) = c.tag() {
-        match field {
-            4 if wire == WT_FIXED32_LEN => { // IndexedStringTable（fixed32 长度）
-                let n = c.obf_len().ok_or("nameIndex table 长度错误")?;
-                let start = c.pos;
-                let table = c.take(n).ok_or("nameIndex table 越界")?;
-                parse_indexed_table(table, start, "", &mut keys);
-            }
-            6 if wire == 2 => { // CommonIndexedStats
-                let n = c.varint().ok_or("commonStats 长度错误")? as usize;
-                let s = c.take(n).ok_or("commonStats 越界")?;
-                out.common_words = parse_common_stats(s);
-            }
-            7 if wire == 2 => { // AddressNameIndexData（varint 长度）
-                let shift = c.pos;
-                let n = c.varint().ok_or("atom 块长度错误")? as usize;
-                let data = c.take(n).ok_or("atom 块越界")?;
-                let common = out.common_words.clone();
-                parse_address_name_data(data, shift, &keys, &common, out)?;
-            }
-            _ => { c.skip(wire).ok_or("nameIndex 字段错误")?; }
+        if field == table_field && wire == WT_FIXED32_LEN {
+            // IndexedStringTable（fixed32 长度）
+            let n = c.obf_len().ok_or("nameIndex table 长度错误")?;
+            let start = c.pos;
+            let table = c.take(n).ok_or("nameIndex table 越界")?;
+            parse_indexed_table(table, start, "", &mut keys);
+        } else if field == common_field && wire == 2 {
+            // CommonIndexedStats
+            let n = c.varint().ok_or("commonStats 长度错误")? as usize;
+            let s = c.take(n).ok_or("commonStats 越界")?;
+            out.common_words = parse_common_stats(s);
+        } else if field == data_field && wire == 2 {
+            // NameIndexData（varint 长度）
+            let shift = c.pos;
+            let n = c.varint().ok_or("atom 块长度错误")? as usize;
+            let data = c.take(n).ok_or("atom 块越界")?;
+            let common = out.common_words.clone();
+            parse_name_data(data, shift, &keys, &common, kind, out)?;
+        } else {
+            c.skip(wire).ok_or("nameIndex 字段错误")?;
         }
     }
     Ok(())
@@ -148,24 +171,31 @@ fn parse_common_stats(buf: &[u8]) -> Vec<String> {
     out
 }
 
-/// AddressNameIndexData: suffixesDictionary(2) + suffixesCommonDictionary(3) + atom(4)
-fn parse_address_name_data(
+/// NameIndexData 消息体：
+/// 地址：suffixesDictionary(2) + suffixesCommonDictionary(3) + atom(4)
+/// POI ：suffixesDictionary(2) + suffixesCommonDictionary(1) + atoms(3)
+fn parse_name_data(
     buf: &[u8], shift: usize, keys: &HashMap<usize, String>,
-    common: &[String], out: &mut NameIndex,
+    common: &[String], kind: NameIndexKind, out: &mut NameIndex,
 ) -> Result<(), String> {
+    let (common_field, atoms_field) = match kind {
+        NameIndexKind::Address => (3u32, 4u32),
+        NameIndexKind::Poi => (1u32, 3u32),
+    };
     let mut c = Cursor::new(buf);
     let mut suffixes: Vec<String> = Vec::new();
     let mut common_ids: Vec<u32> = Vec::new();
     let mut atoms: Vec<&[u8]> = Vec::new();
     while let Some((field, wire)) = c.tag() {
-        match field {
-            2 if wire == 2 => suffixes.push(c.str().unwrap_or_default()),
-            3 => common_ids.push(c.varint().unwrap_or(0) as u32),
-            4 if wire == 2 => {
-                let n = c.varint().ok_or("atom 长度错误")? as usize;
-                atoms.push(c.take(n).ok_or("atom 越界")?);
-            }
-            _ => { c.skip(wire).ok_or("atom 块字段错误")?; }
+        if field == 2 && wire == 2 {
+            suffixes.push(c.str().unwrap_or_default());
+        } else if field == common_field {
+            common_ids.push(c.varint().unwrap_or(0) as u32);
+        } else if field == atoms_field && wire == 2 {
+            let n = c.varint().ok_or("atom 长度错误")? as usize;
+            atoms.push(c.take(n).ok_or("atom 越界")?);
+        } else {
+            c.skip(wire).ok_or("atom 块字段错误")?;
         }
     }
     let mut decoded: Vec<String> = Vec::new();
@@ -178,14 +208,15 @@ fn parse_address_name_data(
     for id in common_ids {
         if let Some(w) = common.get(id as usize) { decoded.push(format!(" {}", w)); }
     }
-    // atom 块偏移优先；若找不到则尝试从 atom 的 shiftToIndex 关联
+    // atom 块偏移优先；若找不到则尝试从 atom 的 shiftToIndex 关联（仅地址索引）
     let key = keys.get(&shift).cloned().unwrap_or_default();
     for a in atoms {
-        let (kind, bits, extra, shift_back) = parse_name_atom(a);
+        let (kind_id, bits, extra, shift_back) = parse_name_atom(a, kind);
         let key = if key.is_empty() {
-            // shiftToIndex = atom_shift - target，查表
-            if shift_back != 0 { keys.get(&shift.saturating_sub(shift_back as usize)).cloned().unwrap_or_default() }
-            else { String::new() }
+            if kind == NameIndexKind::Address && shift_back != 0 {
+                // shiftToIndex = atom_shift - target，查表
+                keys.get(&shift.saturating_sub(shift_back as usize)).cloned().unwrap_or_default()
+            } else { String::new() }
         } else { key.clone() };
         // 对齐 Java：非空格开头后缀补前缀，空格开头后缀自带分隔
         let suffixed: Vec<String> = decoded.iter()
@@ -193,29 +224,39 @@ fn parse_address_name_data(
             .collect();
         let name = compose_name(&suffixed, &bits, &extra);
         if !name.is_empty() {
-            out.entries.push(NameIndexEntry { name, prefix: key, kind, shift });
+            out.entries.push(NameIndexEntry { name, prefix: key, kind: kind_id, shift });
         }
     }
     Ok(())
 }
 
-/// AddressNameIndexDataAtom: type(3) + shiftToIndex(5) + suffixesBitsetIndex(8) + extraSuffix(9)
-fn parse_name_atom(buf: &[u8]) -> (u32, Vec<u32>, Vec<String>, i32) {
+/// nameIndex atom：
+/// 地址：type(3) + shiftToIndex(5) + suffixesBitsetIndex(8) + extraSuffix(9)
+/// POI ：suffixesBitsetIndex(5) + extraSuffix(7) + shiftTo(14, fixed32)
+fn parse_name_atom(buf: &[u8], kind: NameIndexKind) -> (u32, Vec<u32>, Vec<String>, i32) {
     let mut c = Cursor::new(buf);
-    let mut kind = 0u32;
+    let mut kind_id = 0u32;
     let mut bits = Vec::new();
     let mut extra = Vec::new();
     let mut shift_back = 0i32;
     while let Some((field, wire)) = c.tag() {
-        match field {
-            3 => { kind = c.varint().unwrap_or(0) as u32; }
-            5 => { shift_back = c.int32().unwrap_or(0); }
-            8 => { bits.push(c.varint().unwrap_or(0) as u32); }
-            9 if wire == 2 => { extra.push(c.str().unwrap_or_default()); }
-            _ => { if c.skip(wire).is_none() { break; } }
-        }
+        let handled = match (kind, field) {
+            (NameIndexKind::Address, 3) => { kind_id = c.varint().unwrap_or(0) as u32; true }
+            (NameIndexKind::Address, 5) => { shift_back = c.int32().unwrap_or(0); true }
+            (NameIndexKind::Address, 8) => { bits.push(c.varint().unwrap_or(0) as u32); true }
+            (NameIndexKind::Address, 9) if wire == 2 => { extra.push(c.str().unwrap_or_default()); true }
+            (NameIndexKind::Poi, 5) => { bits.push(c.varint().unwrap_or(0) as u32); true }
+            (NameIndexKind::Poi, 7) if wire == 2 => { extra.push(c.str().unwrap_or_default()); true }
+            (NameIndexKind::Poi, 14) if wire == 5 || wire == WT_FIXED32_LEN => {
+                // 对齐 Java readInt()（OBF 大端 4/8 字节）
+                shift_back = c.obf_len().unwrap_or(0).min(i32::MAX as usize) as i32;
+                true
+            }
+            _ => false,
+        };
+        if !handled && c.skip(wire).is_none() { break; }
     }
-    (kind, bits, extra, shift_back)
+    (kind_id, bits, extra, shift_back)
 }
 
 /// 后缀 delta 解码：U+E100..U+F8FF 表示与上一后缀的公共前缀长度，U+E000 为原样转义
@@ -290,6 +331,67 @@ mod tests {
         let mut keys2 = HashMap::new();
         parse_indexed_table(&b2, 0, "Hu", &mut keys2);
         assert_eq!(keys2.get(&32).map(String::as_str), Some("HuA"));
+    }
+
+    #[test]
+    fn poi_name_index_uses_poi_field_numbers() {
+        // OsmAndPoiNameIndex：table=3 / commonStats=4 / data=5；
+        // data 内：commonDictionary=1 / suffixesDictionary=2 / atoms=3；
+        // atom 内：suffixesBitsetIndex=5 / shiftTo=14（fixed32 wire5 大端）
+        let mut table = Vec::new();
+        table.push(0x1a);
+        table.push("人民".len() as u8);
+        table.extend_from_slice("人民".as_bytes());
+        table.push(0x26);
+        table.extend_from_slice(&[0, 0, 0, 0]); // val 占位，稍后回填
+        let val_off = table.len() - 4;
+
+        let mut stats = Vec::new();
+        stats.push(0x22);
+        stats.push("公园".len() as u8);
+        stats.extend_from_slice("公园".as_bytes());
+
+        // atom1: bits [2] → 本前缀后缀 0；atom2: bits [2,4] → 后缀 0 + 公共词 0
+        let mut atom1 = vec![0x28, 0x02, 0x75];
+        atom1.extend_from_slice(&[0x11, 0x22, 0x33, 0x44]);
+        let atom2 = vec![0x28, 0x02, 0x28, 0x04];
+
+        let mut data = Vec::new();
+        data.extend_from_slice(&[0x08, 0x00]); // suffixesCommonDictionary(1) = 0
+        data.push(0x12);
+        data.push("广场".len() as u8);
+        data.extend_from_slice("广场".as_bytes());
+        for atom in [&atom1, &atom2] {
+            data.push(0x1a);
+            data.push(atom.len() as u8);
+            data.extend_from_slice(atom);
+        }
+
+        let mut msg = Vec::new();
+        msg.push(0x1e); // table field3, wire6
+        msg.extend_from_slice(&[0, 0, 0, table.len() as u8]); // obf_len 4 字节大端
+        let table_start = msg.len();
+        msg.extend_from_slice(&table);
+        msg.push(0x22);
+        msg.push(stats.len() as u8);
+        msg.extend_from_slice(&stats);
+        msg.push(0x2a); // data field5, wire2
+        let data_shift = msg.len(); // tag 之后、长度 varint 之前
+        msg.push(data.len() as u8);
+        msg.extend_from_slice(&data);
+        // val 相对 table 体起点的偏移（对齐 writer 的 val = dataShift - tableBodyStart）
+        let val = (data_shift - table_start) as u32;
+        msg[table_start + val_off..table_start + val_off + 4].copy_from_slice(&val.to_be_bytes());
+
+        let mut out = NameIndex::default();
+        parse_poi_name_index(&msg, &mut out).unwrap();
+        assert_eq!(out.common_words, vec!["公园"]);
+        assert_eq!(out.entries.len(), 2);
+        assert_eq!(out.entries[0].name, "人民广场");
+        assert_eq!(out.entries[0].prefix, "人民");
+        assert_eq!(out.entries[0].shift, data_shift);
+        assert_eq!(out.entries[1].name, "人民广场 公园");
+        assert_eq!(out.search("广场", 5).len(), 2);
     }
 
     #[test]

@@ -102,19 +102,29 @@ impl RoutingParams {
         self.value(profile, "motorwayFactor").and_then(|s| s.parse().ok()).unwrap_or(1.0)
     }
 
-    /// P1 #2：默认速度（m/s），无 maxspeed 时的兜底速度
+    /// P1-1：默认速度（m/s）。routing.xml 中速度单位为 km/h（如 car defaultSpeed=45），
+    /// 这里统一换算为 m/s；缺省值本身已是 m/s。
     pub fn default_speed(&self, profile: &str) -> f64 {
-        self.value(profile, "defaultSpeed").and_then(|s| s.parse().ok()).unwrap_or(8.0)
+        self.value(profile, "defaultSpeed")
+            .and_then(|s| s.parse::<f64>().ok())
+            .map(|kmh| kmh / 3.6)
+            .unwrap_or(8.0)
     }
 
-    /// P1 #2：最大速度（m/s），启发函数上限
+    /// P1-1：最大速度（m/s），由 routing.xml 的 km/h 换算
     pub fn max_speed(&self, profile: &str) -> f64 {
-        self.value(profile, "maxSpeed").and_then(|s| s.parse().ok()).unwrap_or(40.0)
+        self.value(profile, "maxSpeed")
+            .and_then(|s| s.parse::<f64>().ok())
+            .map(|kmh| kmh / 3.6)
+            .unwrap_or(40.0)
     }
 
-    /// P1 #2：最小速度（m/s），除零保护下限
+    /// P1-1：最小速度（m/s），由 routing.xml 的 km/h 换算
     pub fn min_speed(&self, profile: &str) -> f64 {
-        self.value(profile, "minSpeed").and_then(|s| s.parse().ok()).unwrap_or(1.0)
+        self.value(profile, "minSpeed")
+            .and_then(|s| s.parse::<f64>().ok())
+            .map(|kmh| kmh / 3.6)
+            .unwrap_or(1.0)
     }
 
     /// P1 #2：sharpTurn 惩罚（秒），急转弯延迟

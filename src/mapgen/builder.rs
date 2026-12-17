@@ -39,7 +39,7 @@ mod tests {
     use super::*;
 
     fn line(id: i64, pts: Vec<(f64, f64)>) -> MapObject {
-        MapObject { points: pts, types: vec![1], names: vec![(0, "路".into())], area: false, id }
+        MapObject { points: pts, types: vec![1], additional_types: vec![], names: vec![(0, "路".into())], area: false, id }
     }
 
     #[test]

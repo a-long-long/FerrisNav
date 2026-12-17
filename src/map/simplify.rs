@@ -329,6 +329,7 @@ mod tests {
         let obj = MapObject {
             points: ring,
             types: vec![],
+            additional_types: vec![],
             names: vec![],
             area: true,
             id: 1,

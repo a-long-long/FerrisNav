@@ -47,7 +47,7 @@ impl RegionTree {
                         }
                     }
                 }
-                for t in &obj.types {
+                for t in obj.types.iter().chain(obj.additional_types.iter()) {
                     if let Some(rule) = mi.rules.iter().find(|r| r.id == *t) {
                         if !rule.tag.is_empty() {
                             tags.entry(rule.tag.clone()).or_insert_with(|| rule.value.clone());

@@ -420,7 +420,7 @@ fn draw_terrain(
 fn object_tags(obf: &ObfFile, obj: &MapObject) -> HashMap<String, String> {
     let mut tags = HashMap::new();
     for idx in &obf.map_indexes {
-        for ty in &obj.types {
+        for ty in obj.types.iter().chain(obj.additional_types.iter()) {
             if let Some(rule) = idx.rules.iter().find(|r| r.id == *ty) {
                 if !rule.tag.is_empty() {
                     tags.entry(rule.tag.clone()).or_insert_with(|| rule.value.clone());
@@ -542,33 +542,44 @@ fn draw_polyline(img: &mut RgbaImage, points: &[(f64, f64)], proj: &Proj, color:
 }
 
 fn fill_polygon(img: &mut RgbaImage, points: &[(f64, f64)], proj: &Proj, color: (u8, u8, u8)) {
-    // 简化：用 scanline 填充
+    // 简化：用 scanline 填充（f64 求交 + 裁剪到画布，避免大坐标溢出/越界长时间循环）
     if points.len() < 3 { return; }
-    let pts: Vec<(i32, i32)> = points.iter().map(|p| {
+    let w = img.width() as i32;
+    let h = img.height() as i32;
+    if w == 0 || h == 0 { return; }
+    let pts: Vec<(f64, f64)> = points.iter().filter_map(|p| {
         let pp = proj.from_latlon(p.0, p.1);
-        (pp.0 as i32, pp.1 as i32)
+        if pp.0.is_finite() && pp.1.is_finite() { Some((pp.0 as f64, pp.1 as f64)) } else { None }
     }).collect();
-    let (mut min_y, mut max_y) = (i32::MAX, i32::MIN);
+    if pts.len() < 3 { return; }
+    let (mut min_y, mut max_y) = (f64::INFINITY, f64::NEG_INFINITY);
     for &(_, y) in &pts {
         min_y = min_y.min(y); max_y = max_y.max(y);
     }
-    for y in min_y..=max_y {
-        let mut intersections: Vec<i32> = Vec::new();
-        for w in pts.windows(2) {
-            let (x1, y1) = w[0];
-            let (x2, y2) = w[1];
-            if (y1 <= y && y2 > y) || (y2 <= y && y1 > y) {
-                let x = x1 + (y - y1) * (x2 - x1) / (y2 - y1);
-                intersections.push(x);
+    if max_y < 0.0 || min_y >= h as f64 { return; }
+    let y_start = (min_y.floor() as i64).max(0) as i32;
+    let y_end = (max_y.ceil() as i64).min((h - 1) as i64) as i32;
+    for y in y_start..=y_end {
+        let yf = y as f64;
+        let mut intersections: Vec<f64> = Vec::new();
+        for i in 0..pts.len() {
+            let (x1, y1) = pts[i];
+            let (x2, y2) = pts[(i + 1) % pts.len()];
+            if (y1 <= yf && y2 > yf) || (y2 <= yf && y1 > yf) {
+                let t = (yf - y1) / (y2 - y1);
+                let x = x1 + t * (x2 - x1);
+                if x.is_finite() { intersections.push(x); }
             }
         }
-        intersections.sort();
-        for pair in intersections.windows(2) {
-            let (x1, x2) = (pair[0], pair[1]);
-            for x in x1..=x2 {
-                if x >= 0 && x < img.width() as i32 && y >= 0 && y < img.height() as i32 {
-                    img.put_pixel(x as u32, y as u32, Rgba([color.0, color.1, color.2, 255]));
-                }
+        intersections.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+        for pair in intersections.chunks_exact(2) {
+            let xa = pair[0].ceil().max(0.0);
+            let xb = pair[1].floor().min((w - 1) as f64);
+            if xa > xb { continue; }
+            let x_start = xa as i32;
+            let x_end = xb as i32;
+            for x in x_start..=x_end {
+                img.put_pixel(x as u32, y as u32, Rgba([color.0, color.1, color.2, 255]));
             }
         }
     }
@@ -925,6 +936,22 @@ mod tests {
             }
         }
         assert!(has_red, "polygon should fill at least one red pixel");
+    }
+
+    #[test]
+    fn fill_polygon_clips_out_of_viewport_vertices() {
+        // P1-10：顶点投影远超画布（±数百万 px），应裁剪到画布内，不越界/不长时间循环
+        let mut img = RgbaImage::new(64, 48);
+        let proj = Proj::new(31.0, 121.0, 14.0, 0.0, 64.0, 48.0);
+        let pts = &[(-80.0, -170.0), (-80.0, 170.0), (80.0, 170.0), (80.0, -170.0)];
+        fill_polygon(&mut img, pts, &proj, (255, 0, 0));
+        let lit = img.pixels().filter(|p| p[0] == 255 && p[1] == 0 && p[2] == 0).count();
+        assert_eq!(lit, img.width() as usize * img.height() as usize);
+        // 完全在画布外的多边形不应改动图像
+        let mut img2 = RgbaImage::new(64, 48);
+        let far = &[(10.0, 100.0), (10.0, 101.0), (11.0, 101.0), (11.0, 100.0)];
+        fill_polygon(&mut img2, far, &proj, (255, 0, 0));
+        assert!(img2.pixels().all(|p| p[0] == 0 && p[1] == 0 && p[2] == 0 && p[3] == 0));
     }
 
     // ============================================================

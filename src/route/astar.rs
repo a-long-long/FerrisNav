@@ -146,7 +146,9 @@ impl RoadGraph {
 
     /// A* 最短时间路径：返回 (31级点序列, 距离米, 时间秒)
     pub fn route(&self, from: Node, to: Node) -> Option<(Vec<Node>, f64, f64)> {
-        self.route_with_cost(from, to, |e| e.dist / e.speed as f64)
+        self.route_with_cost(from, to,
+            |e| e.dist / e.speed as f64,
+            |e| e.dist / e.speed as f64)
     }
 
     /// 带避让点的路线：避让点半径 150m 内的边惩罚 100×（对齐 nav-desktop NavAvoid）
@@ -156,29 +158,40 @@ impl RoadGraph {
             x: crate::model::proj::lon_to_x31(lon) as i32,
             y: crate::model::proj::lat_to_y31(lat) as i32,
         }).collect();
-        self.route_with_cost(from, to, |e| {
-            let base = e.dist / e.speed as f64;
-            if pts.iter().any(|p| dist_31(p, &e.to) < 150.0) {
-                base * 100.0
-            } else { base }
-        })
+        self.route_with_cost(from, to,
+            |e| {
+                let base = e.dist / e.speed as f64;
+                if pts.iter().any(|p| dist_31(p, &e.to) < 150.0) {
+                    base * 100.0
+                } else { base }
+            },
+            // P1-3：惩罚只用于选路，不夸大实际耗时
+            |e| e.dist / e.speed as f64)
     }
 
     /// 避开高速（motorway 惩罚为 8 m/s，相当于 28.8 km/h）
     pub fn route_no_highway(&self, from: Node, to: Node) -> Option<(Vec<Node>, f64, f64)> {
-        self.route_with_cost(from, to, |e| {
-            let speed = if e.highway == "motorway" { 8.0 } else { e.speed };
-            e.dist / speed as f64
-        })
+        self.route_with_cost(from, to,
+            |e| {
+                let speed = if e.highway == "motorway" { 8.0 } else { e.speed };
+                e.dist / speed as f64
+            },
+            |e| e.dist / e.speed as f64)
     }
 
     /// 最短距离（忽略速度，纯里程代价）
     pub fn route_shortest(&self, from: Node, to: Node) -> Option<(Vec<Node>, f64, f64)> {
-        self.route_with_cost(from, to, |e| e.dist)
+        self.route_with_cost(from, to,
+            |e| e.dist,
+            // P1-3：选路按里程，但返回的时间必须是真实行驶时间，不能把米当秒。
+            |e| e.dist / e.speed as f64)
     }
 
-    /// 带自定义边代价的 A*；heuristic 用欧氏距离 / MAX_SPEED（对三种代价都可采纳）
-    fn route_with_cost(&self, from: Node, to: Node, cost: impl Fn(&Edge) -> f64) -> Option<(Vec<Node>, f64, f64)> {
+    /// 带自定义边代价的 A*；heuristic 用欧氏距离 / MAX_SPEED（对三种代价都可采纳）。
+    /// P1-3：`time_of` 单独累计真实时间，避免把选路代价（里程/惩罚）当作时间返回。
+    fn route_with_cost(&self, from: Node, to: Node,
+        cost: impl Fn(&Edge) -> f64,
+        time_of: impl Fn(&Edge) -> f64) -> Option<(Vec<Node>, f64, f64)> {
         #[derive(Clone, Copy, PartialEq)]
         struct State { f: f64, cost: f64, node: Node }
         impl Eq for State {}
@@ -203,16 +216,17 @@ impl RoadGraph {
                 // 回溯
                 let mut nodes = vec![to];
                 let mut total_dist = 0.0;
+                let mut total_time = 0.0;
                 let mut n = to;
                 while let Some((p, e)) = prev.get(&n) {
                     total_dist += e.dist;
+                    total_time += time_of(e);
                     nodes.push(*p);
                     n = *p;
                     if *p == from { break; }
                 }
                 nodes.reverse();
-                let time = *g.get(&to).unwrap_or(&0.0);
-                return Some((nodes, total_dist, time));
+                return Some((nodes, total_dist, total_time));
             }
             let cur_g = *g.get(&cur.node).unwrap_or(&f64::INFINITY);
             if cur.cost > cur_g { continue; }
@@ -242,7 +256,8 @@ impl RoadGraph {
         let a = self.nearest_node(from.0, from.1)?;
         let b = self.nearest_node(to.0, to.1)?;
         let cost = self.make_cost(profile, vehicle, avoid);
-        let (nodes, dist, time) = self.route_with_cost(a, b, cost)?;
+        let time_cost = self.make_time_cost(vehicle);
+        let (nodes, dist, time) = self.route_with_cost(a, b, cost, time_cost)?;
         self.build_route(nodes, dist, time, profile)
     }
 
@@ -268,6 +283,11 @@ impl RoadGraph {
             if e.highway == "motorway" && mf != 1.0 {
                 speed *= mf as f32;
             }
+            if e.highway == "motorway" && profile == PlanProfile::NoHighway {
+                // P1-4：car profile 的 motorwayFactor 默认 1.0，NoHighway 必须独立惩罚高速，
+                // 否则与 Fastest 完全同路。对齐 route_no_highway：压到 8 m/s（28.8 km/h）。
+                speed = speed.min(8.0);
+            }
             if speed < min_speed as f32 { speed = min_speed as f32; }
             let base = match profile {
                 PlanProfile::Fastest | PlanProfile::NoHighway => e.dist / speed as f64,
@@ -288,6 +308,24 @@ impl RoadGraph {
         }
     }
 
+    /// P1-3：真实行驶时间（秒）计算函数——按调参后的速度累计，不复用选路代价
+    /// （否则最短距离方案会把里程米数当秒、避让/避开高速会把惩罚倍数当时间）。
+    fn make_time_cost<'a>(&'a self, vehicle: &str) -> impl Fn(&Edge) -> f64 + 'a {
+        let sf = self.routing.as_ref().map(|r| r.speed_factor(vehicle)).unwrap_or(1.0);
+        let mf = self.routing.as_ref().map(|r| r.motorway_factor(vehicle)).unwrap_or(1.0);
+        let default_speed = self.routing.as_ref().map(|r| r.default_speed(vehicle)).unwrap_or(8.0);
+        let min_speed = self.routing.as_ref().map(|r| r.min_speed(vehicle)).unwrap_or(1.0);
+        move |e: &Edge| -> f64 {
+            let mut speed = if e.speed > 0.1 { e.speed * sf as f32 } else { default_speed as f32 };
+            if e.highway == "motorway" && mf != 1.0 {
+                speed *= mf as f32;
+            }
+            if speed < min_speed as f32 { speed = min_speed as f32; }
+            let speed = if speed > 0.1 { speed as f64 } else { 1.0 };
+            e.dist / speed
+        }
+    }
+
     /// 把 A* 节点列表组装成 Route 模型
     pub fn rebuild_route(&self, nodes: Vec<Node>, dist: f64, time: f64, profile: PlanProfile) -> Route {
         if nodes.len() < 2 {
@@ -304,21 +342,26 @@ impl RoadGraph {
         for i in 0..nodes.len() {
             if i > 0 {
                 let seg = dist_31(&nodes[i - 1], &nodes[i]);
+                let cum_before = cum;
                 cum += seg;
                 let edge = self.adj.get(&nodes[i - 1]).and_then(|es| es.iter().find(|e| e.to == nodes[i]));
                 if let Some(e) = edge {
-                    route.speeds[i] = e.speed;
+                    // P1-2：段 (i-1 → i) 的速度应存于段索引 i-1（导航 speed_at(seg_idx) 以点为段起点），
+                    // 原先存到 speeds[i] 会整体后移一段。
+                    route.speeds[i - 1] = e.speed;
                     if e.name != last_name && !e.name.is_empty() {
-                        // P1 #4：根据相邻路段方位角差判断转向类型
+                        // P1-2：新路段起点在节点 i-1（里程 cum_before），
+                        // 转向发生在节点 i-1（由上一段与当前段的方位角差判断），
+                        // 原先用 cum（段末）与 derive_turn_type(i, ...)（下一路口）都后移了一段。
                         let turn_type = if last_name.is_empty() {
                             "start".to_string()
                         } else {
-                            derive_turn_type(&nodes, i, &route.points)
+                            derive_turn_type(&nodes, i - 1, &route.points)
                         };
                         route.maneuvers.push(Maneuver {
                             turn_type,
                             street: e.name.clone(),
-                            dist_from_start: cum,
+                            dist_from_start: cum_before,
                             ..Default::default()
                         });
                         last_name = e.name.clone();
@@ -379,8 +422,11 @@ impl Default for RoadGraph { fn default() -> Self { Self { adj: HashMap::new(), 
 
 fn dist_31(a: &Node, b: &Node) -> f64 {
     // 31级坐标 → 米：赤道周长 40075016m / 2^31
-    let dx = (a.x as f64 - b.x as f64) * 40075016.0 / 2147483648.0;
     let dy = (a.y as f64 - b.y as f64) * 40075016.0 / 2147483648.0;
+    // P1-5：经度方向随纬度收缩（cos(lat)），原先漏乘导致高纬度距离/避让半径被高估。
+    let lat = y31_to_lat((a.y as f64 + b.y as f64) / 2.0);
+    let dx = (a.x as f64 - b.x as f64) * 40075016.0 / 2147483648.0
+        * lat.to_radians().cos().abs().max(0.01);
     (dx * dx + dy * dy).sqrt()
 }
 

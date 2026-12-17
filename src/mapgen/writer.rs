@@ -268,6 +268,14 @@ fn build_object(
         }
         write_bytes_field(&mut o, 7, &t);
     }
+    // P1-7：additionalTypes 独立写入 field 6，避免与主类型混为一谈
+    if !obj.additional_types.is_empty() {
+        let mut t = Vec::new();
+        for &ty in &obj.additional_types {
+            write_varint(&mut t, ty as u64);
+        }
+        write_bytes_field(&mut o, 6, &t);
+    }
 
     // names（field10，repeated (stag, pidx)）
     if !obj.names.is_empty() {
@@ -422,7 +430,7 @@ mod tests {
     }
 
     fn line(id: i64, name: &str, pts: Vec<(f64, f64)>) -> MapObject {
-        MapObject { points: pts, types: vec![1], names: vec![(0, name.into())], area: false, id }
+        MapObject { points: pts, types: vec![1], additional_types: vec![], names: vec![(0, name.into())], area: false, id }
     }
 
     #[test]
@@ -444,6 +452,7 @@ mod tests {
         let obj = MapObject {
             points: vec![(0.0, 0.0), (0.001, 0.001)],
             types: vec![9, 10],
+            additional_types: vec![],
             names: vec![(3, "n".into())],
             area: false,
             id: 5,
@@ -506,6 +515,7 @@ mod tests {
         let poly = MapObject {
             points: vec![(0.0, 0.0), (0.0, 0.01), (0.01, 0.01), (0.01, 0.0)],
             types: vec![5],
+            additional_types: vec![],
             names: vec![(0, "湖".into())],
             area: true,
             id: 7,

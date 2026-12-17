@@ -54,7 +54,7 @@ impl OnlineEngine {
                     return Err("GraphHopper 需要 API Key（设置页→在线路由填 gh_key）".into());
                 }
                 Ok(format!(
-                    "https://graphhopper.com/api/1/route?point={}, {}&point={}, {}&profile=car&instructions=false&calc_points=true&key={}",
+                    "https://graphhopper.com/api/1/route?point={},{}&point={},{}&profile=car&instructions=false&calc_points=true&points_encoded=false&key={}",
                     flat, flon, tlat, tlon, key.trim()))
             }
             OnlineEngine::Ors => {
@@ -84,11 +84,13 @@ impl OnlineEngine {
     }
 }
 
-/// 从 GeoJSON body 解析 Route（OSRM/GraphHopper/ORS 都返回 GeoJSON）
-/// 三者差异：
-/// - OSRM: routes[0].geometry.coordinates = [[lon,lat],...]
-/// - GraphHopper: 标准 GeoJSON featurecollection → features[0].geometry.coordinates
-/// - ORS: routes[0].geometry.coordinates = [[lon,lat],...]（同 OSRM）
+/// 从响应 body 解析 Route
+/// 三者实际返回形态：
+/// - OSRM: routes[0].geometry.coordinates = [[lon,lat],...]，指标 routes[0].distance/duration(秒)
+/// - GraphHopper: paths[0].points.coordinates = [[lon,lat],...]（points_encoded=false），
+///   指标 paths[0].distance + paths[0].time(毫秒)；部分网关会返回 GeoJSON features
+/// - ORS /geojson: features[0].geometry.coordinates = [[lon,lat],...]，
+///   指标 features[0].properties.summary.distance/duration(秒)
 pub fn parse_geojson(body: &str, engine: OnlineEngine) -> Result<Route, String> {
     let json: serde_json::Value = serde_json::from_str(body)
         .map_err(|e| format!("{} JSON 解析失败: {}", engine.as_str(), e))?;
@@ -128,27 +130,83 @@ fn extract_coordinates<'a>(json: &'a serde_json::Value, engine: OnlineEngine) ->
     match engine {
         OnlineEngine::Osrm => json.get("routes")?.get(0)?
             .get("geometry")?.get("coordinates")?.as_array(),
-        OnlineEngine::GraphHopper => json.get("features")?.get(0)?
-            .get("geometry")?.get("coordinates")?.as_array(),
-        OnlineEngine::Ors => json.get("routes")?.get(0)?
-            .get("geometry")?.get("coordinates")?.as_array(),
+        OnlineEngine::GraphHopper => {
+            // P1-6：GraphHopper /route 返回 paths[0].points.coordinates。
+            if let Some(coords) = json.get("paths").and_then(|p| p.get(0))
+                .and_then(|path| path.get("points"))
+                .and_then(|pts| pts.get("coordinates"))
+                .and_then(|c| c.as_array()) {
+                return Some(coords);
+            }
+            // 兼容直接返回 GeoJSON FeatureCollection 的部署/网关。
+            json.get("features")?.get(0)?
+                .get("geometry")?.get("coordinates")?.as_array()
+        }
+        OnlineEngine::Ors => {
+            // P1-6：ORS /geojson 返回 FeatureCollection：features[0].geometry.coordinates。
+            if let Some(coords) = json.get("features").and_then(|f| f.get(0))
+                .and_then(|feat| feat.get("geometry"))
+                .and_then(|g| g.get("coordinates"))
+                .and_then(|c| c.as_array()) {
+                return Some(coords);
+            }
+            // 兼容 routes[0] 形态。
+            json.get("routes")?.get(0)?
+                .get("geometry")?.get("coordinates")?.as_array()
+        }
     }
 }
 
 fn extract_metrics(json: &serde_json::Value, engine: OnlineEngine) -> (f64, f64) {
-    let route_obj = match engine {
-        OnlineEngine::Osrm => json.get("routes").and_then(|r| r.get(0)),
-        OnlineEngine::GraphHopper => json.get("features").and_then(|r| r.get(0))
-            .and_then(|f| f.get("properties")),
-        OnlineEngine::Ors => json.get("routes").and_then(|r| r.get(0)),
-    };
-    let route_obj = match route_obj {
-        Some(v) => v,
-        None => return (0.0, 0.0),
-    };
-    let dist = route_obj.get("distance").and_then(|v| v.as_f64()).unwrap_or(0.0);
-    let time = route_obj.get("duration").and_then(|v| v.as_f64()).unwrap_or(0.0);
-    (dist, time)
+    match engine {
+        OnlineEngine::Osrm => {
+            let Some(route) = json.get("routes").and_then(|r| r.get(0)) else { return (0.0, 0.0); };
+            (
+                route.get("distance").and_then(|v| v.as_f64()).unwrap_or(0.0),
+                route.get("duration").and_then(|v| v.as_f64()).unwrap_or(0.0),
+            )
+        }
+        OnlineEngine::GraphHopper => {
+            // P1-6：GraphHopper paths[0].distance + paths[0].time（毫秒）。
+            if let Some(path) = json.get("paths").and_then(|p| p.get(0)) {
+                let dist = path.get("distance").and_then(|v| v.as_f64()).unwrap_or(0.0);
+                let time_ms = path.get("time").and_then(|v| v.as_f64()).unwrap_or(0.0);
+                return (dist, time_ms / 1000.0);
+            }
+            // 兼容 GeoJSON features[0].properties（duration 已是秒）。
+            if let Some(p) = json.get("features").and_then(|f| f.get(0))
+                .and_then(|f| f.get("properties")) {
+                let dist = p.get("distance").and_then(|v| v.as_f64())
+                    .or_else(|| p.get("summary").and_then(|s| s.get("distance")).and_then(|v| v.as_f64()))
+                    .unwrap_or(0.0);
+                let time = p.get("duration").and_then(|v| v.as_f64())
+                    .or_else(|| p.get("summary").and_then(|s| s.get("duration")).and_then(|v| v.as_f64()))
+                    .unwrap_or(0.0);
+                return (dist, time);
+            }
+            (0.0, 0.0)
+        }
+        OnlineEngine::Ors => {
+            // P1-6：ORS /geojson 指标在 features[0].properties.summary.distance/duration。
+            if let Some(props) = json.get("features").and_then(|f| f.get(0))
+                .and_then(|f| f.get("properties")) {
+                let summary = props.get("summary");
+                let dist = summary.and_then(|s| s.get("distance")).and_then(|v| v.as_f64())
+                    .or_else(|| props.get("distance").and_then(|v| v.as_f64()))
+                    .unwrap_or(0.0);
+                let time = summary.and_then(|s| s.get("duration")).and_then(|v| v.as_f64())
+                    .or_else(|| props.get("duration").and_then(|v| v.as_f64()))
+                    .unwrap_or(0.0);
+                return (dist, time);
+            }
+            if let Some(route) = json.get("routes").and_then(|r| r.get(0)) {
+                let dist = route.get("distance").and_then(|v| v.as_f64()).unwrap_or(0.0);
+                let time = route.get("duration").and_then(|v| v.as_f64()).unwrap_or(0.0);
+                return (dist, time);
+            }
+            (0.0, 0.0)
+        }
+    }
 }
 
 fn cumulative(pts: &[(f64, f64)]) -> Vec<f64> {
@@ -214,25 +272,37 @@ mod tests {
     }
 
     #[test]
-    fn parse_graphhopper_geojson() {
-        // GraphHopper 返回 featurecollection
+    fn parse_graphhopper_paths_response() {
+        // P1-6：GraphHopper /route 实际返回 paths[]，time 为毫秒，points 未编码时是 coordinates 对象。
         let body = r#"{
-            "features": [{
-                "properties": {"distance": 5000.0, "duration": 300.0},
-                "geometry": {"coordinates": [[116.4,39.9],[116.5,39.95],[116.6,40.0]]}
+            "paths": [{
+                "distance": 5000.0,
+                "time": 300000,
+                "points": {"coordinates": [[116.4,39.9],[116.5,39.95],[116.6,40.0]]}
             }]
         }"#;
         let r = parse_geojson(body, OnlineEngine::GraphHopper).unwrap();
         assert_eq!(r.points.len(), 3);
         assert!((r.total_distance - 5000.0).abs() < 1.0);
+        assert!((r.total_time - 300.0).abs() < 1.0);
         assert_eq!(r.source, "GraphHopper 在线路由");
     }
 
     #[test]
-    fn parse_ors_geojson_same_as_osrm() {
-        let body = r#"{"routes":[{"distance": 8000.0, "duration": 600.0, "geometry": {"coordinates": [[116.0,39.0],[116.5,39.5],[117.0,40.0]]}}]}"#;
+    fn parse_ors_featurecollection_response() {
+        // P1-6：ORS /geojson 返回 FeatureCollection，指标在 properties.summary。
+        let body = r#"{
+            "type": "FeatureCollection",
+            "features": [{
+                "type": "Feature",
+                "geometry": {"type": "LineString", "coordinates": [[116.0,39.0],[116.5,39.5],[117.0,40.0]]},
+                "properties": {"summary": {"distance": 8000.0, "duration": 600.0}}
+            }]
+        }"#;
         let r = parse_geojson(body, OnlineEngine::Ors).unwrap();
         assert_eq!(r.points.len(), 3);
+        assert!((r.total_distance - 8000.0).abs() < 1.0);
+        assert!((r.total_time - 600.0).abs() < 1.0);
         assert_eq!(r.source, "OpenRouteService 在线路由");
     }
 

@@ -580,7 +580,7 @@ pub fn feature_key(obj: &MapObject) -> LabelKey {
     let last = obj.points.last().copied().unwrap_or(first);
     let mut bytes: Vec<u8> = Vec::new();
     bytes.extend_from_slice(name.as_bytes());
-    for t in &obj.types {
+    for t in obj.types.iter().chain(obj.additional_types.iter()) {
         bytes.extend_from_slice(&t.to_le_bytes());
     }
     for p in [first, mid, last] {
@@ -717,6 +717,7 @@ mod tests {
         MapObject {
             points,
             types: vec![1],
+            additional_types: vec![],
             names: vec![(0, name.to_string())],
             area,
             id: 0,
@@ -915,6 +916,7 @@ mod tests {
         let obj = MapObject {
             points: vec![(0.0, 0.0)],
             types: vec![1],
+            additional_types: vec![],
             names: vec![
                 (10, "北京".into()),
                 (11, "北京".into()),

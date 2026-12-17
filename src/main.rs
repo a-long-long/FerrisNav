@@ -1183,6 +1183,7 @@ mod tests {
         let object = |id, points: &[(f64, f64)]| MapObject {
             points: points.to_vec(),
             types: Vec::new(),
+            additional_types: Vec::new(),
             names: Vec::new(),
             area: false,
             id,
