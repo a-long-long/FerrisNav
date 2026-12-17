@@ -2,7 +2,7 @@
 // 零依赖（std::net::TcpListener），不引入 tokio/axum 等重量级框架
 // 仅监听 127.0.0.1，不对外暴露。
 
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::{BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::sync::mpsc;
 use std::thread;

@@ -185,7 +185,7 @@ impl SensorManager {
 
     pub fn connect(&mut self, device: SensorDevice) -> Result<(), String> {
         // 找到对应的后端（简化：用第一个能连接的后端）
-        for b in self.backends.iter_mut() {
+        for _b in self.backends.iter_mut() {
             // 尝试连接（简化：直接调 connect，不区分后端）
             // 实际实现中应根据 device.address 判断走哪个后端
         }

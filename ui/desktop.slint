@@ -76,22 +76,10 @@ export component DesktopApp inherits Window {
                 return accept;
             }
             // 方向键：平移地图
-            if (event.text == "↑") { // Up
-                root.control-activated("pan-up");
-                return accept;
-            }
-            if (event.text == "↓") { // Down
-                root.control-activated("pan-down");
-                return accept;
-            }
-            if (event.text == "←") { // Left
-                root.control-activated("pan-left");
-                return accept;
-            }
-            if (event.text == "→") { // Right
-                root.control-activated("pan-right");
-                return accept;
-            }
+            if (event.text == "↑") { root.control-activated("pan-up"); return accept; }
+            if (event.text == "↓") { root.control-activated("pan-down"); return accept; }
+            if (event.text == "←") { root.control-activated("pan-left"); return accept; }
+            if (event.text == "→") { root.control-activated("pan-right"); return accept; }
             return reject;
         }
 

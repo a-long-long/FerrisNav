@@ -568,7 +568,7 @@ pub fn draw_labels(
     // P1 #56：样式 text_size/text_color 替代硬编码（有样式规则时）
     let mut base_text_color = if night { (220, 220, 220) } else { (40, 40, 40) };
     let mut base_px: f32 = 11.0;
-    let mut halo_color = if night { (20, 20, 20) } else { (255, 255, 255) };
+    let halo_color = if night { (20, 20, 20) } else { (255, 255, 255) };
     // 尝试从样式提取文字规则（取第一个匹配的 text 规则）
     if let Some(st) = style {
         if let Some(idx) = obf.map_indexes.first() {

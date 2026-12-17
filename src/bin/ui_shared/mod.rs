@@ -12,7 +12,7 @@ use ferrisnav::gps::nmea::{parse_nmea, GpsInfo};
 use ferrisnav::map::layers::LayerSet;
 use ferrisnav::map::style_engine::RenderContext;
 use ferrisnav::mobile::MobileEngine;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::thread;
 use std::time::Duration;
@@ -66,6 +66,8 @@ fn engine() -> &'static Mutex<MobileEngine> {
 }
 
 static NAV_ACTIVE: AtomicBool = AtomicBool::new(false);
+/// P1 #47：面板「条路线方案（点击切换）」按钮的轮转下标
+static ALT_NEXT: AtomicUsize = AtomicUsize::new(0);
 
 /// P1 #47：三方案缓存（供 select_alternative 切换）
 fn alternatives_slot() -> &'static Mutex<Vec<(String, f64, f64)>> {
@@ -910,6 +912,25 @@ pub fn map_action(text: &str) -> Option<ActionOutcome> {
         "夜间" => return Some(toggle_night()),
         "图层" => return Some(toggle_layer("poi_icons")),
         "路线" => return Some(plan_route_action()),
+        // P1 #57：3D 倾斜视角循环（面板「3D 视图设置…」/ 关键字 pitch）
+        "pitch" | "视角切换" | "3D 视图设置…" => return Some(pitch_cycle()),
+        // P1 #58：语言循环切换（关键字触发，避免与 activate() 的「语言」状态展示冲突）
+        "language" | "语言切换" => return Some(language_cycle()),
+        // P1 #47：面板「条路线方案（点击切换）」按钮循环三方案
+        "条路线方案（点击切换）" => {
+            let n = alternatives_slot().lock().unwrap().len();
+            if n == 0 {
+                return Some(ActionOutcome::hint_only("路线：请先规划路线".into()));
+            }
+            let idx = ALT_NEXT.fetch_add(1, Ordering::SeqCst) % n;
+            return Some(ActionOutcome::redraw(select_alternative(idx)));
+        }
+        // P1 #47：把当前视野中心加入避让点 / 清除全部避让点
+        "避让道路" | "避让道路…" => {
+            let (lat, lon, _) = current_view();
+            return Some(ActionOutcome::hint_only(add_avoid_point(lat, lon)));
+        }
+        "避让点清除" | "清除避让点" => return Some(ActionOutcome::hint_only(clear_avoid_points())),
         _ => {}
     }
     if !ferrisnav::map::obf_poi::category_tags(t).is_empty() {
@@ -1062,7 +1083,7 @@ pub fn clear_avoid_points() -> String {
 /// P1 #48：计算 distance_m（距视野中心）和 score（名称匹配 + 来源优先级）
 fn fill_results(hits: &[&ferrisnav::map::obf_poi::Poi]) {
     let (vlat, vlon, _) = current_view();
-    let items: Vec<SearchHit> = hits
+    let mut items: Vec<SearchHit> = hits
         .iter()
         .take(20)
         .map(|p| {
@@ -1079,6 +1100,10 @@ fn fill_results(hits: &[&ferrisnav::map::obf_poi::Poi]) {
             SearchHit { name, lat: p.lat, lon: p.lon, source: "POI".into(), distance_m, score }
         })
         .collect();
+    // P1 #48：按分数降序（同分按距离升序）排列，命中质量高 / 距离近的排在前面
+    items.sort_by(|a, b| b.score.cmp(&a.score).then_with(|| {
+        a.distance_m.partial_cmp(&b.distance_m).unwrap_or(std::cmp::Ordering::Equal)
+    }));
     *results().lock().unwrap() = items;
 }
 

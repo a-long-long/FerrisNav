@@ -246,7 +246,7 @@ fn draw_tiles(img: &mut RgbaImage, tiles: &[TileFragment], proj: &Proj, cam: Opt
         let lat_bottom = tile_y_to_lat((t.y + 1) as f64, t.z);
 
         // P2 #19：3D 透视时四角用 Perspective 投影
-        let (tl, br, tw, th) = if let Some(cam) = cam {
+        let (tl, _br, tw, th) = if let Some(cam) = cam {
             let tl = cam.project_latlon_clamped(proj, lat_top, lon_left, 0.0);
             let br = cam.project_latlon_clamped(proj, lat_bottom, lon_right, 0.0);
             let tw = (br.0 - tl.0).abs().round().max(1.0) as u32;

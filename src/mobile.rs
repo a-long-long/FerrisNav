@@ -498,9 +498,9 @@ mod tests {
         // fnav_tick ↔ Java_com_ferrisnav_MobileEngine_tick
         // fnav_poll_voice ↔ Java_com_ferrisnav_MobileEngine_pollVoice
         // 这些函数在 #[no_mangle] 下导出，链接时由 JNI 桥接调用
-        let rc = unsafe { fnav_init() };
+        let rc = fnav_init();
         assert_eq!(rc, 0);
-        unsafe { fnav_shutdown(); }
+        fnav_shutdown();
     }
 
     #[test]
