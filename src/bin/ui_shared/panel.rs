@@ -143,24 +143,27 @@ impl DialogKind {
         })
     }
 
-    fn title(self) -> &'static str {
+    /// P4：对话框标题走 i18n，随界面语言切换。
+    fn title(self, lang: &str) -> &'static str {
         match self {
-            Self::Exit => "退出确认",
-            Self::ClearFavorites => "删除收藏确认",
-            Self::DownloadView => "下载当前视野确认",
-            Self::LocateByCoord => "按坐标定位",
-            Self::RouteParams => "路线参数",
+            Self::Exit => i18n::t("dialog.exit", lang),
+            Self::ClearFavorites => i18n::t("dialog.clear_favorites", lang),
+            Self::DownloadView => i18n::t("dialog.download_view", lang),
+            Self::LocateByCoord => i18n::t("dialog.locate_coord", lang),
+            Self::RouteParams => i18n::t("dialog.route_params", lang),
         }
     }
 
-    fn body(self) -> Vec<String> {
-        match self {
-            Self::Exit => vec!["退出后将关闭窗口，确定继续？".into()],
-            Self::ClearFavorites => vec!["将删除全部收藏点，此操作不可撤销。".into()],
-            Self::DownloadView => vec!["将当前视野 zoom 10-15 瓦片加入下载队列。".into()],
-            Self::LocateByCoord => vec!["在输入框填写「纬度,经度」（如 22.1987,113.5439）。".into()],
-            Self::RouteParams => vec!["显示当前 routing.xml 的出行参数摘要。".into()],
-        }
+    /// P4：对话框正文走 i18n，随界面语言切换。
+    fn body(self, lang: &str) -> Vec<String> {
+        let key = match self {
+            Self::Exit => "dialog.exit_body",
+            Self::ClearFavorites => "dialog.clear_favorites_body",
+            Self::DownloadView => "dialog.download_view_body",
+            Self::LocateByCoord => "dialog.locate_coord_body",
+            Self::RouteParams => "dialog.route_params_body",
+        };
+        vec![i18n::t(key, lang).into()]
     }
 
     fn show_input(self) -> bool { self == Self::LocateByCoord }
@@ -212,8 +215,13 @@ pub fn set_map_context(lat: f64, lon: f64, poi: Option<(String, f64)>) {
 /// 打开地图点选的要素卡面板（设为终点/收藏/避开道路等动作复用 panel-actions）。
 pub fn panel_context() -> PanelView {
     let ctx = map_context_slot().lock().unwrap().clone();
+    let ctx_lang = i18n::current_language(&Settings::load());
     let Some(ctx) = ctx else {
-        return PanelView::open_view("地点", vec!["尚未点选地图位置".into()], vec![], false, false, "", "");
+        return PanelView::open_view(
+            i18n::t("context.title", &ctx_lang),
+            vec!["尚未点选地图位置".into()],
+            vec![], false, false, "", "",
+        );
     };
     let card = match &ctx.poi {
         Some((name, dist)) => ferrisnav::map::feature_card::FeatureCard::with_poi(
@@ -226,7 +234,9 @@ pub fn panel_context() -> PanelView {
     st.dialog = None;
     let lines = card.to_ui_lines();
     let actions = card.actions.clone();
-    let mut v = PanelView::open_view("地点详情", lines, actions, false, false, "", &st.input);
+    let mut v = PanelView::open_view(
+        i18n::t("context.title", &ctx_lang), lines, actions, false, false, "", &st.input,
+    );
     v.open = true;
     v
 }
@@ -383,6 +393,62 @@ fn lang_label(code: &str) -> &'static str {
     }
 }
 
+/// P4：注册表 key → 设置行名称的 i18n key。
+fn setting_name_key(reg_key: &str) -> &'static str {
+    match reg_key {
+        "daynight" => "settings.daynight",
+        "map.lang" => "settings.language",
+        "poi.show" => "settings.poi_show",
+        "grid" => "settings.grid",
+        "favorites.show" => "settings.favorites_show",
+        "gpx.show" => "settings.gpx_show",
+        "vehicle" => "settings.vehicle",
+        "voice" => "settings.voice",
+        "ui.hudLayout" => "settings.hud_layout",
+        "ui.distance_units" => "settings.units",
+        _ => "menu.panel",
+    }
+}
+
+/// P4：注册表 key + 当前原始值 → 设置行取值的 i18n key。
+/// 布尔项（无枚举）按 1/0 映射开/关；枚举项按各自取值映射。
+fn setting_value_key(reg_key: &str, raw: &str) -> &'static str {
+    match (reg_key, raw) {
+        (_, "1") => "value.on",
+        (_, "0") => "value.off",
+        ("daynight", "day") => "settings.daynight.day",
+        ("daynight", "night") => "settings.daynight.night",
+        ("daynight", "auto") => "settings.daynight.auto",
+        ("vehicle", "car") => "route.vehicle.car",
+        ("vehicle", "bicycle") => "route.vehicle.bicycle",
+        ("vehicle", "pedestrian") => "route.vehicle.pedestrian",
+        ("vehicle", "public_transport") => "route.vehicle.public_transport",
+        ("vehicle", "truck") => "route.vehicle.truck",
+        ("ui.hudLayout", "phone") => "settings.hud_layout.phone",
+        ("ui.hudLayout", "desktop") => "settings.hud_layout.desktop",
+        ("ui.distance_units", "METRIC") => "settings.unit.metric",
+        ("ui.distance_units", "IMPERIAL") => "settings.unit.imperial",
+        ("map.lang", "zh_CN") => "settings.map_lang.zh_cn",
+        ("map.lang", "en") => "settings.map_lang.en",
+        ("map.lang", "auto") => "settings.map_lang.auto",
+        _ => "",
+    }
+}
+
+/// P4：生成一条本地化的可编辑设置行（显示用；点击仍按行索引分派）。
+fn localized_setting_row(reg_key: &str, store: &str, raw: &str, lang: &str) -> String {
+    let name = i18n::t(setting_name_key(reg_key), lang);
+    let value_key = setting_value_key(reg_key, raw);
+    // 未知取值回退到注册表 display_value，保证不丢信息。
+    let value = if value_key.is_empty() {
+        ferrisnav::core::settings_registry::display_value(reg_key, raw)
+    } else {
+        i18n::t(value_key, lang).to_string()
+    };
+    let _ = store; // 行文本不依赖存储 key；保留参数以对齐 EDITABLE_KEYS 元组语义
+    format!("{} {}：{}", i18n::t("settings.toggle", lang), name, value)
+}
+
 fn style_label(key: &str) -> String {
     let path = super::resolve_style_path(key);
     path.file_name()
@@ -444,40 +510,42 @@ fn human_size(bytes: u64) -> String {
     }
 }
 
-fn tab_title(tab: &str) -> &'static str {
-    match tab {
-        "favorites" => "收藏管理",
-        "history" => "搜索历史",
-        "markers" => "地图标记",
-        "parking" => "停车记录",
-        "gpx" => "GPX 轨迹",
-        "layers" => "图层开关",
-        "settings" => "设置",
-        "downloads" => "下载与区域管理",
-        "voice" => "语音播报",
-        "tools" => "工具与缓存",
-        "context" => "地点详情",
-        _ => "管理面板",
-    }
+fn tab_title(tab: &str, lang: &str) -> &'static str {
+    let key = match tab {
+        "favorites" => "menu.favorites",
+        "history" => "menu.history",
+        "markers" => "menu.markers",
+        "parking" => "menu.parking",
+        "gpx" => "menu.gpx",
+        "layers" => "menu.layers",
+        "settings" => "menu.settings",
+        "downloads" => "menu.downloads",
+        "voice" => "menu.voice",
+        "tools" => "menu.tools",
+        "context" => "context.title",
+        _ => "menu.panel",
+    };
+    i18n::t(key, lang)
 }
 
 fn build_tab(st: &mut PanelState, tab: &str) -> PanelView {
     // P1 对话框：有活动对话框时优先渲染确认浮层（确定/取消），复用既有 lines/actions 契约。
     if let Some(kind) = st.dialog {
         let lang = i18n::current_language(&Settings::load());
-        let mut lines = kind.body();
-        lines.push(format!("当前页：{}", tab_title(tab)));
+        let mut lines = kind.body(&lang);
+        lines.push(format!("{}：{}", i18n::t("dialog.current_page", &lang), tab_title(tab, &lang)));
         return PanelView::open_view(
-            kind.title(),
+            kind.title(&lang),
             lines,
             vec![i18n::t("dialog.ok", &lang).into(), i18n::t("dialog.cancel", &lang).into()],
             false,
             kind.show_input(),
-            if kind.show_input() { "纬度,经度" } else { "" },
+            if kind.show_input() { i18n::t("dialog.latlon", &lang) } else { "" },
             &st.input,
         );
     }
-    let title = tab_title(tab);
+    let lang = i18n::current_language(&Settings::load());
+    let title = tab_title(tab, &lang);
     match tab {
         "favorites" => {
             let fav = Favorites::load();
@@ -633,18 +701,18 @@ fn build_tab(st: &mut PanelState, tab: &str) -> PanelView {
         }
         "settings" => {
             let s = Settings::load();
-            // P0：注册表驱动的可点击设置行，显示在列表最前（idx 0..N 由 panel_row_activated 处理）。
+            let lang = i18n::current_language(&s);
+            // P0/P4：注册表驱动的可点击设置行，显示在列表最前（idx 0..N 由 panel_row_activated 处理）。
+            // P4：行文本走 i18n（点击仍按行索引分派，本地化不影响行为）。
             let editable: Vec<String> = ferrisnav::core::settings_registry::EDITABLE_KEYS
                 .iter()
                 .map(|(reg_key, store)| {
                     let def = ferrisnav::core::settings_registry::find(reg_key).unwrap();
                     let cur = s.get(store, def.default_value);
-                    let shown = ferrisnav::core::settings_registry::display_value(reg_key, &cur);
-                    format!("[切换] {}：{}", def.name_zh, shown)
+                    localized_setting_row(reg_key, store, &cur, &lang)
                 })
                 .collect();
             let units = Units::from_str(&s.get(K_UNITS, "METRIC"));
-            let lang = i18n::current_language(&s);
             let dn = s.get(K_DAYNIGHT, "day");
             let effective_night = daynight::is_night(&dn, 8);
             let vehicle = vehicle_label(&s.get(K_VEHICLE, "car"));
@@ -1124,7 +1192,8 @@ pub fn panel_input(text: &str) -> PanelView {
         "downloads" => {
             st.download_filter = input.clone();
             st.input = input;
-            let mut v = build_downloads(&mut st, tab_title("downloads"));
+            let dl_lang = i18n::current_language(&Settings::load());
+            let mut v = build_downloads(&mut st, tab_title("downloads", &dl_lang));
             v.hint = Some(format!(
                 "下载筛选：{}",
                 if v.input.is_empty() { "全部" } else { &v.input }
@@ -1564,7 +1633,8 @@ pub fn panel_action(idx: usize) -> PanelView {
     // P1：对话框入口动作先设置活动对话框；确定/取消交给 dispatch_action 的对话框分支。
     let (hint, redraw, refresh) = if let Some(kind) = DialogKind::from_action(&act) {
         st.dialog = Some(kind);
-        (format!("{} · 请确认", kind.title()), false, false)
+        let dlg_lang = i18n::current_language(&Settings::load());
+        (format!("{} · 请确认", kind.title(&dlg_lang)), false, false)
     } else {
         dispatch_action(&mut st, &tab, &act)
     };

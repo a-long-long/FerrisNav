@@ -182,6 +182,38 @@ const ZH_DICT: &[(&str, &str)] = &[
     ("settings.voice", "语音播报"),
     ("settings.units", "距离单位"),
     ("settings.hud_layout", "HUD 布局"),
+
+    // ---- 对话框正文 / 辅助（P4 接线）----
+    ("dialog.exit_body", "退出后将关闭窗口，确定继续？"),
+    ("dialog.clear_favorites_body", "将删除全部收藏点，此操作不可撤销。"),
+    ("dialog.download_view_body", "将当前视野 zoom 10-15 瓦片加入下载队列。"),
+    ("dialog.locate_coord_body", "在输入框填写「纬度,经度」（如 22.1987,113.5439）。"),
+    ("dialog.route_params_body", "显示当前 routing.xml 的出行参数摘要。"),
+    ("dialog.current_page", "当前页"),
+    ("dialog.latlon", "纬度,经度"),
+
+    // ---- 页签标题补齐（P4 接线）----
+    ("menu.markers", "地图标记"),
+    ("menu.parking", "停车记录"),
+    ("menu.gpx", "GPX 轨迹"),
+    ("menu.panel", "管理面板"),
+
+    // ---- 可编辑设置行（P4 接线：name + value）----
+    ("settings.toggle", "[切换]"),
+    ("settings.favorites_show", "显示收藏夹"),
+    ("settings.gpx_show", "显示 GPX 轨迹"),
+    ("settings.vehicle", "交通工具"),
+    ("value.on", "开"),
+    ("value.off", "关"),
+    ("route.vehicle.public_transport", "公共交通"),
+    ("route.vehicle.truck", "卡车"),
+    ("settings.hud_layout.phone", "手机四角"),
+    ("settings.hud_layout.desktop", "桌面竖排"),
+    ("settings.unit.metric", "公制"),
+    ("settings.unit.imperial", "英制"),
+    ("settings.map_lang.zh_cn", "中文"),
+    ("settings.map_lang.en", "英文"),
+    ("settings.map_lang.auto", "自动"),
 ];
 
 /// en-US 字典（与 ZH_DICT key 一一对应）
@@ -334,6 +366,38 @@ const EN_DICT: &[(&str, &str)] = &[
     ("settings.voice", "Voice guidance"),
     ("settings.units", "Distance units"),
     ("settings.hud_layout", "HUD layout"),
+
+    // ---- Dialog bodies / helpers (P4 wiring) ----
+    ("dialog.exit_body", "Exit will close the window. Continue?"),
+    ("dialog.clear_favorites_body", "All favorites will be deleted. This cannot be undone."),
+    ("dialog.download_view_body", "Queue zoom 10-15 tiles of the current view for download."),
+    ("dialog.locate_coord_body", "Enter \"lat,lon\" in the input (e.g. 22.1987,113.5439)."),
+    ("dialog.route_params_body", "Show a summary of routing parameters from routing.xml."),
+    ("dialog.current_page", "Current tab"),
+    ("dialog.latlon", "lat,lon"),
+
+    // ---- Remaining tab titles (P4 wiring) ----
+    ("menu.markers", "Map markers"),
+    ("menu.parking", "Parking log"),
+    ("menu.gpx", "GPX tracks"),
+    ("menu.panel", "Management panel"),
+
+    // ---- Editable settings rows (P4 wiring: name + value) ----
+    ("settings.toggle", "[Toggle]"),
+    ("settings.favorites_show", "Show favorites"),
+    ("settings.gpx_show", "Show GPX tracks"),
+    ("settings.vehicle", "Vehicle"),
+    ("value.on", "On"),
+    ("value.off", "Off"),
+    ("route.vehicle.public_transport", "Public transport"),
+    ("route.vehicle.truck", "Truck"),
+    ("settings.hud_layout.phone", "Phone corners"),
+    ("settings.hud_layout.desktop", "Desktop vertical"),
+    ("settings.unit.metric", "Metric"),
+    ("settings.unit.imperial", "Imperial"),
+    ("settings.map_lang.zh_cn", "Chinese"),
+    ("settings.map_lang.en", "English"),
+    ("settings.map_lang.auto", "Auto"),
 ];
 
 #[cfg(test)]
@@ -403,5 +467,31 @@ mod tests {
         }
         assert_eq!(t("dialog.ok", LANG_ZH_CN), "确定");
         assert_eq!(t("dialog.ok", LANG_EN_US), "OK");
+    }
+
+    #[test]
+    fn p4_display_keys_translated() {
+        // P4：页签标题与对话框正文的 key 必须在两种语言都有译文，且中英不同（真正可切换）。
+        for key in &[
+            "menu.favorites", "menu.history", "menu.markers", "menu.parking", "menu.gpx",
+            "menu.layers", "menu.settings", "menu.downloads", "menu.voice", "menu.tools",
+            "menu.panel", "context.title",
+            "dialog.exit", "dialog.clear_favorites", "dialog.download_view",
+            "dialog.locate_coord", "dialog.route_params",
+            "dialog.exit_body", "dialog.clear_favorites_body", "dialog.download_view_body",
+            "dialog.locate_coord_body", "dialog.route_params_body",
+            "dialog.current_page", "dialog.latlon",
+            "settings.toggle", "settings.favorites_show", "settings.gpx_show", "settings.vehicle",
+            "value.on", "value.off", "route.vehicle.public_transport", "route.vehicle.truck",
+            "settings.hud_layout.phone", "settings.hud_layout.desktop",
+            "settings.unit.metric", "settings.unit.imperial",
+            "settings.map_lang.zh_cn", "settings.map_lang.en", "settings.map_lang.auto",
+        ] {
+            let zh = t(key, LANG_ZH_CN);
+            let en = t(key, LANG_EN_US);
+            assert_ne!(zh, "(missing)", "ZH missing: {}", key);
+            assert_ne!(en, "(missing)", "EN missing: {}", key);
+            assert_ne!(zh, en, "key not localized: {}", key);
+        }
     }
 }
