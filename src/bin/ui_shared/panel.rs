@@ -2269,7 +2269,7 @@ fn dispatch_tools(st: &mut PanelState, act: &str) -> (String, bool, bool) {
         };
     }
     if act.starts_with("导出当前地图") {
-        return match export_map_png() {
+        return match export_map_png(st.export_res_idx) {
             Ok(path) => {
                 st.last_export = path.clone();
                 (format!("地图已导出：{}", path), false, false)
@@ -2618,8 +2618,10 @@ fn export_res_label(st: &PanelState) -> &'static str {
     EXPORT_RES_PRESETS[idx].1
 }
 
-fn export_map_png() -> Result<String, String> {
-    let idx = state().lock().unwrap().export_res_idx.min(EXPORT_RES_PRESETS.len() - 1);
+fn export_map_png(export_res_idx: usize) -> Result<String, String> {
+    // P0-1：调用方 panel_action 已持有 state().lock()，此处不得再次加锁（Mutex 不可重入会自锁）。
+    // 分辨率索引由调用方从已持有的 PanelState 传入。
+    let idx = export_res_idx.min(EXPORT_RES_PRESETS.len() - 1);
     let w = EXPORT_RES_PRESETS[idx].0;
     let h = (w as f64 * 0.625) as u32; // 16:10
     let (w, h, rgba) = super::render_obf_rgba(w, h)?;
@@ -2679,11 +2681,17 @@ pub fn panel_poll() -> Option<PanelView> {
             DownloadEvent::Done { name, path } => {
                 let dir = map_dir();
                 if let Ok(mut mgr) = ResourceManager::load(dir) {
-                    let _ = mgr.scan_installed();
+                    // P0-7：待更新资源在此提交目标版本；普通下载走扫描补齐。
+                    let _ = mgr.complete_download(&name, &path);
                 }
                 format!("下载完成：{} → {}", name, path.display())
             }
             DownloadEvent::Failed { name, error } => {
+                // P0-7：更新失败回滚 pending，避免旧文件被误标为新版本，并可重新检查更新。
+                let dir = map_dir();
+                if let Ok(mut mgr) = ResourceManager::load(dir) {
+                    let _ = mgr.abort_update(&name);
+                }
                 format!("下载失败：{}：{}", name, error)
             }
         };

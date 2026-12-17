@@ -206,6 +206,12 @@ fn download_item(item: &DownloadItem, dir: &Path, ev: &Sender<DownloadEvent>) ->
                 return Ok(installed);
             }
             Err(e) => {
+                // P0-8：残留的完整 .part 会发出不可满足的 Range（bytes=<full>-），
+                // 服务端持续返回 416，重试永远不会成功。出错且有续传数据时清掉 .part 从头下。
+                if have > 0 {
+                    have = 0;
+                    let _ = fs::remove_file(&part);
+                }
                 if attempt < 2 { thread::sleep(Duration::from_secs(2)); }
                 else { return Err(format!("下载失败（重试 3 次）: {}", e)); }
             }
@@ -296,6 +302,11 @@ pub fn download_incremental(
                 return Ok((chosen_url, dir.join(&plan.id)));
             }
             Err(e) => {
+                // P0-8：同 download_item——残留 .part 导致 Range 越界持续 416，清掉续传位点。
+                if have > 0 {
+                    have = 0;
+                    let _ = fs::remove_file(&part);
+                }
                 if attempt < 2 { thread::sleep(Duration::from_secs(2)); }
                 else { return Err(format!("{} 下载失败（重试 3 次）: {}", strategy, e)); }
             }

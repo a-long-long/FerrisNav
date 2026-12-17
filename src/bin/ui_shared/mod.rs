@@ -1023,6 +1023,12 @@ fn plan_route_action() -> ActionOutcome {
     if !eng.plan(from, (dest.lat, dest.lon)) {
         return ActionOutcome::hint_only("路线：未找到可达路径".into());
     }
+    // P0-2：本地路网规划失败时会转入异步 OSRM 兜底，此时 plan() 返回 true
+    // 但 route 仍为 None。绝不能在此 unwrap()（会 panic UI 线程）；改为提示后台规划中，
+    // 结果由 tick_nav() 周期调用 poll_osrm() 落地。
+    if eng.route.is_none() {
+        return ActionOutcome::hint_only("路线：本地路网不可用，已在后台在线规划，请稍后查看路线状态".into());
+    }
     // P1 #6：列出三方案摘要（推荐/避开高速/最短距离）
     let alternatives = eng.plan_alternatives(from, (dest.lat, dest.lon));
     let (total_distance, total_time) = {
@@ -1296,6 +1302,19 @@ pub fn route_status() -> String {
 
 /// 导航 tick：有定位且处于导航态时推进 NavState，并更新语音路由器。
 pub fn tick_nav() -> Option<String> {
+    // P0-2：先轮询异步 OSRM 在线规划结果。本地失败后 plan() 返回 true 但 route=None，
+    // 结果由后台线程算好后在此落地，否则在线路线永远不会应用到 UI/导航。
+    {
+        let mut eng = engine().lock().unwrap();
+        if let Some(route) = eng.poll_osrm() {
+            // 与本地规划一致：出发前把 HUD 对齐到整条路线。
+            eng.nav.dist_remaining = route.total_distance;
+            eng.nav.eta_sec = route.total_time;
+            NAV_ACTIVE.store(false, Ordering::SeqCst);
+            drop(eng);
+            return Some(format!("在线路线已就绪 · {}", route_status()));
+        }
+    }
     if !NAV_ACTIVE.load(Ordering::SeqCst) {
         return None;
     }

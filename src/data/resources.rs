@@ -285,12 +285,27 @@ fn derive_diff_url(full_url: &str, new_version: &str) -> String {
     )
 }
 
+/// P0-7：待更新目标（与已安装记录的 version/size/checksum 隔离）。
+/// detect_updates 把目标版本/地址写到这里，而不是直接覆盖已安装记录；
+/// 只有下载安装成功后才提交到 ResourceRecord，失败回滚不会把旧文件标成新版本。
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct PendingUpdate {
+    #[serde(default)]
+    pub version: String,
+    #[serde(default)]
+    pub source_url: String,
+    #[serde(default)]
+    pub size: u64,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ResourceManifest {
     #[serde(default)]
     pub version: u32,
     #[serde(default)]
     pub entries: Vec<ResourceRecord>,
+    #[serde(default)]
+    pub pending_updates: std::collections::HashMap<String, PendingUpdate>,
 }
 
 impl Default for ResourceManifest {
@@ -298,7 +313,9 @@ impl Default for ResourceManifest {
 }
 
 impl ResourceManifest {
-    pub fn new() -> Self { Self { version: 1, entries: Vec::new() } }
+    pub fn new() -> Self {
+        Self { version: 1, entries: Vec::new(), pending_updates: std::collections::HashMap::new() }
+    }
 
     pub fn load(path: &Path) -> Result<Self, String> {
         if !path.exists() { return Ok(Self::new()); }
@@ -568,9 +585,13 @@ impl ResourceManager {
             .ok_or_else(|| format!("资源未登记: {}", id))?;
         fs::create_dir_all(&self.dir)
             .map_err(|e| format!("创建资源目录失败: {}", e))?;
-        if let Err(e) = Self::verify_file(temp, record.size, &record.checksum) {
-            let _ = self.mark_corrupt(id);
-            return Err(e);
+        // P0-7：待更新资源的新文件不能用旧记录的 size/checksum 校验（二者属于旧文件）。
+        let pending = self.manifest.pending_updates.get(id).cloned();
+        if pending.is_none() {
+            if let Err(e) = Self::verify_file(temp, record.size, &record.checksum) {
+                let _ = self.mark_corrupt(id);
+                return Err(e);
+            }
         }
         let target = record.file_path(&self.dir);
         if let Some(parent) = target.parent() {
@@ -586,10 +607,18 @@ impl ResourceManager {
         }
         fs::rename(temp, &target)
             .map_err(|e| format!("安装资源失败: {}", e))?;
-        let installed = ResourceRecord {
+        let mut installed = ResourceRecord {
             state: ResourceState::Installed,
             ..record
         };
+        if let Some(p) = pending {
+            // P0-7：安装成功才提交待更新目标版本，并按实际文件刷新 size/checksum。
+            installed.version = p.version;
+            if !p.source_url.is_empty() { installed.source_url = p.source_url; }
+            installed.size = fs::metadata(&target).map(|m| m.len()).unwrap_or(installed.size);
+            installed.checksum = Self::checksum_file(&target).unwrap_or_default();
+            self.manifest.pending_updates.remove(id);
+        }
         self.manifest.upsert(installed);
         self.save()
     }
@@ -611,14 +640,18 @@ impl ResourceManager {
         }
         let size = fs::metadata(&target).map_err(|e| e.to_string())?.len();
         let checksum = Self::checksum_file(&target)?;
-        if let Some(rec) = existing.as_ref() {
-            if rec.size > 0 && rec.size != size {
-                let _ = self.mark_corrupt(id);
-                return Err(format!("已下载文件大小不符: 期望 {}，实际 {}", rec.size, size));
-            }
-            if !rec.checksum.is_empty() && !checksum.eq_ignore_ascii_case(&rec.checksum) {
-                let _ = self.mark_corrupt(id);
-                return Err(format!("已下载文件校验和不符: {} / {}", rec.checksum, checksum));
+        // P0-7：待更新资源的新文件与旧记录的 size/checksum 天然不同，跳过旧值校验。
+        let pending = self.manifest.pending_updates.get(id).cloned();
+        if pending.is_none() {
+            if let Some(rec) = existing.as_ref() {
+                if rec.size > 0 && rec.size != size {
+                    let _ = self.mark_corrupt(id);
+                    return Err(format!("已下载文件大小不符: 期望 {}，实际 {}", rec.size, size));
+                }
+                if !rec.checksum.is_empty() && !checksum.eq_ignore_ascii_case(&rec.checksum) {
+                    let _ = self.mark_corrupt(id);
+                    return Err(format!("已下载文件校验和不符: {} / {}", rec.checksum, checksum));
+                }
             }
         }
         let file_name = target.strip_prefix(&self.dir)
@@ -626,21 +659,93 @@ impl ResourceManager {
             .to_string_lossy().replace('\\', "/");
         let kind = ResourceKind::from_file_name(&file_name);
         let prior = existing.as_ref();
+        let (version, source_url) = match pending.as_ref() {
+            Some(p) => (
+                p.version.clone(),
+                if p.source_url.is_empty() {
+                    prior.map(|r| r.source_url.clone()).unwrap_or_default()
+                } else { p.source_url.clone() },
+            ),
+            None => (
+                prior.map(|r| r.version.clone()).unwrap_or_default(),
+                prior.map(|r| r.source_url.clone()).unwrap_or_default(),
+            ),
+        };
         let record = ResourceRecord {
             id: id.to_string(),
             kind: if kind == ResourceKind::Other {
                 prior.map(|r| r.kind).unwrap_or(ResourceKind::Map)
             } else { kind },
             region: prior.map(|r| r.region.clone()).unwrap_or_default(),
-            version: prior.map(|r| r.version.clone()).unwrap_or_default(),
+            version,
             size,
             checksum,
             file_name,
             origin: ResourceOrigin::Download,
             state: ResourceState::Installed,
-            source_url: prior.map(|r| r.source_url.clone()).unwrap_or_default(),
+            source_url,
         };
+        if pending.is_some() {
+            self.manifest.pending_updates.remove(id);
+        }
         self.manifest.upsert(record);
+        self.save()
+    }
+
+    /// P0-7：下载 Done 事件的统一落账入口。
+    /// - 待更新资源：提交 pending 目标版本，按实际安装文件刷新 size/checksum；
+    /// - 其它资源：沿用 scan_installed 补齐/刷新登记。
+    pub fn complete_download(&mut self, id: &str, path: &Path) -> Result<(), String> {
+        if let Some(p) = self.manifest.pending_updates.remove(id) {
+            let target = if path.is_file() {
+                path.to_path_buf()
+            } else {
+                let file_name = self.manifest.get(id)
+                    .map(|r| r.file_name.clone())
+                    .unwrap_or_else(|| id.to_string());
+                let installed_name = file_name.strip_suffix(".zip").unwrap_or(&file_name);
+                self.dir.join(installed_name)
+            };
+            if target.is_file() {
+                let size = fs::metadata(&target).map(|m| m.len()).unwrap_or(0);
+                let checksum = Self::checksum_file(&target).unwrap_or_default();
+                let rel = target.strip_prefix(&self.dir)
+                    .unwrap_or(&target)
+                    .to_string_lossy().replace('\\', "/");
+                if let Some(rec) = self.manifest.get_mut(id) {
+                    rec.version = p.version;
+                    if !p.source_url.is_empty() { rec.source_url = p.source_url; }
+                    rec.size = size;
+                    rec.checksum = checksum;
+                    if rec.file_name.ends_with(".zip") {
+                        rec.file_name = rel;
+                    }
+                    rec.state = ResourceState::Installed;
+                }
+            } else {
+                // 文件未落盘：不提交目标版本，恢复为已安装（旧文件仍有效）。
+                if let Some(rec) = self.manifest.get_mut(id) {
+                    if rec.state == ResourceState::Updating || rec.state == ResourceState::Downloading {
+                        rec.state = ResourceState::Installed;
+                    }
+                }
+            }
+            self.save()?;
+        }
+        self.scan_installed()?;
+        Ok(())
+    }
+
+    /// P0-7：更新下载失败/取消时回滚：丢弃待更新目标，记录恢复为已安装（旧版本仍有效）。
+    pub fn abort_update(&mut self, id: &str) -> Result<(), String> {
+        if self.manifest.pending_updates.remove(id).is_none() {
+            return Ok(());
+        }
+        if let Some(rec) = self.manifest.get_mut(id) {
+            if rec.state == ResourceState::Updating || rec.state == ResourceState::Downloading {
+                rec.state = ResourceState::Installed;
+            }
+        }
         self.save()
     }
 
@@ -712,13 +817,20 @@ impl ResourceManager {
         }
 
         for (id, new_version, new_size, new_url) in &touched {
+            // P0-7：不得在安装成功前改写已安装记录的 version/size/source_url——
+            // 否则更新失败会把磁盘上的旧文件标成新版本，旧 checksum/size 还会误拒新文件。
+            // 目标元数据写入 pending_updates，成功由 complete_download/adopt_installed 提交，
+            // 失败由 abort_update 丢弃。
+            self.manifest.pending_updates.insert(id.clone(), PendingUpdate {
+                version: new_version.clone(),
+                source_url: new_url.clone(),
+                size: *new_size,
+            });
             if let Some(rec) = self.manifest.get_mut(id) {
-                rec.version = new_version.clone();
-                // 远程 size 为近似值（官方索引不提供精确字节数），仅在本地为 0 时填充
-                if rec.size == 0 && *new_size > 0 { rec.size = *new_size; }
-                rec.source_url = new_url.clone();
                 rec.state = ResourceState::Updating;
                 updated.push(id.clone());
+            } else {
+                self.manifest.pending_updates.remove(id);
             }
         }
         if !updated.is_empty() { self.save()?; }
@@ -733,18 +845,25 @@ impl ResourceManager {
         let mut plans = Vec::new();
         for rec in &self.manifest.entries {
             if rec.state != ResourceState::Updating { continue; }
-            if rec.version.is_empty() { continue; } // 新版本号已由 detect_updates 写入
-            if rec.source_url.is_empty() { continue; }
+            // P0-7：优先从 pending_updates 取目标版本/地址；无 pending 时回退到记录自身字段
+            // （兼容旧清单与手工构造的 Updating 记录）。
+            let pending = self.manifest.pending_updates.get(&rec.id);
+            let new_version = pending.map(|p| p.version.clone())
+                .filter(|v| !v.is_empty())
+                .unwrap_or_else(|| rec.version.clone());
+            let full_url = pending.map(|p| p.source_url.clone())
+                .filter(|u| !u.is_empty())
+                .unwrap_or_else(|| rec.source_url.clone());
+            if new_version.is_empty() || full_url.is_empty() { continue; }
             // source_url 是全量 URL，例如:
             //   https://download.osmand.net/download?standard=yes&file=China+East.obf.zip
             // diff URL 约定（基于 base + 文件名）：
             //   .../China+East.2026-11-01.diff.2026-12-07.obf.zip
             // 这里我们不假设服务器真的支持，只构造出约定 URL，由 downloader 探测。
-            let full_url = rec.source_url.clone();
-            let diff_url = derive_diff_url(&full_url, &rec.version);
+            let diff_url = derive_diff_url(&full_url, &new_version);
             plans.push(IncrementalPlan {
                 id: rec.id.clone(),
-                new_version: rec.version.clone(),
+                new_version,
                 diff_url,
                 full_url,
             });
@@ -767,7 +886,10 @@ impl ResourceManager {
         if rec.state != ResourceState::Updating {
             return Err(format!("资源 {} 不处于待更新状态（当前: {}）", id, rec.state.as_str()));
         }
-        if rec.source_url.is_empty() {
+        let has_url = self.manifest.pending_updates.get(id)
+            .map(|p| !p.source_url.is_empty()).unwrap_or(false)
+            || !rec.source_url.is_empty();
+        if !has_url {
             return Err(format!("资源 {} 缺少下载地址，无法更新", id));
         }
         self.mark_downloading(id)
@@ -1164,8 +1286,11 @@ mod tests {
         assert_eq!(updated, vec!["Macao_asia.obf".to_string()]);
         let rec = mgr.get("Macao_asia.obf").unwrap();
         assert_eq!(rec.state, ResourceState::Updating);
-        assert_eq!(rec.version, "2026-12-15");
-        assert!(!rec.source_url.is_empty());
+        // P0-7：安装成功前不污染已安装记录的版本/地址，目标写入 pending_updates。
+        assert_eq!(rec.version, "2026-11-01");
+        let pending = mgr.manifest.pending_updates.get("Macao_asia.obf").unwrap();
+        assert_eq!(pending.version, "2026-12-15");
+        assert!(!pending.source_url.is_empty());
 
         // 已持久化
         let loaded = ResourceManager::load(dir.clone()).unwrap();
@@ -1240,7 +1365,10 @@ mod tests {
         assert_eq!(updated.len(), 1);
         let rec = mgr.get("Macao_asia.obf").unwrap();
         assert_eq!(rec.state, ResourceState::Updating);
-        assert_eq!(rec.version, "2026-12-15");
+        // P0-7：旧记录 version 保持为空，目标版本在 pending_updates。
+        assert_eq!(rec.version, "");
+        let pending = mgr.manifest.pending_updates.get("Macao_asia.obf").unwrap();
+        assert_eq!(pending.version, "2026-12-15");
         // 本地 size 已存在 → 远程近似 size 不覆盖
         assert_eq!(rec.size, 6);
 
@@ -1403,6 +1531,81 @@ mod tests {
         assert!(plans[0].diff_url.contains(".diff.2026-12-07."));
         assert!(plans[0].full_url.contains("China+East.obf.zip"));
 
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn failed_update_keeps_old_installed_version() {
+        // P0-7：更新失败不得把磁盘上的旧文件标成新版本。
+        let dir = temp_dir("p0-7-abort");
+        fs::write(dir.join("Macao_asia.obf"), b"oldmap").unwrap();
+        let mut mgr = ResourceManager::new(dir.clone());
+        mgr.manifest.upsert(ResourceRecord {
+            id: "Macao_asia.obf".into(), kind: ResourceKind::Map, region: "Macao".into(),
+            version: "2026-11-01".into(), size: 6, checksum: checksum_bytes(b"oldmap"),
+            file_name: "Macao_asia.obf".into(), origin: ResourceOrigin::Download,
+            state: ResourceState::Installed, source_url: "https://old.test/x".into(),
+        });
+        let items = parse_index_xml(remote_xml()).unwrap();
+        mgr.detect_updates(&items).unwrap();
+        assert_eq!(mgr.get("Macao_asia.obf").unwrap().state, ResourceState::Updating);
+        // 模拟下载失败 → 回滚
+        mgr.abort_update("Macao_asia.obf").unwrap();
+        let rec = mgr.get("Macao_asia.obf").unwrap();
+        assert_eq!(rec.state, ResourceState::Installed);
+        assert_eq!(rec.version, "2026-11-01");
+        assert!(mgr.manifest.pending_updates.is_empty());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn update_completes_and_commits_pending_version() {
+        // P0-7：成功落盘才提交目标版本，并刷新实际 size/checksum。
+        let dir = temp_dir("p0-7-complete");
+        fs::write(dir.join("Macao_asia.obf"), b"oldmap").unwrap();
+        let mut mgr = ResourceManager::new(dir.clone());
+        mgr.manifest.upsert(ResourceRecord {
+            id: "Macao_asia.obf".into(), kind: ResourceKind::Map, region: "Macao".into(),
+            version: "2026-11-01".into(), size: 6, checksum: checksum_bytes(b"oldmap"),
+            file_name: "Macao_asia.obf".into(), origin: ResourceOrigin::Download,
+            state: ResourceState::Installed, source_url: "https://old.test/x".into(),
+        });
+        let items = parse_index_xml(remote_xml()).unwrap();
+        mgr.detect_updates(&items).unwrap();
+        // 下载器已把新文件替换到磁盘
+        fs::write(dir.join("Macao_asia.obf"), b"newmap-content").unwrap();
+        mgr.complete_download("Macao_asia.obf", &dir.join("Macao_asia.obf")).unwrap();
+        let rec = mgr.get("Macao_asia.obf").unwrap();
+        assert_eq!(rec.state, ResourceState::Installed);
+        assert_eq!(rec.version, "2026-12-15");
+        assert_eq!(rec.size, b"newmap-content".len() as u64);
+        assert_eq!(rec.checksum, checksum_bytes(b"newmap-content"));
+        assert!(mgr.manifest.pending_updates.is_empty());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn adopt_installed_for_update_skips_old_checksum() {
+        // P0-7：更新文件不能用旧记录的 checksum/size 校验。
+        let dir = temp_dir("p0-7-adopt");
+        let mut mgr = ResourceManager::new(dir.clone());
+        mgr.manifest.upsert(ResourceRecord {
+            id: "Macao_asia.obf".into(), kind: ResourceKind::Map, region: "Macao".into(),
+            version: "2026-11-01".into(), size: 999, checksum: "deadbeef".into(),
+            file_name: "Macao_asia.obf".into(), origin: ResourceOrigin::Download,
+            state: ResourceState::Updating, source_url: String::new(),
+        });
+        mgr.manifest.pending_updates.insert("Macao_asia.obf".into(), PendingUpdate {
+            version: "2026-12-15".into(), source_url: "https://new.test/x".into(), size: 10,
+        });
+        fs::write(dir.join("Macao_asia.obf"), b"newcontent").unwrap();
+        mgr.adopt_installed("Macao_asia.obf", &dir.join("Macao_asia.obf")).unwrap();
+        let rec = mgr.get("Macao_asia.obf").unwrap();
+        assert_eq!(rec.state, ResourceState::Installed);
+        assert_eq!(rec.version, "2026-12-15");
+        assert_eq!(rec.size, 10);
+        assert_eq!(rec.checksum, checksum_bytes(b"newcontent"));
+        assert!(mgr.manifest.pending_updates.is_empty());
         let _ = fs::remove_dir_all(&dir);
     }
 }

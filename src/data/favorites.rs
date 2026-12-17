@@ -217,7 +217,9 @@ fn parse_color(s: &str) -> u32 {
 }
 pub(crate) fn parse_time(s: &str) -> i64 {
     // ISO8601: 2026-12-06T12:34:56Z —— 用 std 手写：仅取数字部分做粗略秒（够用）
-    if s.len() < 19 { return 0; }
+    // P0-9：下方按字节下标切片，非 ASCII 文本（如中文 <time> 标签内容）可能切在
+    // 多字节字符中间导致 panic；合法时间戳必为 ASCII，非 ASCII 直接视为无效。
+    if !s.is_ascii() || s.len() < 19 { return 0; }
     let y: i64 = s[0..4].parse().unwrap_or(1970);
     let mo: i64 = s[5..7].parse().unwrap_or(1);
     let d: i64 = s[8..10].parse().unwrap_or(1);

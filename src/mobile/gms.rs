@@ -177,10 +177,12 @@ fn build_location_request(env: &mut JNIEnv, interval_ms: jlong) -> Result<JObjec
         .map_err(|e| format!("find LocationRequest$Builder: {e}"))?;
 
     // Priority.PRIORITY_HIGH_ACCURACY = 100
+    // P0-10：LocationRequest.Builder 构造函数是 (long priority, long intervalMillis)，
+    // JNI 签名必须为 (JJ)V，与传入的两个 JValue::Long 匹配。
     let builder = env
         .new_object(
             builder_class,
-            "(J)V",
+            "(JJ)V",
             &[JValue::Long(100), JValue::Long(interval_ms)],
         )
         .map_err(|e| format!("new Builder: {e}"))?;

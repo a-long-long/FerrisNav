@@ -183,7 +183,9 @@ fn parse_route_box_tree(
 fn parse_route_data_block(buf: &[u8], rules: &[(u32, String, String)], base_x: i32, base_y: i32, out: &mut RoutingIndex) -> Result<(), String> {
     let mut c = Cursor::new(buf);
     let mut id_table: Vec<i64> = Vec::new();
-    let mut objects: Vec<RouteDataObject> = Vec::new();
+    // P0-4：protobuf 字段顺序不保证 stringTable(field 8) 在 dataObject(field 6) 之前，
+    // 先收集原始字节，待 string_table 就绪后再解析对象并回填路名。
+    let mut object_bufs: Vec<&[u8]> = Vec::new();
     let mut string_table: Vec<String> = Vec::new();
     while let Some((field, wire)) = c.tag() {
         match field {
@@ -203,9 +205,7 @@ fn parse_route_data_block(buf: &[u8], rules: &[(u32, String, String)], base_x: i
             6 if wire == 2 => {
                 let n = c.varint().ok_or("dataObject 长度错误")? as usize;
                 let s = c.take(n).ok_or("dataObject 越界")?;
-                if let Some(obj) = parse_route_data_object(s, rules, base_x, base_y, &string_table) {
-                    objects.push(obj);
-                }
+                object_bufs.push(s);
             }
             8 if wire == 2 => { // P0 #4: stringTable → 名称回填
                 let n = c.varint().ok_or("stringTable 长度错误")? as usize;
@@ -213,6 +213,13 @@ fn parse_route_data_block(buf: &[u8], rules: &[(u32, String, String)], base_x: i
                 string_table = parse_string_table(s);
             }
             _ => { c.skip(wire).ok_or("dataBlock 字段错误")?; }
+        }
+    }
+    // P0-4：stringTable 已完整解析，此时回填 dataObject 名称才是正确的。
+    let mut objects: Vec<RouteDataObject> = Vec::with_capacity(object_bufs.len());
+    for s in object_bufs {
+        if let Some(obj) = parse_route_data_object(s, rules, base_x, base_y, &string_table) {
+            objects.push(obj);
         }
     }
     // 用 idTable 替换块内局部 id 为全局 id

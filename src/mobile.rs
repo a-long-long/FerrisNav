@@ -190,6 +190,13 @@ impl MobileEngine {
             })
             .collect();
         let mut route = crate::model::route::Route::new(points.len(), dist_m, time_s);
+        // P0-3：Route::new 把 cum 初始化为全 0，若不重算导航 along_dist 恒为 0、dist_remaining 恒满、永不到达。
+        // 按路径几何计算累计里程（与 A*/在线规划器口径一致）。
+        route.cum = vec![0.0; points.len()];
+        for i in 1..points.len() {
+            route.cum[i] = route.cum[i - 1]
+                + crate::map::measure::haversine(points[i - 1], points[i]);
+        }
         route.points = points;
         self.voice_stage = 0;
         self.voice_queue.clear();

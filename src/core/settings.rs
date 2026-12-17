@@ -127,7 +127,38 @@ impl Settings {
 }
 
 fn escape(s: &str) -> String { s.replace('\\', "\\\\").replace('\n', "\\n").replace('=', "\\=") }
-fn unescape(s: &str) -> String { s.replace("\\=", "=").replace("\\n", "\n").replace("\\\\", "\\") }
+/// P0-5：单遍扫描反转义。链式 replace 会把 `\\n`（转义反斜杠 + 字面 n）误判为换行，
+/// 破坏 Windows 路径如 `C:\new`。按 `\\` / `\n` / `\=` 顺序一次消费，保证转义往返无损。
+fn unescape(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut it = s.chars().peekable();
+    while let Some(ch) = it.next() {
+        if ch != '\\' {
+            out.push(ch);
+            continue;
+        }
+        match it.peek() {
+            Some('\\') => { it.next(); out.push('\\'); }
+            Some('n') => { it.next(); out.push('\n'); }
+            Some('=') => { it.next(); out.push('='); }
+            _ => out.push('\\'),
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn escape_unescape_roundtrip() {
+        // P0-5：反斜杠 + 字面 'n' 不能被当作换行。
+        for raw in ["C:\\new", "a\\b\\c", "k=v", "line1\nline2", "\\=", "\\\\n", ""] {
+            assert_eq!(unescape(&escape(raw)), raw, "roundtrip failed for {:?}", raw);
+        }
+    }
+}
 
 // ------------------------------------------------------------ 键名（对齐 Settings.java:145-210）
 pub const K_VEHICLE: &str = "vehicle";

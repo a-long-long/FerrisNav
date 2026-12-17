@@ -80,6 +80,13 @@ impl RoadGraph {
                 }
             }
         }
+        // P0-6：单向路的终点只作为某条边的 to 出现、从不作为 adj 的 key，
+        // 导致 grid 缺失该节点（nearest_node 找不到）且 CH 的 id_of[&e.to()] panic。
+        // 把所有边的终点补注册为空邻接节点，使其进入 grid / all_nodes。
+        let endpoints: Vec<Node> = adj.values().flat_map(|es| es.iter().map(|e| e.to)).collect();
+        for n in endpoints {
+            adj.entry(n).or_default();
+        }
         for &n in adj.keys() {
             grid.entry(grid_key(n)).or_default().push(n);
         }
