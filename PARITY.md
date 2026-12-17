@@ -110,7 +110,7 @@
 | 右键/长按菜单与要素卡 | `ContextMenuLayer.java` | `src/map/feature_card.rs`：FeatureCard 结构（标题/距离/类别/地址/动作列表），coordinate_only() 纯坐标卡 + with_poi() POI 命中卡，to_ui_lines() 多行卡片文本；ui_shared::map_click() 已接线 | 已对齐 | PC 右键/Android 长按显示要素信息 | P2 |
 | 设置体系 | `plus/settings/*` | `src/core/settings_registry.rs`：21 个官方设置项注册表（Map/Route/Voice/Gps/Ui/Privacy 6 类），含 key/默认值/中文说明，与 OsmAnd SharedPreferences 默认值对齐；`settings.rs` 提供 get/put 原子类型 + dirty 持久化 | 已对齐 | 官方设置项与默认值对齐 | P2 |
 | 117 语言翻译 | `res/values-*` | `src/core/i18n.rs`：中英两套字典同步 95+ key（导航/路线/设置/图层/搜索/收藏/下载/快捷菜单），t() 查询 + key 一致性校验 + P1 #58 language_cycle() UI action（zh-CN ↔ en-US 循环切换，写入 ui.language 设置）+ 设置面板显示当前语言行 | 部分 | 官方语言资源可加载 | P2 |
-| PC 桌面体验 | nav-desktop 为参照 | `ui/desktop.slint`：已按 nav-desktop 抽取全部可见控件文案（2145 项），像素级布局与快捷键未还原 | 部分 | PC 具备与 Android 同等功能与快捷键 | P2 |
+| PC 桌面体验 | nav-desktop 为参照 | `ui/desktop.slint`：已按 nav-desktop 抽取全部可见控件文案（2145 项）+ P1 #59 快捷键支持（Ctrl+F 搜索 / Ctrl+S 截图 / Ctrl+L 定位 / +/- 缩放 / ↑↓←→ 平移）+ pan_map() 按 zoom 计算经纬度增量 | 部分 | PC 具备与 Android 同等功能与快捷键 | P2 |
 
 ## 8. 插件与外部 API
 

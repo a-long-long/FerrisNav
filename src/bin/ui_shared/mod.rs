@@ -873,9 +873,14 @@ impl ActionOutcome {
 pub fn map_action(text: &str) -> Option<ActionOutcome> {
     let t = text.trim();
     match t {
-        "我的位置" => return Some(locate_action()),
-        "放大" => return Some(zoom_by(1.0)),
-        "缩小" => return Some(zoom_by(-1.0)),
+        "我的位置" | "my-location" => return Some(locate_action()),
+        "放大" | "zoom-in" => return Some(zoom_by(1.0)),
+        "缩小" | "zoom-out" => return Some(zoom_by(-1.0)),
+        // P1 #59：方向键平移地图
+        "pan-up" => return Some(pan_map(0.0, 0.1)),
+        "pan-down" => return Some(pan_map(0.0, -0.1)),
+        "pan-left" => return Some(pan_map(-0.1, 0.0)),
+        "pan-right" => return Some(pan_map(0.1, 0.0)),
         "正北朝上" => {
             let mut s = Settings::load();
             s.put_f64("view.rotate", 0.0);
@@ -894,6 +899,20 @@ pub fn map_action(text: &str) -> Option<ActionOutcome> {
         return Some(category_search(t));
     }
     None
+}
+
+/// P1 #59：方向键平移地图（delta_lon/delta_lat 为视口比例）
+fn pan_map(delta_lon: f64, delta_lat: f64) -> ActionOutcome {
+    let (lat, lon, zoom) = current_view();
+    // 按 zoom 计算每像素对应的经纬度增量
+    let zoom_factor = 2f64.powi((zoom as i32).min(15));
+    let dlat = delta_lat / zoom_factor * 180.0 / 1000.0;
+    let dlon = delta_lon / zoom_factor * 180.0 / (1000.0 * lat.cos().max(0.1));
+    let mut s = Settings::load();
+    s.put_f64(K_LAT, (lat + dlat).clamp(-85.0, 85.0));
+    s.put_f64(K_LON, lon + dlon);
+    s.save();
+    ActionOutcome::redraw(format!("平移：{:+.1}/{:+.1}", delta_lon * 10.0, delta_lat * 10.0))
 }
 
 fn toggle_night() -> ActionOutcome {
