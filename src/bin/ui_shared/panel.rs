@@ -464,12 +464,13 @@ fn tab_title(tab: &str) -> &'static str {
 fn build_tab(st: &mut PanelState, tab: &str) -> PanelView {
     // P1 对话框：有活动对话框时优先渲染确认浮层（确定/取消），复用既有 lines/actions 契约。
     if let Some(kind) = st.dialog {
+        let lang = i18n::current_language(&Settings::load());
         let mut lines = kind.body();
         lines.push(format!("当前页：{}", tab_title(tab)));
         return PanelView::open_view(
             kind.title(),
             lines,
-            vec!["确定".into(), "取消".into()],
+            vec![i18n::t("dialog.ok", &lang).into(), i18n::t("dialog.cancel", &lang).into()],
             false,
             kind.show_input(),
             if kind.show_input() { "纬度,经度" } else { "" },
@@ -1576,13 +1577,16 @@ pub fn panel_action(idx: usize) -> PanelView {
 }
 
 fn dispatch_action(st: &mut PanelState, tab: &str, act: &str) -> (String, bool, bool) {
-    // P1：活动对话框的确定/取消优先处理，避免误落到当前页签的普通动作。
+    // P1：活动对话框的确定/取消优先处理（含 en-US 本地化标签）。
     if st.dialog.is_some() {
-        if act == "取消" {
+        let lang = i18n::current_language(&Settings::load());
+        let cancel = i18n::t("dialog.cancel", &lang);
+        let ok = i18n::t("dialog.ok", &lang);
+        if act == cancel || act == "取消" || act == "Cancel" {
             st.dialog = None;
             return ("已取消".into(), false, false);
         }
-        if act == "确定" {
+        if act == ok || act == "确定" || act == "OK" {
             return confirm_dialog(st);
         }
     }

@@ -148,6 +148,40 @@ const ZH_DICT: &[(&str, &str)] = &[
     ("download.resume", "继续"),
     ("resources.title", "已安装资源"),
     ("resources.update", "更新"),
+
+    // ---- 对话框（P1 复用面板确认浮层）----
+    ("dialog.ok", "确定"),
+    ("dialog.cancel", "取消"),
+    ("dialog.exit", "退出确认"),
+    ("dialog.clear_favorites", "删除收藏确认"),
+    ("dialog.download_view", "下载当前视野确认"),
+    ("dialog.locate_coord", "按坐标定位"),
+    ("dialog.route_params", "路线参数"),
+
+    // ---- 菜单 / 面板页签（P1/P2 新增）----
+    ("menu.settings", "设置"),
+    ("menu.tools", "工具与缓存"),
+    ("menu.layers", "图层开关"),
+    ("menu.downloads", "下载与区域管理"),
+    ("menu.voice", "语音播报"),
+    ("menu.favorites", "收藏管理"),
+    ("menu.history", "搜索历史"),
+
+    // ---- 地图要素卡 / 右键菜单（P2）----
+    ("context.title", "地点详情"),
+    ("context.set_destination", "设为终点"),
+    ("context.set_origin", "设为起点"),
+    ("context.search_nearby", "搜索附近"),
+    ("context.favorite", "收藏"),
+    ("context.avoid_road", "避开此处道路"),
+    ("context.details", "查看详情"),
+
+    // ---- 设置项切换（P0 注册表驱动）----
+    ("settings.poi_show", "显示 POI"),
+    ("settings.grid", "显示网格"),
+    ("settings.voice", "语音播报"),
+    ("settings.units", "距离单位"),
+    ("settings.hud_layout", "HUD 布局"),
 ];
 
 /// en-US 字典（与 ZH_DICT key 一一对应）
@@ -266,6 +300,40 @@ const EN_DICT: &[(&str, &str)] = &[
     ("download.resume", "Resume"),
     ("resources.title", "Installed resources"),
     ("resources.update", "Update"),
+
+    // ---- Dialogs (P1 panel confirm overlay) ----
+    ("dialog.ok", "OK"),
+    ("dialog.cancel", "Cancel"),
+    ("dialog.exit", "Exit confirmation"),
+    ("dialog.clear_favorites", "Delete favorites"),
+    ("dialog.download_view", "Download current view"),
+    ("dialog.locate_coord", "Locate by coordinates"),
+    ("dialog.route_params", "Route parameters"),
+
+    // ---- Menu / panel tabs (P1/P2) ----
+    ("menu.settings", "Settings"),
+    ("menu.tools", "Tools & cache"),
+    ("menu.layers", "Map layers"),
+    ("menu.downloads", "Downloads & regions"),
+    ("menu.voice", "Voice guidance"),
+    ("menu.favorites", "Favorites"),
+    ("menu.history", "Search history"),
+
+    // ---- Map feature card / context menu (P2) ----
+    ("context.title", "Place details"),
+    ("context.set_destination", "Set as destination"),
+    ("context.set_origin", "Set as origin"),
+    ("context.search_nearby", "Search nearby"),
+    ("context.favorite", "Favorite"),
+    ("context.avoid_road", "Avoid road here"),
+    ("context.details", "View details"),
+
+    // ---- Editable settings (P0 registry-driven) ----
+    ("settings.poi_show", "Show POI"),
+    ("settings.grid", "Show grid"),
+    ("settings.voice", "Voice guidance"),
+    ("settings.units", "Distance units"),
+    ("settings.hud_layout", "HUD layout"),
 ];
 
 #[cfg(test)]
@@ -320,5 +388,20 @@ mod tests {
             assert_ne!(t(key, LANG_ZH_CN), "(missing)", "ZH missing: {}", key);
             assert_ne!(t(key, LANG_EN_US), "(missing)", "EN missing: {}", key);
         }
+    }
+
+    #[test]
+    fn dialog_and_menu_keys_translated() {
+        // P3：P1/P2 新增的对话框、菜单、要素卡 key 必须在两种语言都有译文。
+        for key in &[
+            "dialog.ok", "dialog.cancel", "dialog.exit", "dialog.clear_favorites",
+            "menu.settings", "menu.tools", "context.title", "context.avoid_road",
+            "settings.poi_show", "settings.units", "settings.hud_layout",
+        ] {
+            assert_ne!(t(key, LANG_ZH_CN), "(missing)", "ZH missing: {}", key);
+            assert_ne!(t(key, LANG_EN_US), "(missing)", "EN missing: {}", key);
+        }
+        assert_eq!(t("dialog.ok", LANG_ZH_CN), "确定");
+        assert_eq!(t("dialog.ok", LANG_EN_US), "OK");
     }
 }
