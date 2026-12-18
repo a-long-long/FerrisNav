@@ -1629,14 +1629,45 @@ pub fn submit_search(text: &str) -> String {
     if items.is_empty() {
         return format!("搜索「{}」：未找到（{}）", q, last_err);
     }
-    // P1 #48 / P7 #63：统一按 score 降序、距离升序写入结果槽（最多 20 条）。
-    let names: Vec<String> = items.iter().take(3).map(|h| h.name.clone()).collect();
-    let poi_count = items.iter().filter(|h| h.source == "POI").count();
-    let total = items.len();
-    commit_results(items);
+    // P7 #64：渐进半径搜索（对齐 OsmAnd SearchCoreAPI）。
+    // 三档：1km / 5km / 20km。先按 score 降序排，然后按档位截断；
+    // 近档命中足够（≥10 条）就不再放大，否则纳入远档。
+    // 远档条目 score 不变，排序时仍按 score 优先（保证 POI 优先于地址）。
+    items.sort_by(|a, b| b.score.cmp(&a.score).then_with(|| {
+        a.distance_m.partial_cmp(&b.distance_m).unwrap_or(std::cmp::Ordering::Equal)
+    }));
+    const TIERS_M: [f64; 3] = [1_000.0, 5_000.0, 20_000.0];
+    const TIER_MIN: usize = 10;
+    let mut picked: Vec<SearchHit> = Vec::new();
+    let mut tier_used = 0usize;
+    for (ti, &radius) in TIERS_M.iter().enumerate() {
+        let bucket: Vec<SearchHit> = items.iter()
+            .filter(|h| h.distance_m <= radius)
+            .cloned()
+            .collect();
+        picked = bucket;
+        tier_used = ti + 1;
+        if picked.len() >= TIER_MIN { break; }
+    }
+    // 三档都不足时，保留全部 items（不限半径）。
+    if picked.is_empty() && !items.is_empty() {
+        picked = items.clone();
+        tier_used = 3;
+    }
+    picked.truncate(20);
+    let tier_label = match tier_used {
+        1 => "1km",
+        2 => "5km",
+        3 => "20km",
+        _ => "全局",
+    };
+    let names: Vec<String> = picked.iter().take(3).map(|h| h.name.clone()).collect();
+    let poi_count = picked.iter().filter(|h| h.source == "POI").count();
+    let total = picked.len();
+    commit_results(picked);
     format!(
-        "搜索「{}」：{} 条（POI {} · 地址 {} · 公交 {}），最近：{}",
-        q, total, poi_count, addr_count, transit_count, names.join("、")
+        "搜索「{}」：{} 条（POI {} · 地址 {} · 公交 {} · 半径 {}），最近：{}",
+        q, total, poi_count, addr_count, transit_count, tier_label, names.join("、")
     )
 }
 
