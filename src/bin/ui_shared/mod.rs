@@ -53,6 +53,27 @@ pub struct SearchHit {
     pub score: u32,
 }
 
+impl SearchHit {
+    /// P7 #63：统一构造入口——haversine 距离 + 来源优先级打分。
+    /// 来源优先级：POI=60，地址=50，公交=40（在线更低）。距离越近再加 20/40。
+    pub fn from_fields(name: String, lat: f64, lon: f64, source: &str) -> Self {
+        let (vlat, vlon, _) = current_view();
+        let lat_rad = (lat - vlat).to_radians();
+        let lon_rad = (lon - vlon).to_radians();
+        let a = (lat_rad / 2.0).sin().powi(2)
+            + vlat.to_radians().cos() * lat.to_radians().cos() * (lon_rad / 2.0).sin().powi(2);
+        let distance_m = 6371000.0 * 2.0 * a.sqrt().atan2((1.0 - a).sqrt());
+        let base = match source {
+            "POI" => 60,
+            "地址" => 50,
+            "公交" => 40,
+            _ => 30,
+        };
+        let score = base + if distance_m < 500.0 { 40 } else if distance_m < 2000.0 { 20 } else { 0 };
+        SearchHit { name, lat, lon, source: source.into(), distance_m, score }
+    }
+}
+
 fn results() -> &'static Mutex<Vec<SearchHit>> {
     static R: OnceLock<Mutex<Vec<SearchHit>>> = OnceLock::new();
     R.get_or_init(|| Mutex::new(Vec::new()))
@@ -1125,29 +1146,31 @@ pub fn clear_avoid_points() -> String {
 
 /// 把一次搜索命中写入全局结果槽（最多 20 条，供结果列表消费）。
 /// P1 #48：计算 distance_m（距视野中心）和 score（名称匹配 + 来源优先级）
+/// P7 #63：复用 SearchHit::from_fields，避免重复 haversine 与打分逻辑。
 fn fill_results(hits: &[&ferrisnav::map::obf_poi::Poi]) {
-    let (vlat, vlon, _) = current_view();
     let mut items: Vec<SearchHit> = hits
         .iter()
         .take(20)
         .map(|p| {
             let n = p.display_name();
             let name = if n.is_empty() { p.kind() } else { n.to_string() };
-            // 距离（米）—— haversine 近似
-            let lat_rad = (p.lat - vlat).to_radians();
-            let lon_rad = (p.lon - vlon).to_radians();
-            let a = (lat_rad / 2.0).sin().powi(2)
-                + vlat.to_radians().cos() * p.lat.to_radians().cos() * (lon_rad / 2.0).sin().powi(2);
-            let distance_m = 6371000.0 * 2.0 * a.sqrt().atan2((1.0 - a).sqrt());
-            // 分数：POI=60 基础分，距离越近加分
-            let score = 60 + if distance_m < 500.0 { 40 } else if distance_m < 2000.0 { 20 } else { 0 };
-            SearchHit { name, lat: p.lat, lon: p.lon, source: "POI".into(), distance_m, score }
+            SearchHit::from_fields(name, p.lat, p.lon, "POI")
         })
         .collect();
     // P1 #48：按分数降序（同分按距离升序）排列，命中质量高 / 距离近的排在前面
     items.sort_by(|a, b| b.score.cmp(&a.score).then_with(|| {
         a.distance_m.partial_cmp(&b.distance_m).unwrap_or(std::cmp::Ordering::Equal)
     }));
+    *results().lock().unwrap() = items;
+}
+
+/// P7 #63：把异构来源（POI/地址/公交）的 SearchHit 列表合并排序写入结果槽。
+/// 最多 20 条；按 score 降序，同分按 distance_m 升序。
+fn commit_results(mut items: Vec<SearchHit>) {
+    items.sort_by(|a, b| b.score.cmp(&a.score).then_with(|| {
+        a.distance_m.partial_cmp(&b.distance_m).unwrap_or(std::cmp::Ordering::Equal)
+    }));
+    items.truncate(20);
     *results().lock().unwrap() = items;
 }
 
@@ -1538,7 +1561,7 @@ fn category_search(kw: &str) -> ActionOutcome {
     ActionOutcome::hint_only(format!("类别「{}」：未找到（{}）", kw, last_err))
 }
 
-/// 搜索框提交：记录历史；类别词走类别索引，其它词按 POI 名称查找。
+/// 搜索框提交：记录历史；类别词走类别索引，其它词按 POI/地址/公交三类本地索引汇总。
 #[allow(dead_code)]
 pub fn submit_search(text: &str) -> String {
     let q = text.trim();
@@ -1555,10 +1578,9 @@ pub fn submit_search(text: &str) -> String {
 
     use ferrisnav::map::obf::ObfFile;
     use ferrisnav::map::obf_poi::read_poi_index;
-    let (vlat, vlon, _) = current_view();
     let mut last_err = "无可用 OBF".to_string();
-    // P7：跨所有候选 OBF 汇总三类本地命中，替换硬编码的"地址 0 · 公交 0"。
-    let mut all_poi: Vec<ferrisnav::map::obf_poi::Poi> = Vec::new();
+    // P7 #63：跨所有候选 OBF 汇总三类本地命中，地址/公交结果条目真正进入结果列表。
+    let mut items: Vec<SearchHit> = Vec::new();
     let mut addr_count = 0usize;
     let mut transit_count = 0usize;
     for (path, _, _) in candidate_obfs() {
@@ -1571,43 +1593,50 @@ pub fn submit_search(text: &str) -> String {
         };
         // POI 名称索引
         if let Ok(idx) = read_poi_index(&file, None) {
-            all_poi.extend(idx.search_by_name(q, 20).into_iter().cloned());
+            for p in idx.search_by_name(q, 20) {
+                let n = p.display_name();
+                let name = if n.is_empty() { p.kind() } else { n.to_string() };
+                items.push(SearchHit::from_fields(name, p.lat, p.lon, "POI"));
+            }
         }
         // 地址索引（城市/街道/门牌）——无该索引的 OBF 直接跳过，不计错。
         if let Ok(addr) = ferrisnav::map::obf_address::read_address_index(&file, None) {
-            addr_count += addr.search(q, 20).len();
+            let hits = addr.search(q, 20);
+            addr_count += hits.len();
+            for e in hits {
+                items.push(SearchHit::from_fields(e.full_name(), e.lat, e.lon, "地址"));
+            }
         }
         // 公交索引（站点/线路）
         if let Ok(t) = ferrisnav::map::obf_transport::read_transport_index(&file, None) {
-            transit_count += t.search_stops(q, 20).len() + t.search_routes(q, 20).len();
+            let stops = t.search_stops(q, 20);
+            let routes = t.search_routes(q, 20);
+            transit_count += stops.len() + routes.len();
+            for s in stops {
+                items.push(SearchHit::from_fields(s.name.clone(), s.lat, s.lon, "公交"));
+            }
+            for r in routes {
+                // 线路无单一坐标：用首末站中点或 fallback (0,0)；仅作列表条目。
+                let (lat, lon) = match (r.stops.first(), r.stops.last()) {
+                    (Some(a), Some(b)) => ((a.lat + b.lat) / 2.0, (a.lon + b.lon) / 2.0),
+                    (Some(a), None) | (None, Some(a)) => (a.lat, a.lon),
+                    _ => (0.0, 0.0),
+                };
+                items.push(SearchHit::from_fields(r.route_label(), lat, lon, "公交"));
+            }
         }
     }
-    if all_poi.is_empty() && addr_count == 0 && transit_count == 0 {
+    if items.is_empty() {
         return format!("搜索「{}」：未找到（{}）", q, last_err);
     }
-    // P1 #48：按距离排序（替代原来的经纬度近似）
-    all_poi.sort_by(|a, b| {
-        let da = (a.lat - vlat).powi(2) + (a.lon - vlon).powi(2);
-        let db = (b.lat - vlat).powi(2) + (b.lon - vlon).powi(2);
-        da.partial_cmp(&db).unwrap_or(std::cmp::Ordering::Equal)
-    });
-    all_poi.truncate(20);
-    let poi_count = all_poi.len();
-    let names: Vec<String> = all_poi
-        .iter()
-        .take(3)
-        .map(|p| {
-            let n = p.display_name();
-            if n.is_empty() { p.kind() } else { n.to_string() }
-        })
-        .collect();
-    let poi_refs: Vec<&ferrisnav::map::obf_poi::Poi> = all_poi.iter().collect();
-    fill_results(&poi_refs);
-    // P7：三类来源均为真实本地索引命中数。
+    // P1 #48 / P7 #63：统一按 score 降序、距离升序写入结果槽（最多 20 条）。
+    let names: Vec<String> = items.iter().take(3).map(|h| h.name.clone()).collect();
+    let poi_count = items.iter().filter(|h| h.source == "POI").count();
+    let total = items.len();
+    commit_results(items);
     format!(
         "搜索「{}」：{} 条（POI {} · 地址 {} · 公交 {}），最近：{}",
-        q, poi_count + addr_count + transit_count,
-        poi_count, addr_count, transit_count, names.join("、")
+        q, total, poi_count, addr_count, transit_count, names.join("、")
     )
 }
 
