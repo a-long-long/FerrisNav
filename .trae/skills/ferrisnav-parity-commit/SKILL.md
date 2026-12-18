@@ -15,18 +15,18 @@ description: FerrisNav PARITY 对齐任务的标准提交工作流。当用户�
 - 矢量地图走 OBF，不使用 PBF；MBTiles 仅作 raster 叠加层。
 - 优先 Edit 已有文件，不要新建文件除非任务必须。
 
-## 2. 跑测试（4 个目标全绿才能 commit）
+## 2. 跑测试（3 个目标全绿才能 commit）
 
-只跑 `cargo test --lib` 加上 3 个 bin，**不要跑 `cargo test`**（会触发不必要的 UI 测试与设备依赖）。
+只跑 `cargo test --lib` 加上 2 个 UI bin，**不要跑 `cargo test`**（会触发不必要的 UI 测试与设备依赖）。
+**CLI（src/main.rs）已删除**，不再有 `--bin ferrisnav` 测试目标。
 
 ```bash
 cargo test --lib 2>&1 | tail -10
-cargo test --bin ferrisnav 2>&1 | tail -10
 cargo test --bin ferrisnav-ui-desktop 2>&1 | tail -10
 cargo test --bin ferrisnav-ui-mobile 2>&1 | tail -10
 ```
 
-基线（2026-12-18）：lib 372 / bin ferrisnav 11 / desktop 42 / mobile 42。任何一项失败都不要 commit，先修代码。
+基线（2026-12-18）：lib 372 / desktop 42 / mobile 42。任何一项失败都不要 commit，先修代码。
 
 ## 3. 更新 PARITY.md
 

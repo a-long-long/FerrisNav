@@ -16,10 +16,6 @@ path = "src/lib.rs"
 crate-type = ["rlib"]
 
 [[bin]]
-name = "ferrisnav"
-path = "src/main.rs"
-
-[[bin]]
 name = "ferrisnav-ui-desktop"
 path = "src/bin/ui_desktop.rs"
 

@@ -1,7 +1,7 @@
 # FerrisNav Release：跨平台 release 构建并上传产物
 #
 # 触发：打 tag `v*` 或手动触发
-# 每平台构建 3 个二进制（ferrisnav / ferrisnav-ui-desktop / ferrisnav-ui-mobile）
+# 每平台构建 2 个二进制（ferrisnav-ui-desktop / ferrisnav-ui-mobile）
 # 打包为 tar.gz（Linux/macOS）/ zip（Windows），上传到 GitHub Release
 
 name: Release
@@ -53,8 +53,8 @@ jobs:
         with:
           key: ${{ matrix.os }}-release
 
-      - name: 构建 release（3 个二进制）
-        run: cargo build --release --bin ferrisnav --bin ferrisnav-ui-desktop --bin ferrisnav-ui-mobile
+      - name: 构建 release（2 个 UI 二进制）
+        run: cargo build --release --bin ferrisnav-ui-desktop --bin ferrisnav-ui-mobile
 
       - name: 打包 Linux/macOS tar.gz
         if: matrix.archive == 'tar.gz'
@@ -62,7 +62,7 @@ jobs:
           mkdir -p dist
           tar -czf dist/ferrisnav-${{ matrix.os }}.tar.gz \
             -C target/release \
-            ferrisnav ferrisnav-ui-desktop ferrisnav-ui-mobile
+            ferrisnav-ui-desktop ferrisnav-ui-mobile
           ls -lh dist/
 
       - name: 打包 Windows zip
@@ -71,7 +71,6 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force dist
           Compress-Archive `
-            target/release/ferrisnav.exe,`
             target/release/ferrisnav-ui-desktop.exe,`
             target/release/ferrisnav-ui-mobile.exe `
             -DestinationPath dist/ferrisnav-windows.zip
